@@ -2,6 +2,7 @@
  *   /plex, /plex/<bibliotek>   – Plex-bibliotek med informationsruta och "Synka nu"
  *   /requests                  – önskningar steg för steg
  *   /senaste/filmer|serier     – senast tillagt i Plex
+ *   /anvandare                 – e-postkonton (bara administratören)
  * Appen visar en tom behållare (#fd-local-root) på dessa adresser; här fylls den.
  */
 (function () {
@@ -26,6 +27,7 @@
   async function api(path, opts, retried) {
     opts = opts || {};
     var h = { "Authorization": "Bearer " + (token() || "") };
+    if (opts.body) h["Content-Type"] = "application/json";
     var r = await fetch(path, Object.assign({}, opts, { headers: h }));
     if (r.status === 401 && !retried && await refresh()) return api(path, opts, true);
     if (r.status === 401) { location.replace("/plex-login?next=" + encodeURIComponent(location.pathname)); throw new Error("401"); }
@@ -480,10 +482,173 @@
     await load();
   }
 
+
+  /* ---------- Användare (bara administratören) ---------- */
+  async function adminView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Användare | Filmkväll";
+    root.appendChild(el("h1", null, "Användare"));
+    root.appendChild(el("p", "lead", "Skapa konton som loggar in med e-post. De kan bläddra och titta direkt på sidan utan eget Plex-konto."));
+    var msg = el("p", "msg"); msg.setAttribute("role", "status");
+
+    function json(method, body) { return { method: method, body: body ? JSON.stringify(body) : undefined }; }
+    function genPassword() {
+      var abc = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789", out = "", a = new Uint32Array(14);
+      crypto.getRandomValues(a);
+      for (var i = 0; i < a.length; i++) out += abc[a[i] % abc.length];
+      return out;
+    }
+    function sectionPicker(sections, chosen) {
+      // chosen: null = alla bibliotek
+      var box = el("fieldset", "adm-secs");
+      box.appendChild(el("legend", null, "Bibliotek"));
+      var allL = el("label", "adm-check"); var all = el("input"); all.type = "checkbox"; all.checked = chosen == null;
+      allL.appendChild(all); allL.appendChild(el("span", null, "Alla bibliotek (även nya)"));
+      box.appendChild(allL);
+      var list = el("div", "adm-seclist");
+      var boxes = sections.map(function (sec) {
+        var l = el("label", "adm-check"); var c = el("input"); c.type = "checkbox"; c.value = sec.key;
+        c.checked = chosen == null || chosen.indexOf(String(sec.key)) >= 0;
+        l.appendChild(c); l.appendChild(el("span", null, sec.title + (sec.type === "show" ? " (serier)" : " (filmer)")));
+        list.appendChild(l); return c;
+      });
+      function sync() { boxes.forEach(function (c) { c.disabled = all.checked; if (all.checked) c.checked = true; }); }
+      all.addEventListener("change", sync); sync();
+      box.appendChild(list);
+      return { node: box, value: function () { return all.checked ? null : boxes.filter(function (c) { return c.checked; }).map(function (c) { return c.value; }); } };
+    }
+
+    var data = await api("/api/local/admin/users");
+
+    // Nytt konto
+    var form = el("form", "adm-card");
+    form.appendChild(el("h2", null, "Nytt konto"));
+    var grid = el("div", "adm-grid");
+    function field(label, type, auto) {
+      var l = el("label", "adm-field"); l.appendChild(el("span", null, label));
+      var i = el("input"); i.type = type; i.required = true; if (auto) i.autocomplete = auto;
+      l.appendChild(i); grid.appendChild(l); return i;
+    }
+    var fName = field("Namn", "text", "off"), fEmail = field("E-post", "email", "off");
+    var fPw = field("Lösenord (minst " + data.min_password + " tecken)", "text", "new-password");
+    fPw.minLength = data.min_password;
+    var gen = el("button", "btn small-btn adm-gen", "Skapa lösenord"); gen.type = "button";
+    gen.addEventListener("click", function () { fPw.value = genPassword(); });
+    fPw.parentElement.appendChild(gen);
+    form.appendChild(grid);
+    var picker = sectionPicker(data.sections, null);
+    form.appendChild(picker.node);
+    var adminL = el("label", "adm-check adm-admin"); var fAdmin = el("input"); fAdmin.type = "checkbox";
+    adminL.appendChild(fAdmin);
+    adminL.appendChild(el("span", null, "Administratör: kan skapa, ändra och ta bort konton och ser alla bibliotek"));
+    form.appendChild(adminL);
+    var submit = el("button", "btn primary adm-submit", "Skapa konto"); submit.type = "submit";
+    form.appendChild(submit);
+    var created = el("div", "adm-created"); created.hidden = true;
+    form.appendChild(created);
+    root.appendChild(form);
+    root.appendChild(msg);
+
+    var listHead = el("h2", "adm-h2", "Konton");
+    var list = el("ul", "adm-list");
+    root.appendChild(listHead); root.appendChild(list);
+
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      submit.disabled = true; msg.textContent = ""; msg.className = "msg";
+      try {
+        var body = { name: fName.value, email: fEmail.value, password: fPw.value, sections: picker.value(),
+                     is_admin: fAdmin.checked };
+        var d = await api("/api/local/admin/users", json("POST", body));
+        created.hidden = false;
+        created.innerHTML = "";
+        created.appendChild(el("strong", null, "Kontot är skapat. Ge personen de här uppgifterna:"));
+        var pre = el("div", "adm-cred");
+        pre.appendChild(el("div", null, "Adress: " + location.origin + "/plex-login"));
+        pre.appendChild(el("div", null, "E-post: " + body.email.trim().toLowerCase()));
+        pre.appendChild(el("div", null, "Lösenord: " + body.password));
+        created.appendChild(pre);
+        fName.value = fEmail.value = fPw.value = ""; fAdmin.checked = false;
+        renderList(d.users);
+      } catch (err) {
+        msg.textContent = err.message; msg.className = "msg error";
+      }
+      submit.disabled = false;
+    });
+
+    function renderList(users) {
+      list.innerHTML = "";
+      users.forEach(function (u) {
+        var li = el("li", "adm-user" + (u.disabled ? " is-off" : ""));
+        var who = el("div", "adm-who");
+        var top = el("div", "adm-name");
+        top.appendChild(el("strong", null, u.name));
+        top.appendChild(el("span", "adm-tag " + (u.type === "local" ? "is-mail" : "is-plex"), u.type === "local" ? "E-post" : "Plex"));
+        if (u.is_admin) top.appendChild(el("span", "adm-tag is-admin", "Admin"));
+        if (u.disabled) top.appendChild(el("span", "adm-tag is-off", "Avstängd"));
+        who.appendChild(top);
+        var secTxt = u.type !== "local" ? "Bibliotek enligt delning i Plex"
+          : u.is_admin ? "Alla bibliotek"
+          : (u.sections == null ? "Alla bibliotek" : (data.sections.filter(function (x) { return u.sections.indexOf(String(x.key)) >= 0; })
+              .map(function (x) { return x.title; }).join(", ") || "Inga bibliotek"));
+        who.appendChild(el("div", "small", (u.email || "") + " · " + secTxt + " · Senast inloggad " + (u.last_login ? fmtDate(u.last_login) : "aldrig")));
+        li.appendChild(who);
+        if (u.type === "local") {
+          var acts = el("div", "adm-acts");
+          var pw = el("button", "btn small-btn", "Nytt lösenord"); pw.type = "button";
+          pw.addEventListener("click", async function () {
+            var np = prompt("Nytt lösenord för " + u.name + " (minst " + data.min_password + " tecken):", genPassword());
+            if (!np) return;
+            try { await api("/api/local/admin/users/" + u.id, json("PATCH", { password: np }));
+              msg.className = "msg"; msg.textContent = "Nytt lösenord för " + u.name + ": " + np + " (personen loggas ut överallt)."; }
+            catch (err) { msg.className = "msg error"; msg.textContent = err.message; }
+          });
+          var secBtn = el("button", "btn small-btn", "Bibliotek"); secBtn.type = "button";
+          secBtn.addEventListener("click", function () {
+            if (li.querySelector(".adm-secs")) return;
+            var pk = sectionPicker(data.sections, u.sections);
+            var save = el("button", "btn small-btn primary", "Spara bibliotek"); save.type = "button";
+            save.addEventListener("click", async function () {
+              var d = await api("/api/local/admin/users/" + u.id, json("PATCH", { sections: pk.value() }));
+              renderList(d.users);
+            });
+            pk.node.appendChild(save);
+            li.appendChild(pk.node);
+          });
+          var off = el("button", "btn small-btn", u.disabled ? "Aktivera" : "Stäng av"); off.type = "button";
+          off.addEventListener("click", async function () {
+            var d = await api("/api/local/admin/users/" + u.id, json("PATCH", { disabled: !u.disabled }));
+            renderList(d.users);
+          });
+          var del = el("button", "btn small-btn adm-del", "Ta bort"); del.type = "button";
+          del.addEventListener("click", async function () {
+            if (!confirm("Ta bort kontot " + u.name + " (" + u.email + ")? Tittarhistoriken försvinner också.")) return;
+            var d = await api("/api/local/admin/users/" + u.id, json("DELETE"));
+            renderList(d.users);
+          });
+          var adm = el("button", "btn small-btn", u.is_admin ? "Ta bort admin" : "Gör till admin"); adm.type = "button";
+          adm.addEventListener("click", async function () {
+            if (!u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
+            try { var d = await api("/api/local/admin/users/" + u.id, json("PATCH", { is_admin: !u.is_admin })); renderList(d.users); }
+            catch (err) { msg.className = "msg error"; msg.textContent = err.message; }
+          });
+          var mine = u.id === data.me;
+          var btns = mine ? [pw] : [pw, secBtn, adm, off, del];
+          if (u.is_admin && !mine) btns = [pw, adm, off, del];   // admin ser alla bibliotek
+          if (mine) acts.appendChild(el("span", "small", "Ditt konto"));
+          btns.forEach(function (b) { acts.appendChild(b); });
+          li.appendChild(acts);
+        }
+        list.appendChild(li);
+      });
+    }
+    renderList(data.users);
+  }
+
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+)?|requests|senaste\/[^/]+)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+)?|requests|senaste\/[^/]+|anvandare)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -523,6 +688,7 @@
     if (p === "/plex") job = plexView(root, null);
     else if ((m = /^\/plex\/([^/]+)$/.exec(p))) job = plexView(root, decodeURIComponent(m[1]));
     else if (p === "/requests") job = requestsView(root);
+    else if (p === "/anvandare") job = adminView(root);
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);
     else return;
     Promise.resolve(job).catch(function (e) {

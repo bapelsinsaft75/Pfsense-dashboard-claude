@@ -11,7 +11,7 @@ import urllib.parse
 
 import httpx
 
-from . import config, plex
+from . import accounts, config, plex
 
 log = logging.getLogger("player")
 
@@ -52,8 +52,9 @@ def _cleanup():
         SESSIONS.pop(sid, None)
 
 
-async def _pick_item(c, token, rating_key):
-    """Film/avsnitt att spela. För en serie: avsnittet som är påbörjat, annars nästa osedda (annars första)."""
+async def _pick_item(c, token, rating_key, local_uid=None):
+    """Film/avsnitt att spela. För en serie: avsnittet som är påbörjat, annars nästa osedda (annars första).
+    local_uid: e-postkonto – använd kontots egen historik i stället för Plex."""
     r = await c.get(f"{config.PLEX_URL}/library/metadata/{rating_key}", headers={"Accept": "application/json",
                                                                                "X-Plex-Token": token})
     if r.status_code in (401, 403):
@@ -71,9 +72,12 @@ async def _pick_item(c, token, rating_key):
         eps = r.json()["MediaContainer"].get("Metadata") or []
         if not eps:
             raise plex.PlexError("Serien har inga avsnitt i Plex.")
+        if local_uid:
+            for e in eps:
+                accounts.overlay(local_uid, e)
         ep = next((e for e in eps if e.get("viewOffset")), None) \
             or next((e for e in eps if not e.get("viewCount")), None) or eps[0]
-        meta = ep
+        meta = {**ep, "librarySectionID": ep.get("librarySectionID") or meta.get("librarySectionID")}
     if meta.get("type") not in ("movie", "episode"):
         raise plex.PlexError("Det här går inte att spela upp.")
     return meta
@@ -127,7 +131,7 @@ async def _select_streams(c, token, part_id, **ids):
         log.info("Kunde inte välja spår i Plex: %s", r.status_code)
 
 
-async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, audio=None):
+async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, audio=None, allowed_sections=None):
     """Startar en uppspelning och returnerar adressen till spellistan (via den här servern).
 
     subtitle: undertextspårets id från Plex (0 = av, None = behåll Plex val).
@@ -137,12 +141,24 @@ async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, 
     if not config.PLEX_URL:
         raise plex.PlexError("Plex-servern är inte konfigurerad.")
     token = user_row["server_token"] or config.PLEX_TOKEN
+    local = accounts.is_local(user_row)
     sid = secrets.token_hex(16)
+    restore = {}
+    show_info = {}
     async with plex._lan_client() as c:
-        meta = await _pick_item(c, token, rating_key)
+        meta = await _pick_item(c, token, rating_key, user_row["id"] if local else None)
         rk = str(meta["ratingKey"])
         if not _part(meta).get("Stream"):        # listor saknar spåren; hämta hela posten
             meta = {**meta, **(await _full_meta(c, token, rk))}
+        if local:
+            # E-postkonton spelar med serverns behörighet: bara bibliotek som administratören gett kontot
+            if allowed_sections is not None and accounts.section_of(meta) not in allowed_sections:
+                raise plex.PlexError("Du har inte tillgång till den här titeln.")
+            accounts.overlay(user_row["id"], meta)
+            if meta.get("type") == "episode" and meta.get("grandparentRatingKey"):
+                show = await _full_meta(c, token, meta["grandparentRatingKey"])
+                show_info = {"show_key": str(meta["grandparentRatingKey"]),
+                             "season_key": str(meta.get("parentRatingKey") or ""), "show_total": show.get("leafCount")}
         part = _part(meta)
         subs, audios = _subtitles(part), _audio(part)
         change = {}
@@ -157,6 +173,13 @@ async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, 
             for a in audios:
                 a["selected"] = a["id"] == int(audio)
         if change:
+            if local:
+                # Valet gäller bara den här uppspelningen: serverkontots egna val i Plex återställs direkt efter start
+                old_sub = next((x["id"] for x in _subtitles(part) if x["selected"]), 0)
+                old_aud = next((x["id"] for x in _audio(part) if x["selected"]), None)
+                restore = {"subtitleStreamID": old_sub}
+                if old_aud:
+                    restore["audioStreamID"] = old_aud
             await _select_streams(c, token, part["id"], **change)
     duration = int(meta.get("duration") or 0)
     if at is not None:
@@ -172,9 +195,12 @@ async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, 
         "subtitleSize": "100", "audioBoost": "100", "subtitles": "burn", "copyts": "0",
         "offset": str(offset // 1000), "session": sid, "location": "lan", "hasMDE": "1",
     }
+    for k, v in change.items():
+        params[k] = str(v)
     SESSIONS[sid] = {
         "user_id": user_row["id"], "token": token, "rating_key": rk, "duration": duration,
         "params": params, "touched": time.time(), "last_report": 0, "state": "playing",
+        "local": local, "show_info": show_info, "restore": restore, "part_id": part.get("id"),
     }
     title = meta.get("title")
     if meta.get("type") == "episode":
@@ -191,7 +217,7 @@ async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, 
         "offset": offset,
         "subtitles": subs,
         "audio": audios,
-        "plex_url": config.plex_web_url(rk),
+        "plex_url": None if local else config.plex_web_url(rk),
     }
 
 
@@ -212,8 +238,28 @@ def upstream_url(session, path, query):
     return base + ("?" + query if query else "")
 
 
+async def restore_selection(session):
+    """E-postkonton: lägg tillbaka serverkontots ljud/undertextval i Plex när omkodningen har startat."""
+    ids, session["restore"] = session.get("restore") or {}, {}
+    if not ids or not session.get("part_id"):
+        return
+    try:
+        async with plex._lan_client() as c:
+            await _select_streams(c, session["token"], session["part_id"], **ids)
+    except httpx.HTTPError:
+        pass
+
+
 async def timeline(session, sid, state, time_ms):
     """Rapporterar uppspelningsläget till Plex (fortsätt där du slutade, sedd-markering)."""
+    if session.get("local"):
+        # E-postkonto: historiken sparas här, inte på serverkontot i Plex
+        if state in ("paused", "stopped") or time.time() - session.get("last_report", 0) > 25:
+            session["last_report"] = time.time()
+            accounts.save_progress(session["user_id"], {"rating_key": session["rating_key"],
+                                                        "duration": session["duration"], **session["show_info"]},
+                                   time_ms, False)
+        return
     params = {"ratingKey": session["rating_key"], "key": f"/library/metadata/{session['rating_key']}",
               "state": state, "time": str(int(time_ms)), "duration": str(session["duration"] or 0),
               "hasMDE": "1"}

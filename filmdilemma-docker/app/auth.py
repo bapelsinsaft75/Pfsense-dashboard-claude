@@ -150,6 +150,6 @@ def user_json(row):
         "created_at": row["created_at"],
         "rated_count": rated,
         "watched_count": watched,
-        "auth_provider": "plex",
-        "has_password": False,
+        "auth_provider": "local" if (row["auth"] or "plex") == "local" else "plex",
+        "has_password": (row["auth"] or "plex") == "local",
     }

@@ -23,7 +23,7 @@ from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, Redir
 from starlette.middleware import Middleware
 from starlette.routing import Route
 
-from . import auth, config, db, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
+from . import accounts, auth, config, db, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -287,7 +287,8 @@ async def auth_refresh(request):
                        (b.get("refresh_token", ""),)).fetchone()
     # Kontrollera med jämna mellanrum att Plex-kontot fortfarande har tillgång till servern
     if row and not await plex.reverify_user(row):
-        resp = err("Ditt Plex-konto har inte längre tillgång till servern.", 401)
+        resp = err("Kontot är avstängt." if accounts.is_local(row)
+                   else "Ditt Plex-konto har inte längre tillgång till servern.", 401)
         auth.clear_session_cookie(resp)
         return resp
     t = auth.refresh(b.get("refresh_token", ""))
@@ -307,6 +308,76 @@ async def auth_logout(request):
     resp = ok()
     auth.clear_session_cookie(resp)
     return resp
+
+
+@route("/api/local/login/email", methods=("POST",))
+async def login_email(request):
+    """Inloggning med e-post och lösenord för konton som administratören har skapat."""
+    if rate_limited(request, "email-login", 10, 300):
+        return err("För många inloggningsförsök. Vänta några minuter.", 429)
+    b = await body_json(request)
+    email, pw = str(b.get("email") or "")[:200], str(b.get("password") or "")[:200]
+    row = await asyncio.to_thread(accounts.authenticate, email, pw)
+    if not row:
+        return err("Fel e-post eller lösenord.", 401)
+    if row["disabled"]:
+        return err("Kontot är avstängt. Kontakta administratören.", 403)
+    conn = db.connect()
+    conn.execute("UPDATE users SET last_login=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
+    conn.commit()
+    tokens = auth.issue_tokens(row["id"])
+    resp = ok({"status": "ok", **tokens, "user": auth.user_json(row)})
+    auth.set_session_cookie(resp, request, row["id"])
+    return resp
+
+
+def _require_admin(request):
+    u, e = require_user(request)
+    if e:
+        return None, e
+    if not u["is_admin"]:
+        return None, err("Bara administratören kan göra det här.", 403)
+    return u, None
+
+
+@route("/api/local/admin/users", methods=("GET", "POST"))
+async def admin_users(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if request.method == "GET":
+        secs = [{"key": r["key"], "title": r["title"], "type": r["type"]}
+                for r in db.connect().execute("SELECT * FROM plex_sections ORDER BY rowid")]
+        return ok({"users": accounts.list_users(), "sections": secs, "min_password": accounts.MIN_PASSWORD,
+                   "me": u["id"]})
+    b = await body_json(request)
+    try:
+        uid = await asyncio.to_thread(accounts.create, u["id"], b.get("name"), b.get("email"), b.get("password"),
+                                      b.get("sections"), bool(b.get("is_admin")))
+    except accounts.AccountError as ex:
+        return err(str(ex), 400)
+    log.info("E-postkonto %s skapat av %s", uid, u["username"])
+    return ok({"id": uid, "users": accounts.list_users()})
+
+
+@route("/api/local/admin/users/{uid:int}", methods=("PATCH", "DELETE"))
+async def admin_user(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    uid = request.path_params["uid"]
+    try:
+        if request.method == "DELETE":
+            accounts.delete(uid, u["id"])
+        else:
+            b = await body_json(request)
+            await asyncio.to_thread(accounts.update, uid, b.get("name"), b.get("email"), b.get("password") or None,
+                                    b["sections"] if "sections" in b else "keep",
+                                    b.get("disabled") if "disabled" in b else None,
+                                    bool(b["is_admin"]) if "is_admin" in b else None, u["id"])
+    except accounts.AccountError as ex:
+        return err(str(ex), 400)
+    return ok({"users": accounts.list_users()})
 
 
 _LOGIN_ART = {"at": 0, "items": []}
@@ -336,7 +407,8 @@ async def local_session_get(request):
     if not user:
         return err("Inte inloggad.", 401)
     if not await plex.reverify_user(user):
-        resp = err("Ditt Plex-konto har inte längre tillgång till servern.", 401)
+        resp = err("Kontot är avstängt." if accounts.is_local(user)
+                   else "Ditt Plex-konto har inte längre tillgång till servern.", 401)
         auth.clear_session_cookie(resp)
         return resp
     resp = ok({"status": "ok", **auth.issue_tokens(user["id"]), "user": auth.user_json(user)})
@@ -1067,7 +1139,8 @@ async def local_movie_status(request):
         "movie_id": mid,
         "media_type": (mrow["media_type"] if mrow else None) or ("tv" if mid > db.TV_OFFSET else "movie"),
         "on_plex": rk is not None,
-        "plex_url": config.plex_web_url(rk) if rk else None,
+        "plex_url": config.plex_web_url(rk) if rk and not accounts.is_local(u) else None,
+        "can_request": bool(u) and not accounts.is_local(u),
         "watched": mid in st.watched,
         "request_status": req["status"] if req else None,
         "request_backend": config.request_backend(),
@@ -1083,6 +1156,8 @@ async def local_request_create(request):
     u, e = require_user(request)
     if e:
         return e
+    if accounts.is_local(u):
+        return err("Konton med e-post kan inte önska titlar. Be administratören.", 403)
     b = await body_json(request)
     mid = int(b.get("movie_id") or 0)
     row = _movie_row(mid)
@@ -1165,6 +1240,8 @@ def _user_section_keys(u):
     conn = db.connect()
     if u["is_admin"]:
         return [r[0] for r in conn.execute("SELECT key FROM plex_sections")]
+    if accounts.is_local(u):
+        return accounts.section_keys(u, [r[0] for r in conn.execute("SELECT key FROM plex_sections")])
     return [r[0] for r in conn.execute("SELECT section_key FROM user_sections WHERE user_id=?", (u["id"],))]
 
 
@@ -1174,7 +1251,7 @@ async def local_plex_sections(request):
     if e:
         return e
     keys = _user_section_keys(u)
-    if not keys and not u["is_admin"]:
+    if not keys and not u["is_admin"] and not accounts.is_local(u):
         # Biblioteksbehörighet har inte synkats än för den här användaren
         asyncio.create_task(_safe(plex.sync_watched(u["id"])))
     rows = db.connect().execute("SELECT * FROM plex_sections ORDER BY rowid").fetchall()
@@ -1252,10 +1329,20 @@ async def local_plex_item(request):
     except Exception as ex:  # noqa: BLE001
         log.warning("Plex-detaljer %s: %s", rk, ex)
         return err("Kunde inte hämta uppgifter från Plex.", 502)
+    local_user = accounts.is_local(u)
+    if local_user:   # e-postkonto: egen tittarhistorik i stället för serverkontots i Plex
+        meta.pop("lastViewedAt", None)
+        accounts.overlay(u["id"], meta)
+        for sn in seasons:
+            accounts.overlay(u["id"], sn)
     if not row:
         # Nytillagd i Plex (efter senaste bibliotekssynken): koppla till TMDB direkt
         sec = str(meta.get("librarySectionID") or "")
-        if keys and sec and sec not in keys and not u["is_admin"]:
+        if accounts.is_local(u) and not u["is_admin"]:
+            sec = accounts.section_of(meta)
+            if sec not in keys:
+                return err("Du har inte tillgång till den här titeln.", 403)
+        elif keys and sec and sec not in keys and not u["is_admin"]:
             return err("Du har inte tillgång till den här titeln.", 403)
         try:
             lid = await plex.local_id_for(meta)
@@ -1297,7 +1384,7 @@ async def local_plex_item(request):
         else (f"/api/local/plex/img?path={row['thumb']}" if row["thumb"] else None),
         "backdrop_url": poster_url(movie["backdrop_path"], "w1280") if movie and movie["backdrop_path"]
         else (f"/api/local/plex/img?path={row['art']}" if row["art"] else None),
-        "plex_url": config.plex_web_url(rk),
+        "plex_url": None if local_user else config.plex_web_url(rk),
         "film_url": f"/movies/{movie['id']}" if movie else None,
         "watched": (viewed is not None and total and viewed >= total) or (not is_show and (meta.get("viewCount") or 0) > 0),
         "in_progress": bool(meta.get("viewOffset")) and not is_show,
@@ -1344,16 +1431,19 @@ async def local_plex_latest(request):
         log.warning("Senaste från Plex: %s", ex)
         return err("Kunde inte hämta från Plex.", 502)
     local = {r["rating_key"]: r["tmdb_id"] for r in conn.execute("SELECT rating_key, tmdb_id FROM plex_items")}
+    local_user = accounts.is_local(u)
     out = []
     for it in items:
         rk = str(it.get("ratingKey"))
+        if local_user:
+            accounts.overlay(u["id"], it)
         if kind == "movies":
             lid = local.get(rk)
             out.append({"rating_key": rk, "type": "movie", "title": it.get("title"), "year": it.get("year"),
                         "added_at": it.get("addedAt"), "section": it.get("_section"),
                         "poster_url": f"/api/local/plex/img?path={it['thumb']}" if it.get("thumb") else None,
                         "watched": (it.get("viewCount") or 0) > 0, "url": f"/movies/{lid}" if lid else None,
-                        "plex_url": config.plex_web_url(rk)})
+                        "plex_url": None if local_user else config.plex_web_url(rk)})
         else:
             show_rk = str(it.get("grandparentRatingKey") or "")
             s_no, e_no = it.get("parentIndex"), it.get("index")
@@ -1364,7 +1454,8 @@ async def local_plex_latest(request):
                         "episode_code": code, "year": it.get("year"), "added_at": it.get("addedAt"),
                         "aired": it.get("originallyAvailableAt"), "section": it.get("_section"),
                         "poster_url": f"/api/local/plex/img?path={poster}" if poster else None,
-                        "watched": (it.get("viewCount") or 0) > 0, "plex_url": config.plex_web_url(rk)})
+                        "watched": (it.get("viewCount") or 0) > 0,
+                        "plex_url": None if local_user else config.plex_web_url(rk)})
     data = {"kind": kind, "year": year if kind == "movies" else None, "items": out}
     _latest_cache[key] = (time.time(), data)
     return ok(data)
@@ -1457,8 +1548,9 @@ async def local_play_start(request):
             return int(v) if isinstance(v, (int, str)) and str(v).isdigit() else None
         at = b.get("at")
         at = int(at) if isinstance(at, (int, float)) and at >= 0 else None
+        allowed = set(_user_section_keys(u)) if accounts.is_local(u) and not u["is_admin"] else None
         d = await player.start(u, request.path_params["rk"], bool(b.get("from_start")), num(b.get("subtitle")), at,
-                               num(b.get("audio")))
+                               num(b.get("audio")), allowed)
         d["custom_subtitles"] = _custom_subs(u["id"], d["rating_key"])
         return ok(d)
     except plex.PlexError as ex:
@@ -1513,6 +1605,8 @@ async def local_play_proxy(request):
             if r.status_code != 200:
                 log.info("Plex svarade %s för %s", r.status_code, path)
                 return Response(status_code=r.status_code if r.status_code in (400, 403, 404) else 502)
+            if path == "start.m3u8" and sess.get("restore"):
+                await player.restore_selection(sess)
             return Response(_rewrite_playlist(r.text, sid), media_type="application/vnd.apple.mpegurl",
                             headers={"Cache-Control": "no-store"})
         req = client.build_request("GET", url, headers=headers)
@@ -1680,7 +1774,7 @@ async def lifespan(app):
 
 # ------------------------------------------------------------------ spärr: inloggning krävs
 
-PUBLIC_EXACT = {"/plex-login", "/api/local/plex/pin", "/api/local/session", "/api/local/login-art", "/api/v1/auth/refresh",
+PUBLIC_EXACT = {"/plex-login", "/api/local/plex/pin", "/api/local/session", "/api/local/login-art", "/api/local/login/email", "/api/v1/auth/refresh",
                 "/api/v1/auth/logout", "/__fd/pass", "/api/v1/pass-trade", "/favicon.svg", "/favicon.ico",
                 "/manifest.json", "/robots.txt", "/apple-touch-icon.png"}
 PUBLIC_PREFIX = ("/api/local/plex/pin/", "/local/", "/static/", "/v/", "/fonts/", "/icon-")

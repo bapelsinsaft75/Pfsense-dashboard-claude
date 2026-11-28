@@ -149,7 +149,9 @@ async def still_has_access(user_row):
 
 async def reverify_user(user_row, force=False):
     """Kontrollerar åtkomsten igen (högst var 6:e timme). Spärrar användaren om åtkomsten är borta."""
-    from . import auth
+    from . import accounts, auth
+    if accounts.is_local(user_row):        # e-postkonto: inget Plex-konto att kontrollera
+        return not user_row["disabled"]
     if not force and time.time() - (user_row["verified_at"] or 0) < VERIFY_EVERY:
         return True
     ok = await still_has_access(user_row)

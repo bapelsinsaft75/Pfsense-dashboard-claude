@@ -189,6 +189,17 @@ CREATE TABLE IF NOT EXISTS tmdb_find (
     tmdb_id INTEGER,
     media TEXT                    -- movie / tv / NULL (hittades inte)
 );
+CREATE TABLE IF NOT EXISTS user_progress (     -- tittarhistorik för e-postkonton (de har ingen egen Plex)
+    user_id INTEGER NOT NULL,
+    rating_key TEXT NOT NULL,     -- film eller avsnitt
+    show_key TEXT,                -- serien (för avsnitt)
+    season_key TEXT,              -- säsongen (för avsnitt)
+    offset_ms INTEGER DEFAULT 0,
+    duration INTEGER DEFAULT 0,
+    watched INTEGER DEFAULT 0,
+    updated_at INTEGER,
+    PRIMARY KEY (user_id, rating_key)
+);
 CREATE TABLE IF NOT EXISTS user_subtitles (   -- egna undertexter som användaren laddat upp
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -224,7 +235,9 @@ def connect():
 MIGRATIONS = [("plex_items", "art", "TEXT"), ("plex_items", "imdb_id", "TEXT"), ("plex_items", "tvdb_id", "TEXT"),
               ("movies", "media_type", "TEXT DEFAULT 'movie'"), ("requests", "media_type", "TEXT DEFAULT 'movie'"),
               ("requests", "seerr_id", "INTEGER"), ("requests", "updated_at", "TEXT"),
-              ("users", "disabled", "INTEGER DEFAULT 0"), ("users", "verified_at", "INTEGER")]
+              ("users", "disabled", "INTEGER DEFAULT 0"), ("users", "verified_at", "INTEGER"),
+              ("users", "auth", "TEXT DEFAULT 'plex'"), ("users", "password_hash", "TEXT"),
+              ("users", "local_sections", "TEXT"), ("users", "created_by", "INTEGER")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000

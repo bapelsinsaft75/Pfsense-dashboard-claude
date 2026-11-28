@@ -251,15 +251,20 @@
         w.addEventListener("click", function () { window.fdPlay(st.plex_rating_key); });
         children.push(w);
       }
-      children.push(el("a", {
-        class: "fd-plex-btn" + (window.fdPlay && st.plex_rating_key ? "" : " fd-plex-primary"),
-        href: st.plex_url || "#", target: "_blank", rel: "noopener"
-      }, [el("span", { text: "Watch on Plex" })]));
+      if (st.plex_url) {   // e-postkonton har inget Plex-konto: bara Watch
+        children.push(el("a", {
+          class: "fd-plex-btn" + (window.fdPlay && st.plex_rating_key ? "" : " fd-plex-primary"),
+          href: st.plex_url, target: "_blank", rel: "noopener"
+        }, [el("span", { text: "Watch on Plex" })]));
+      }
       children.push(el("span", { class: "fd-plex-badge fd-plex-src-plex", text: "Finns i Plex" }));
       if (st.watched) children.push(el("span", { class: "fd-plex-badge fd-plex-seen", text: "✓ Sedd" }));
     } else if (!st.logged_in) {
       children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
       children.push(el("a", { class: "fd-plex-btn", href: loginUrl(), text: "Logga in via Plex för att önska" }));
+    } else if (st.can_request === false) {
+      children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
+      children.push(el("span", { class: "fd-plex-note", text: "Finns inte i biblioteket." }));
     } else if (st.request_status && st.request_status !== "failed") {
       var label = {
         pending: st.request_backend === "seerr" ? "Önskad – väntar på godkännande" : "Önskad – väntar på att läggas till",
@@ -506,6 +511,43 @@
     'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>';
 
+  // Vem är inloggad (från inloggningen; uppdateras en gång per sidvisning)
+  function me() { try { return JSON.parse(localStorage.getItem("user") || "null") || {}; } catch (e) { return {}; } }
+  (async function refreshMe() {
+    try {
+      var r = await api("/api/local/config");
+      if (r.ok && r.data && r.data.user) localStorage.setItem("user", JSON.stringify(r.data.user));
+    } catch (e) {}
+  })();
+
+  var USERS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg>';
+
+  function addMenuItem(profile, after, id, href, label, iconSvg) {
+    var item = document.getElementById(id);
+    if (item) return item;
+    item = profile.cloneNode(true);
+    item.id = id;
+    item.setAttribute("href", href);
+    var svg = item.querySelector("svg");
+    if (svg) {
+      var tmp = document.createElement("span");
+      tmp.innerHTML = iconSvg;
+      var icon = tmp.firstChild;
+      icon.setAttribute("class", svg.getAttribute("class") || "");
+      svg.replaceWith(icon);
+    }
+    // byt bara texten, behåll ikonen
+    Array.prototype.forEach.call(item.childNodes, function (n) { if (n.nodeType === 3 && n.textContent.trim()) n.textContent = label; });
+    if ((item.textContent || "").indexOf(label) === -1) item.appendChild(document.createTextNode(label));
+    item.addEventListener("click", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      document.body.click();   // stäng användarmenyn
+      inAppGo(href);
+    }, true);
+    after.insertAdjacentElement("afterend", item);
+    return item;
+  }
+
   function patchUserMenu() {
     var profile = null;
     document.querySelectorAll('a[href="/profile"]').forEach(function (a) {
@@ -513,28 +555,11 @@
     });
     if (!profile) return;
     var menu = profile.parentElement && profile.parentElement.parentElement;
-    if (!document.getElementById("fd-menu-requests")) {
-      var item = profile.cloneNode(true);
-      item.id = "fd-menu-requests";
-      item.setAttribute("href", "/requests");
-      var svg = item.querySelector("svg");
-      if (svg) {
-        var tmp = document.createElement("span");
-        tmp.innerHTML = REQ_ICON;
-        var icon = tmp.firstChild;
-        icon.setAttribute("class", svg.getAttribute("class") || "");
-        svg.replaceWith(icon);
-      }
-      // byt bara texten, behåll ikonen
-      Array.prototype.forEach.call(item.childNodes, function (n) { if (n.nodeType === 3 && n.textContent.trim()) n.textContent = "Requests"; });
-      if ((item.textContent || "").indexOf("Requests") === -1) item.appendChild(document.createTextNode("Requests"));
-      item.addEventListener("click", function (e) {
-        e.preventDefault(); e.stopPropagation();
-        document.body.click();   // stäng användarmenyn
-        inAppGo("/requests");
-      }, true);
-      profile.insertAdjacentElement("afterend", item);
-    }
+    var u = me(), last = profile;
+    // E-postkonton kan inte önska (Seerr och watchlist kräver ett Plex-konto)
+    // (en admin med e-postkonto ser ändå allas önskningar)
+    if (u.auth_provider !== "local" || u.is_admin) last = addMenuItem(profile, last, "fd-menu-requests", "/requests", "Requests", REQ_ICON);
+    if (u.is_admin) addMenuItem(profile, last, "fd-menu-users", "/anvandare", "Användare", USERS_ICON);
     (menu || document).querySelectorAll("button, a").forEach(function (b) {
       var t = (b.textContent || "").trim().replace(/\s+/g, " ");
       if (USER_MENU_HIDE.test(t)) hide(b.parentElement && b.parentElement.childElementCount === 1 ? b.parentElement : b);

@@ -163,3 +163,36 @@
   text-transform: none !important; letter-spacing: -.01em !important; color: var(--text, #f2efe8) !important; white-space: nowrap;
   text-shadow: none !important; font-size: 1.12em !important; text-box: normal !important; }
 .fd-wm-new::after, .fd-wm-new::before { display: none !important; }
+
+/* Användare (admin) */
+.fd-local-root .adm-card { margin: 18px 0 8px; padding: 22px; border: 1px solid var(--hairline-2, #3e3e48); border-radius: 16px; background: var(--surface, #18181c); }
+.fd-local-root .adm-card h2, .fd-local-root .adm-h2 { margin: 0 0 14px; font-family: 'Fraunces Display', Georgia, serif; font-weight: 600; font-size: 22px; }
+.fd-local-root .adm-h2 { margin-top: 28px; }
+.fd-local-root .adm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.fd-local-root .adm-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text-2, #b3b0aa); }
+.fd-local-root .adm-field input { height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--bg, #0e0e10); color: var(--text, #f2efe8); font: inherit; font-size: 15px; font-weight: 400; }
+.fd-local-root .adm-field input:focus { outline: none; border-color: var(--accent, #ffc800); box-shadow: 0 0 0 3px rgba(255,200,0,.18); }
+.fd-local-root .adm-gen { align-self: flex-start; margin-top: 4px; }
+.fd-local-root .adm-secs { margin: 16px 0 0; padding: 12px 14px; border: 1px solid var(--hairline, #2e2e36); border-radius: 12px; }
+.fd-local-root .adm-secs legend { padding: 0 6px; font-size: 13px; font-weight: 600; color: var(--text-2, #b3b0aa); }
+.fd-local-root .adm-seclist { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; }
+.fd-local-root .adm-check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.fd-local-root .adm-check input { width: 17px; height: 17px; accent-color: var(--accent, #ffc800); }
+.fd-local-root .adm-submit { margin-top: 18px; width: auto; padding: 0 22px; }
+.fd-local-root .adm-created { margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: rgba(76,195,138,.1); border: 1px solid rgba(76,195,138,.4); font-size: 14px; }
+.fd-local-root .adm-cred { margin-top: 8px; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.7; user-select: all; }
+.fd-local-root .adm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.fd-local-root .adm-user { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--hairline, #2e2e36); border-radius: 14px; background: var(--surface, #18181c); }
+.fd-local-root .adm-user.is-off { opacity: .6; }
+.fd-local-root .adm-who { flex: 1 1 260px; min-width: 0; }
+.fd-local-root .adm-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fd-local-root .adm-tag { padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; font-size: 12px; font-weight: 600; }
+.fd-local-root .adm-tag.is-plex { color: var(--accent, #ffc800); }
+.fd-local-root .adm-tag.is-mail { color: #5aa0f0; }
+.fd-local-root .adm-tag.is-admin { color: var(--success, #4cc38a); }
+.fd-local-root .adm-tag.is-off { color: var(--error, #f0614f); }
+.fd-local-root .adm-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.fd-local-root .adm-del { color: var(--error, #f0614f); }
+.fd-local-root .adm-user .adm-secs { flex-basis: 100%; }
+.fd-local-root .adm-user .adm-secs .btn { margin-top: 10px; }
+.fd-local-root .adm-admin { margin-top: 14px; }

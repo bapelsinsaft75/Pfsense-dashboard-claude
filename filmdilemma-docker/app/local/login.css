@@ -43,3 +43,29 @@ h1{font-family:'Fraunces Display',Georgia,serif;font-weight:600;letter-spacing:-
   .grad{background:linear-gradient(0deg,#0b0b0d 25%,rgba(11,11,13,.6) 70%,rgba(11,11,13,.35))}
 }
 @media (prefers-reduced-motion:reduce){.bd.on{animation:none;transform:none}.bd{transition:none}.btn{transition:none}}
+
+/* Två sätt att logga in: Plex eller e-post */
+.choices{display:flex;gap:12px;flex-wrap:wrap}
+.btn-ghost{background:rgba(18,18,22,.6);color:var(--text);border:1px solid rgba(255,255,255,.2);box-shadow:none;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.btn-ghost:hover{background:rgba(40,40,46,.85)}
+.btn-ghost.active{border-color:var(--accent);color:var(--accent)}
+.btn.wide{width:100%}
+.panel{margin-top:22px;width:min(420px,100%);padding:24px 24px 20px;border-radius:20px;background:rgba(16,16,20,.66);border:1px solid rgba(255,255,255,.1);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%);box-shadow:0 30px 70px -20px rgba(0,0,0,.8)}
+.panel[hidden]{display:none}
+.panel h2{margin:0 0 4px;font-family:'Fraunces Display',Georgia,serif;font-weight:600;font-size:22px}
+.panel>p{margin:0 0 16px;color:var(--text-2);font-size:14px}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.field span{font-size:13px;font-weight:600;color:var(--text-2);letter-spacing:.02em}
+.field input{height:50px;padding:0 16px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(18,18,22,.75);color:var(--text);font:inherit;font-size:16px}
+.field input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(255,200,0,.2)}
+.field input::placeholder{color:#77736c}
+.fine[hidden]{display:none}
+body.mail-open main{margin-top:6vh}
+body.mail-open .lead{margin-bottom:26px}
+@media (max-width:700px){.choices .btn{flex:1 1 100%}body.mail-open .now{display:none}}
+@media (max-height:820px){body.mail-open .now{display:none}}
+.panel .msg{margin:12px 0 0;min-height:0}
+.panel .msg:empty{display:none}
+body.mail-open h1{font-size:clamp(38px,5vw,64px)}
+body.mail-open .eyebrow{margin-bottom:12px}
+body.mail-open .lead{margin:16px 0 24px}
