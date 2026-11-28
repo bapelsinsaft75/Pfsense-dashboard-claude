@@ -189,6 +189,15 @@ CREATE TABLE IF NOT EXISTS tmdb_find (
     tmdb_id INTEGER,
     media TEXT                    -- movie / tv / NULL (hittades inte)
 );
+CREATE TABLE IF NOT EXISTS user_subtitles (   -- egna undertexter som användaren laddat upp
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    rating_key TEXT NOT NULL,     -- Plex-id för filmen/avsnittet
+    name TEXT NOT NULL,
+    vtt TEXT NOT NULL,            -- WebVTT, tider från filmens början
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_user_subtitles ON user_subtitles (user_id, rating_key);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT

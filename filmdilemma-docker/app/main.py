@@ -23,7 +23,7 @@ from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, Redir
 from starlette.middleware import Middleware
 from starlette.routing import Route
 
-from . import auth, config, db, dilemma, player, plex, ratings, requests_view, tmdb_import
+from . import auth, config, db, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -1364,6 +1364,60 @@ async def local_plex_sync_recent(request):
 
 # ------------------------------------------------------------------ uppspelning (strömmas från Plex)
 
+def _custom_subs(user_id, rk):
+    rows = db.connect().execute("SELECT id, name FROM user_subtitles WHERE user_id=? AND rating_key=? ORDER BY id",
+                                (user_id, str(rk))).fetchall()
+    return [{"id": r["id"], "name": r["name"]} for r in rows]
+
+
+@route("/api/local/subs/{rk}", methods=("GET", "POST"))
+async def local_subs(request):
+    """Egna undertexter för en film/ett avsnitt (bara dina egna)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    rk = request.path_params["rk"]
+    if not rk.isdigit():
+        return err("Okänd titel.", 404)
+    if request.method == "GET":
+        return ok(_custom_subs(u["id"], rk))
+    if int(request.headers.get("content-length") or 0) > subtitles.MAX_BYTES:
+        return err("Filen är för stor (högst 2 MB).", 413)
+    raw = await request.body()
+    if len(raw) > subtitles.MAX_BYTES:
+        return err("Filen är för stor (högst 2 MB).", 413)
+    name = (request.query_params.get("name") or "Egen undertext").strip()[:120] or "Egen undertext"
+    try:
+        vtt = subtitles.to_vtt(subtitles.decode(raw))
+    except subtitles.SubtitleError as ex:
+        return err(str(ex) or "Filen kunde inte läsas som undertext.", 400)
+    conn = db.connect()
+    n = conn.execute("SELECT COUNT(*) FROM user_subtitles WHERE user_id=? AND rating_key=?", (u["id"], rk)).fetchone()[0]
+    if n >= subtitles.MAX_PER_TITLE:
+        return err("Du har redan många egna undertexter för den här titeln. Ta bort någon först.", 400)
+    cur = conn.execute("INSERT INTO user_subtitles (user_id, rating_key, name, vtt) VALUES (?,?,?,?)",
+                       (u["id"], rk, name, vtt))
+    conn.commit()
+    return ok({"id": cur.lastrowid, "name": name, "subtitles": _custom_subs(u["id"], rk)})
+
+
+@route("/api/local/subs/{rk}/{sid:int}", methods=("GET", "DELETE"))
+async def local_sub_file(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    conn = db.connect()
+    row = conn.execute("SELECT * FROM user_subtitles WHERE id=? AND user_id=? AND rating_key=?",
+                       (request.path_params["sid"], u["id"], request.path_params["rk"])).fetchone()
+    if not row:
+        return err("Undertexten finns inte.", 404)
+    if request.method == "DELETE":
+        conn.execute("DELETE FROM user_subtitles WHERE id=?", (row["id"],))
+        conn.commit()
+        return ok({"ok": True})
+    return Response(row["vtt"], media_type="text/vtt; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
 @route("/api/local/play/{rk}", methods=("POST",))
 async def local_play_start(request):
     u, e = require_user(request)
@@ -1371,7 +1425,12 @@ async def local_play_start(request):
         return e
     b = await body_json(request)
     try:
-        return ok(await player.start(u, request.path_params["rk"], bool(b.get("from_start"))))
+        sub, at = b.get("subtitle"), b.get("at")
+        sub = int(sub) if isinstance(sub, (int, str)) and str(sub).isdigit() else None
+        at = int(at) if isinstance(at, (int, float)) and at >= 0 else None
+        d = await player.start(u, request.path_params["rk"], bool(b.get("from_start")), sub, at)
+        d["custom_subtitles"] = _custom_subs(u["id"], d["rating_key"])
+        return ok(d)
     except plex.PlexError as ex:
         return err(str(ex), 404)
     except Exception as ex:  # noqa: BLE001

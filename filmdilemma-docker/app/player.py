@@ -79,8 +79,46 @@ async def _pick_item(c, token, rating_key):
     return meta
 
 
-async def start(user_row, rating_key, from_start=False):
-    """Startar en uppspelning och returnerar adressen till spellistan (via den här servern)."""
+def _part(meta):
+    media = (meta.get("Media") or [{}])[0]
+    return (media.get("Part") or [{}])[0]
+
+
+def _subtitles(part):
+    """Undertextspåren som Plex har för filen (inbäddade och externa)."""
+    out = []
+    for st in part.get("Stream") or []:
+        if st.get("streamType") != 3:
+            continue
+        label = st.get("extendedDisplayTitle") or st.get("displayTitle") or st.get("language") or "Okänt språk"
+        out.append({"id": st.get("id"), "label": label, "language": st.get("languageCode") or st.get("language"),
+                    "codec": st.get("codec"), "forced": bool(st.get("forced")), "selected": bool(st.get("selected"))})
+    return out
+
+
+async def _full_meta(c, token, rk):
+    r = await c.get(f"{config.PLEX_URL}/library/metadata/{rk}", headers={"Accept": "application/json",
+                                                                       "X-Plex-Token": token})
+    if r.status_code != 200:
+        return {}
+    return (r.json()["MediaContainer"].get("Metadata") or [{}])[0]
+
+
+async def _select_subtitle(c, token, part_id, stream_id):
+    """Väljer undertext i Plex för den här användaren (0 = av), precis som Plex egna appar gör."""
+    r = await c.put(f"{config.PLEX_URL}/library/parts/{part_id}",
+                    params={"subtitleStreamID": str(int(stream_id)), "allParts": "1"},
+                    headers={"Accept": "application/json", "X-Plex-Token": token})
+    if r.status_code >= 400:
+        log.info("Kunde inte välja undertext i Plex: %s", r.status_code)
+
+
+async def start(user_row, rating_key, from_start=False, subtitle=None, at=None):
+    """Startar en uppspelning och returnerar adressen till spellistan (via den här servern).
+
+    subtitle: undertextspårets id från Plex (0 = av, None = behåll Plex val).
+    at: starta på denna tid i ms (används när man byter undertext mitt i filmen).
+    """
     _cleanup()
     if not config.PLEX_URL:
         raise plex.PlexError("Plex-servern är inte konfigurerad.")
@@ -88,9 +126,22 @@ async def start(user_row, rating_key, from_start=False):
     sid = secrets.token_hex(16)
     async with plex._lan_client() as c:
         meta = await _pick_item(c, token, rating_key)
-    rk = str(meta["ratingKey"])
+        rk = str(meta["ratingKey"])
+        if not _part(meta).get("Stream"):        # listor saknar spåren; hämta hela posten
+            meta = {**meta, **(await _full_meta(c, token, rk))}
+        part = _part(meta)
+        subs = _subtitles(part)
+        if subtitle is not None and part.get("id"):
+            sub_id = int(subtitle)
+            if sub_id == 0 or any(s["id"] == sub_id for s in subs):
+                await _select_subtitle(c, token, part["id"], sub_id)
+                for s in subs:
+                    s["selected"] = s["id"] == sub_id
     duration = int(meta.get("duration") or 0)
-    offset = 0 if from_start else int(meta.get("viewOffset") or 0)
+    if at is not None:
+        offset = max(0, int(at))
+    else:
+        offset = 0 if from_start else int(meta.get("viewOffset") or 0)
     if duration and offset > duration * 0.95:
         offset = 0
     params = {
@@ -117,6 +168,7 @@ async def start(user_row, rating_key, from_start=False):
         "rating_key": rk,
         "duration": duration,
         "offset": offset,
+        "subtitles": subs,
         "plex_url": config.plex_web_url(rk),
     }
 
