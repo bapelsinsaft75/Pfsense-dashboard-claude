@@ -129,3 +129,21 @@
 .fd-choices { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 8px auto 12px; }
 .fd-choices .fd-scope { margin: 2px auto; }
 .fd-choices .fd-scope-label { min-width: 70px; text-align: right; }
+
+/* Spelaren */
+.fd-player { position: fixed; inset: 0; z-index: 10000; background: rgba(5, 5, 7, .92); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.fd-player-box { width: min(1280px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.fd-player-bar { display: flex; align-items: center; gap: 14px; color: var(--text, #f2efe8); }
+.fd-player-title { flex: 1; min-width: 0; font-weight: 700; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-player-info { color: var(--text-2, #b3b0aa); font-size: 14px; white-space: nowrap; }
+.fd-player-btn { min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--hairline-2, #3e3e48); background: transparent; color: var(--text, #f2efe8); font: inherit; font-size: 14px; cursor: pointer; }
+.fd-player-btn:hover { background: var(--surface-2, #212127); }
+.fd-player-close { width: 40px; height: 40px; border-radius: 999px; border: 1px solid var(--hairline-2, #3e3e48); background: rgba(14,14,16,.7); color: var(--text, #f2efe8); font-size: 16px; cursor: pointer; flex: none; }
+.fd-player-close:hover { background: var(--surface-2, #212127); }
+.fd-player-stage { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; }
+.fd-player-video { width: 100%; height: 100%; display: block; background: #000; }
+.fd-player-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 10px 16px; border-radius: 10px; background: rgba(14,14,16,.8); color: var(--text, #f2efe8); font-size: 15px; pointer-events: none; text-align: center; }
+.fd-player-msg[hidden] { display: none; }
+@media (max-width: 600px) { .fd-player { padding: 0; background: #000; } .fd-player-stage { border-radius: 0; } .fd-player-bar { padding: 8px 10px; } .fd-player-info { display: none; } }
+/* Watch-knappen */
+.fd-plex-watch { background: var(--accent, #ffc800); border-color: var(--accent, #ffc800); color: var(--accent-ink, #141000); }

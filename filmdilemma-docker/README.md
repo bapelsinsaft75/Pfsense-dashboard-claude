@@ -19,6 +19,7 @@ Inget anrop går till filmdilemma.com. Filmdata kommer från **TMDB** och inlogg
 | Vad ska jag se? (f.d. Dilemma solver) | Föreslår utifrån känsla, era och språk. Välj **Visa: Filmer / TV-serier / Båda** och **Sök bland: Bara Plex / Bara TMDB** (frågar TMDB direkt) **/ Båda**. Finns förslaget i Plex visas **Watch on Plex**, annars **Request movie/show** |
 | Plex-koppling | Fungerar med både nya och äldre Plex-agenter (TMDB-, IMDb- och TVDB-id). Filmer och serier i Plex som saknas i databasen hämtas automatiskt från TMDB |
 | Senaste | Menyval med **Senaste filmer** (de 30 senast tillagda filmerna från innevarande år i din Plex) och **Senaste serier** (de 30 senast tillagda avsnitten), hämtas direkt från Plex. Knappen **Synka senaste** lägger in nytillagda titlar direkt (Watch on Plex och sett-status utan att vänta på 12-timmarssynken) |
+| Watch | Knappen **▶ Watch** i Plex-rutan (filmsida, Vad ska jag se?, Plex- och Senaste-vyerna) spelar filmen eller serien direkt på sidan, strömmat från din Plex via den här servern (Plex-token syns aldrig i webbläsaren). Fortsätter där du slutade (**Börja om** finns), för serier väljs påbörjat eller nästa osedda avsnitt, och tittad tid rapporteras till Plex i ditt namn. **Watch on Plex** finns kvar bredvid |
 | Plex-menyn | **Plex** i menyn listar dina bibliotek (filmer och serier). Klick på en titel öppnar en informationsruta med handling, skådespelare, säsonger, sett-status och betyg från TMDB och IMDb |
 | Request via Plex-watchlist | Standard (`REQUEST_MODE=watchlist`): **Request movie/show** lägger titeln på den inloggades **egen Plex-watchlist**. Seerr:s *Plex Watchlist Sync* önskar den sedan i användarens namn. Kräver att användarna har behörigheten *Auto-Request* i Seerr |
 | Seerr | Med `REQUEST_MODE=seerr` skickas önskningar direkt till Seerr **i den inloggades namn** (matchas på Plex-id, e-post eller Plex-användarnamn). Finns personen inte i Seerr skickas ingen önskan. Status läses tillbaka: väntar på godkännande, godkänd, nekad, tillgänglig |
@@ -147,6 +148,8 @@ Gör så här:
 | `PLEX_URL` / `PLEX_TOKEN` | – | Din Plex-server och admin-token (krävs för inloggning) |
 | `PLEX_LIBRARY_SYNC_HOURS` | `12` | Hur ofta Plex-biblioteken synkas (knappen **Synka nu** på *Plex → Alla bibliotek* synkar direkt) |
 | `PLEX_SYNC_MINUTES` | `30` | Hur ofta sett-historik och Seerr-status synkas |
+| `PLAY_MAX_BITRATE` | `12000` | Högsta bithastighet (kbit/s) när du tittar direkt på sidan med **Watch** |
+| `PLAY_MAX_RESOLUTION` | `1920x1080` | Högsta upplösning vid uppspelning på sidan |
 | `OMDB_API_KEY` | – | Valfri. IMDb-betyg tas från Plex; den här gratisnyckeln (omdbapi.com) används när Plex saknar dem |
 | `REQUEST_MODE` | `watchlist` | `watchlist` = lägg på användarens Plex-watchlist, `seerr` = skicka direkt till Seerr |
 | `SEERR_URL` / `SEERR_API_KEY` | – | Skicka önskningar till Seerr (även Overseerr/Jellyseerr). Gamla namnen `OVERSEERR_URL`/`OVERSEERR_API_KEY` fungerar också |

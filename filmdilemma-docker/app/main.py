@@ -14,13 +14,16 @@ import shutil
 import sys
 import time
 
+import httpx
+
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response,
+                                 StreamingResponse)
 from starlette.middleware import Middleware
 from starlette.routing import Route
 
-from . import auth, config, db, dilemma, plex, ratings, requests_view, tmdb_import
+from . import auth, config, db, dilemma, player, plex, ratings, requests_view, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -153,6 +156,7 @@ def prepare_web():
                 n = n.replace("</head>", '<link rel="stylesheet" href="/local/fd-local.css">'
                                          '<link rel="stylesheet" href="/local/views.css">'
                                          '<script defer src="/local/views.js"></script>'
+                                         '<script defer src="/local/player.js"></script>'
                                          '<script defer src="/local/fd-local.js"></script></head>')
             if n != s:
                 with open(p, "w", encoding="utf-8", errors="surrogateescape") as fh:
@@ -1031,6 +1035,7 @@ async def local_movie_status(request):
                        "(user_id=?) DESC, created_at DESC LIMIT 1", (mid, u["id"] if u else 0)).fetchone()
     mrow = conn.execute("SELECT media_type FROM movies WHERE id=?", (mid,)).fetchone()
     return ok({
+        "plex_rating_key": rk,
         "movie_id": mid,
         "media_type": (mrow["media_type"] if mrow else None) or ("tv" if mid > db.TV_OFFSET else "movie"),
         "on_plex": rk is not None,
@@ -1355,6 +1360,113 @@ async def local_plex_sync_recent(request):
     for k in [k for k in _latest_cache if k[0] == u["id"]]:
         _latest_cache.pop(k, None)
     return ok({"added": added})
+
+
+# ------------------------------------------------------------------ uppspelning (strömmas från Plex)
+
+@route("/api/local/play/{rk}", methods=("POST",))
+async def local_play_start(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    b = await body_json(request)
+    try:
+        return ok(await player.start(u, request.path_params["rk"], bool(b.get("from_start"))))
+    except plex.PlexError as ex:
+        return err(str(ex), 404)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Uppspelning kunde inte startas: %s", ex)
+        return err("Kunde inte starta uppspelningen från Plex.", 502)
+
+
+_PLEX_PATH = "/video/:/transcode/universal/"
+
+
+def _rewrite_playlist(text, sid):
+    """Gör alla adresser i spellistan relativa till den här servern och tar bort Plex-token."""
+    out = []
+    base = f"/api/local/play/s/{sid}/"
+    for line in text.splitlines():
+        if line and not line.startswith("#"):
+            if "://" in line and _PLEX_PATH in line:
+                line = base + line.split(_PLEX_PATH, 1)[1]
+            elif line.startswith(_PLEX_PATH):
+                line = base + line[len(_PLEX_PATH):]
+            line = re.sub(r"([?&])X-Plex-Token=[^&]*&?", r"\1", line).rstrip("?&")
+        elif 'URI="' in line:
+            line = re.sub(r'URI="(?:https?://[^"]*?)?' + re.escape(_PLEX_PATH), 'URI="' + base, line)
+            line = re.sub(r"X-Plex-Token=[^&\"]*&?", "", line)
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+@route("/api/local/play/s/{sid}/{path:path}", methods=("GET",))
+async def local_play_proxy(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    sid, path = request.path_params["sid"], request.path_params["path"]
+    sess = player.get_session(sid, u["id"])
+    if not sess:
+        return err("Uppspelningen har gått ut. Starta igen.", 404)
+    if ".." in path or path.startswith("/"):
+        return Response(status_code=400)
+    url = player.upstream_url(sess, path, request.url.query)
+    headers = player._headers(sess["token"], sid)
+    headers.pop("Accept", None)
+    if request.headers.get("range"):
+        headers["Range"] = request.headers["range"]
+    client = httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), verify=False)
+    try:
+        if path.endswith(".m3u8"):
+            r = await client.get(url, headers=headers)
+            await client.aclose()
+            if r.status_code != 200:
+                log.info("Plex svarade %s för %s", r.status_code, path)
+                return Response(status_code=r.status_code if r.status_code in (400, 403, 404) else 502)
+            return Response(_rewrite_playlist(r.text, sid), media_type="application/vnd.apple.mpegurl",
+                            headers={"Cache-Control": "no-store"})
+        req = client.build_request("GET", url, headers=headers)
+        r = await client.send(req, stream=True)
+    except httpx.HTTPError as ex:
+        await client.aclose()
+        log.info("Strömning från Plex misslyckades: %s", ex)
+        return Response(status_code=502)
+    if r.status_code not in (200, 206):
+        await r.aclose()
+        await client.aclose()
+        return Response(status_code=r.status_code if r.status_code in (400, 403, 404) else 502)
+
+    async def body():
+        try:
+            async for chunk in r.aiter_bytes(64 * 1024):
+                yield chunk
+        finally:
+            await r.aclose()
+            await client.aclose()
+
+    passthru = {k: v for k, v in r.headers.items() if k.lower() in ("content-length", "content-range", "accept-ranges")}
+    passthru["Cache-Control"] = "no-store"
+    return StreamingResponse(body(), status_code=r.status_code, headers=passthru,
+                             media_type=r.headers.get("content-type", "video/mp2t"))
+
+
+@route("/api/local/play/session/{sid}/timeline", methods=("POST",))
+async def local_play_timeline(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    sid = request.path_params["sid"]
+    sess = player.get_session(sid, u["id"])
+    if not sess:
+        return JSONResponse({"detail": "Okänd uppspelning."}, status_code=404)
+    b = await body_json(request)
+    state = b.get("state") if b.get("state") in ("playing", "paused", "stopped") else "playing"
+    t = int(float(b.get("time") or 0) * 1000)   # millisekunder från filmens början (startpunkt + spelad tid)
+    await player.timeline(sess, sid, state, t)
+    if state == "stopped":
+        await player.stop(sess, sid)
+    return ok({"ok": True})
 
 
 @route("/api/local/plex/img", methods=("GET",))

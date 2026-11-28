@@ -240,9 +240,16 @@
     var isTv = st.media_type === "tv";
     var children = [];
     if (st.on_plex) {
+      if (window.fdPlay && st.plex_rating_key) {
+        var w = el("button", { class: "fd-plex-btn fd-plex-primary", type: "button" },
+          [el("span", { class: "fd-plex-icon", text: "▶" }), el("span", { text: "Watch" })]);
+        w.addEventListener("click", function () { window.fdPlay(st.plex_rating_key); });
+        children.push(w);
+      }
       children.push(el("a", {
-        class: "fd-plex-btn fd-plex-primary", href: st.plex_url || "#", target: "_blank", rel: "noopener"
-      }, [el("span", { class: "fd-plex-icon", text: "▶" }), el("span", { text: "Watch on Plex" })]));
+        class: "fd-plex-btn" + (window.fdPlay && st.plex_rating_key ? "" : " fd-plex-primary"),
+        href: st.plex_url || "#", target: "_blank", rel: "noopener"
+      }, [el("span", { text: "Watch on Plex" })]));
       children.push(el("span", { class: "fd-plex-badge fd-plex-src-plex", text: "Finns i Plex" }));
       if (st.watched) children.push(el("span", { class: "fd-plex-badge fd-plex-seen", text: "✓ Sedd" }));
     } else if (!st.logged_in) {

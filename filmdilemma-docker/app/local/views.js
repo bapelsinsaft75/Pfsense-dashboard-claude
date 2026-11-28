@@ -124,8 +124,14 @@
     head.appendChild(chips);
 
     var actions = el("div", "d-actions");
+    if (window.fdPlay) {
+      var watch = el("button", "btn primary d-btn", "▶ Watch");
+      watch.type = "button";
+      watch.addEventListener("click", function () { dlg.close(); window.fdPlay(ratingKey, { title: d.title }); });
+      actions.appendChild(watch);
+    }
     if (d.plex_url) {
-      var play = el("a", "btn primary d-btn", "▶ Watch on Plex");
+      var play = el("a", "btn d-btn", "Watch on Plex");
       play.href = d.plex_url; play.target = "_blank"; play.rel = "noopener"; actions.appendChild(play);
     }
     if (d.film_url) {
