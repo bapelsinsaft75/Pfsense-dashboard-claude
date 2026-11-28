@@ -30,6 +30,22 @@ RADARR_QUALITY_PROFILE = env("RADARR_QUALITY_PROFILE")
 QBITTORRENT_URL = env("QBITTORRENT_URL").rstrip("/")
 QBITTORRENT_USERNAME = env("QBITTORRENT_USERNAME")
 QBITTORRENT_PASSWORD = env("QBITTORRENT_PASSWORD")
+
+
+def _qbit_instances():
+    """En eller flera qBittorrent: QBITTORRENT_* och QBITTORRENT2_* (QBITTORRENT3_* osv. går också)."""
+    out = []
+    for n in ("", "2", "3", "4"):
+        url = env(f"QBITTORRENT{n}_URL").rstrip("/")
+        default = "qBittorrent" + (f" {n}" if n else "")
+        out.append({"id": f"qbittorrent{n}", "env": f"QBITTORRENT{n}", "url": url,
+                    "username": env(f"QBITTORRENT{n}_USERNAME"), "password": env(f"QBITTORRENT{n}_PASSWORD"),
+                    "name": env(f"QBITTORRENT{n}_NAME") or default})
+    # Visa installation 2 i inställningarna även när den inte är ifylld; 3 och 4 bara om de används
+    return [q for i, q in enumerate(out) if q["url"] or i < 2]
+
+
+QBITTORRENTS = _qbit_instances()
 OMDB_API_KEY = env("OMDB_API_KEY")
 # Hur "Request movie/show" fungerar:
 #   watchlist (standard) – lägg titeln på den inloggades Plex-watchlist; Seerr:s "Plex Watchlist Sync" önskar den

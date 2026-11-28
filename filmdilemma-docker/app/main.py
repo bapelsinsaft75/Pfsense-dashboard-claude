@@ -369,10 +369,10 @@ async def admin_connections(request):
     return ok([{"service": "plex", "name": "Plex", "url": config.PLEX_URL or None,
                 "configured": bool(config.PLEX_URL and config.PLEX_TOKEN), "settings": ["PLEX_URL", "PLEX_TOKEN"]},
                {"service": "seerr", "name": "Seerr", "url": config.SEERR_URL or None,
-                "configured": bool(config.SEERR_URL and config.SEERR_API_KEY), "settings": ["SEERR_URL", "SEERR_API_KEY"]},
-               {"service": "qbittorrent", "name": "qBittorrent", "url": config.QBITTORRENT_URL or None,
-                "configured": bool(config.QBITTORRENT_URL), "optional": True,
-                "settings": ["QBITTORRENT_URL", "QBITTORRENT_USERNAME", "QBITTORRENT_PASSWORD"]}])
+                "configured": bool(config.SEERR_URL and config.SEERR_API_KEY), "settings": ["SEERR_URL", "SEERR_API_KEY"]}
+              ] + [{"service": q["id"], "name": q["name"], "url": q["url"] or None, "configured": bool(q["url"]),
+                    "optional": True, "settings": [f"{q['env']}_URL", f"{q['env']}_USERNAME", f"{q['env']}_PASSWORD"]}
+                   for q in config.QBITTORRENTS])
 
 
 @route("/api/local/admin/connections/{service}/test", methods=("POST",))
@@ -380,7 +380,7 @@ async def admin_connection_test(request):
     u, e = _require_admin(request)
     if e:
         return e
-    fn = conncheck.TESTS.get(request.path_params["service"])
+    fn = conncheck.get_test(request.path_params["service"])
     if not fn:
         return err("Okänd tjänst.", 404)
     if rate_limited(request, "conntest", 30, 60):

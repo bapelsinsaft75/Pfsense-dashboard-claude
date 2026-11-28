@@ -115,11 +115,11 @@ async def test_seerr():
     return r
 
 
-async def test_qbittorrent():
-    url = config.QBITTORRENT_URL
-    r = _result("qbittorrent", url, bool(url))
+async def test_qbittorrent(q):
+    url = q["url"]
+    r = _result(q["id"], url, bool(url))
     if not url:
-        r["message"] = "qBittorrent är inte inställt (QBITTORRENT_URL). Valfritt – utan det används Seerrs uppgifter."
+        r["message"] = (f"{q['name']} är inte inställt ({q['env']}_URL). Valfritt – utan det används Seerrs uppgifter.")
         return r
     t0 = time.monotonic()
     hdr = {"Referer": url, "Origin": url}
@@ -132,11 +132,11 @@ async def test_qbittorrent():
             if ver.status_code == 200:
                 r["details"].append("Ingen inloggning behövs (adressen är vitlistad i qBittorrent)")
             elif ver.status_code in (401, 403):
-                if not config.QBITTORRENT_USERNAME:
+                if not q["username"]:
                     r["message"] = "qBittorrent nås, men kräver inloggning."
-                    r["hint"] = "Fyll i QBITTORRENT_USERNAME och QBITTORRENT_PASSWORD."
+                    r["hint"] = f"Fyll i {q['env']}_USERNAME och {q['env']}_PASSWORD."
                     return r
-                ok, sid, why = await qbit_login(c, url)
+                ok, sid, why = await qbit_login(c, q)
                 if not ok:
                     r["message"] = why["message"]
                     r["hint"] = why["hint"]
@@ -152,7 +152,7 @@ async def test_qbittorrent():
                     return r
             else:
                 r["message"] = f"qBittorrent svarade {ver.status_code}."
-                r["hint"] = "Kontrollera att QBITTORRENT_URL är adressen till qBittorrents webbgränssnitt."
+                r["hint"] = f"Kontrollera att {q['env']}_URL är adressen till qBittorrents webbgränssnitt."
                 return r
             r["details"].insert(0, f"qBittorrent {ver.text.strip()}")
             tr = await c.get(f"{url}/api/v2/torrents/info", headers=hdr, cookies=cookies)
@@ -164,14 +164,15 @@ async def test_qbittorrent():
         r["message"], r["hint"] = _explain(ex, url)
         return r
     r["ok"] = True
-    r["message"] = "Anslutningen till qBittorrent fungerar."
+    r["message"] = f"Anslutningen till {q['name']} fungerar."
     return r
 
 
-async def qbit_login(c, url):
-    """Loggar in i qBittorrent. Returnerar (ok, kakor, förklaring vid fel)."""
+async def qbit_login(c, q):
+    """Loggar in i en qBittorrent (q från config.QBITTORRENTS). Returnerar (ok, kakor, förklaring vid fel)."""
+    url = q["url"]
     lr = await c.post(f"{url}/api/v2/auth/login", headers={"Referer": url, "Origin": url},
-                      data={"username": config.QBITTORRENT_USERNAME, "password": config.QBITTORRENT_PASSWORD or ""})
+                      data={"username": q["username"], "password": q["password"] or ""})
     body = (lr.text or "").strip()
     # Kakans namn är "SID" i äldre versioner och t.ex. "QBT_SID_8080" i nyare
     sid = {k: v for k, v in lr.cookies.items() if "SID" in k.upper()}
@@ -194,4 +195,12 @@ async def qbit_login(c, url):
                          "answer": answer}
 
 
-TESTS = {"plex": test_plex, "seerr": test_seerr, "qbittorrent": test_qbittorrent}
+def get_test(service):
+    if service == "plex":
+        return test_plex
+    if service == "seerr":
+        return test_seerr
+    q = next((x for x in config.QBITTORRENTS if x["id"] == service), None)
+    if q:
+        return lambda: test_qbittorrent(q)
+    return None

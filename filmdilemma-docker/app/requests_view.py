@@ -48,7 +48,7 @@ async def _title(media, tmdb_id):
 
 # ---------- qBittorrent (valfritt) ----------
 
-_qbit = {"sid": None, "at": 0, "torrents": {}, "fail_at": 0}
+_qbit = {}           # id -> {"sid", "at", "torrents", "fail_at"}
 
 QBIT_STATES = {
     "downloading": "Laddar ner", "forcedDL": "Laddar ner", "metaDL": "Hämtar information om torrenten",
@@ -61,35 +61,43 @@ QBIT_STATES = {
 }
 
 
-async def _qbit_torrents():
-    """Alla torrents i qBittorrent (hash -> info), cachas i 10 s. Tomt om qBittorrent inte är inställt."""
-    if not config.QBITTORRENT_URL:
-        return {}
+async def _qbit_one(q):
+    """Torrents i en qBittorrent (hash -> info), cachas i 10 s. Vid fel: senaste kända listan."""
+    st = _qbit.setdefault(q["id"], {"sid": None, "at": 0, "torrents": {}, "fail_at": 0})
     now = time.time()
-    if now - _qbit["at"] < 10 or now - _qbit["fail_at"] < 60:
-        return _qbit["torrents"]
+    if now - st["at"] < 10 or now - st["fail_at"] < 60:
+        return st["torrents"]
+    url = q["url"]
     try:
         async with httpx.AsyncClient(timeout=8, verify=False) as c:
-            cookies = {}
-            if config.QBITTORRENT_USERNAME:
-                if not _qbit["sid"]:
-                    from . import conncheck
-                    ok, sid, _why = await conncheck.qbit_login(c, config.QBITTORRENT_URL)
-                    _qbit["sid"] = (sid or {}) if ok else None
-                cookies = _qbit["sid"] or {}
-            r = await c.get(f"{config.QBITTORRENT_URL}/api/v2/torrents/info", cookies=cookies,
-                            headers={"Referer": config.QBITTORRENT_URL})
+            if q["username"] and not st["sid"]:
+                from . import conncheck
+                ok, sid, _why = await conncheck.qbit_login(c, q)
+                st["sid"] = (sid or {}) if ok else None
+            r = await c.get(f"{url}/api/v2/torrents/info", cookies=st["sid"] or {}, headers={"Referer": url})
             if r.status_code == 403:                  # sessionen har gått ut: logga in igen nästa gång
-                _qbit["sid"] = None
+                st["sid"] = None
                 raise httpx.HTTPError("qBittorrent nekade (403)")
             r.raise_for_status()
-            _qbit["torrents"] = {t["hash"].lower(): t for t in r.json() if t.get("hash")}
-            _qbit["at"] = now
+            st["torrents"] = {t["hash"].lower(): {**t, "_client": q["name"]} for t in r.json() if t.get("hash")}
+            st["at"] = now
     except (httpx.HTTPError, ValueError) as ex:
-        _qbit["fail_at"] = now
+        st["fail_at"] = now
         import logging
-        logging.getLogger("requests").info("qBittorrent: %s", ex)
-    return _qbit["torrents"]
+        logging.getLogger("requests").info("%s: %s", q["name"], ex)
+    return st["torrents"]
+
+
+async def _qbit_torrents():
+    """Torrents från alla inställda qBittorrent (hash -> info med "_client" = vilken). Tomt om ingen är inställd."""
+    import asyncio
+    qs = [q for q in config.QBITTORRENTS if q["url"]]
+    if not qs:
+        return {}
+    merged = {}
+    for part in await asyncio.gather(*(_qbit_one(q) for q in qs)):
+        merged.update(part)
+    return merged
 
 
 def _fmt_eta(seconds):
@@ -130,7 +138,7 @@ def _download_info(downloads, torrents):
     size = sum(d.get("size") or 0 for d in downloads)
     left = sum(d.get("sizeLeft") or 0 for d in downloads)
     pct = round(100 * (size - left) / size) if size else None
-    info = {"pct": pct, "speed": None, "eta": None, "seeds": None, "state": None, "source": "seerr"}
+    info = {"pct": pct, "speed": None, "eta": None, "seeds": None, "state": None, "source": "seerr", "client": None}
     hits = [torrents.get(str(d.get("downloadId") or "").lower()) for d in downloads]
     hits = [h for h in hits if h]
     if hits:
@@ -139,7 +147,7 @@ def _download_info(downloads, torrents):
         info.update(pct=round(100 * done / total) if total else pct, source="qbittorrent",
                     speed=sum(h.get("dlspeed") or 0 for h in hits),
                     eta=max(h.get("eta") or 0 for h in hits), seeds=sum(h.get("num_seeds") or 0 for h in hits),
-                    state=hits[0].get("state"))
+                    state=hits[0].get("state"), client=hits[0].get("_client"))
     else:
         info["eta"] = max((_parse_timeleft(d.get("timeLeft")) or 0) for d in downloads) or None
         st = str(downloads[0].get("status") or "").lower()
@@ -291,8 +299,9 @@ def _stages(ctx):
         st.append({"key": "search", "label": f"{tool} kunde inte hantera önskan", "state": "failed"})
         return st, "Misslyckades – se Seerr", None, None
     if done_dl or info:
+        client = (info or {}).get("client") or "qBittorrent"
         st.append({"key": "search", "label": "Hittad", "state": "done",
-                   "detail": f"{tool} hittade en nedladdning och skickade den till qBittorrent"})
+                   "detail": f"{tool} hittade en nedladdning och skickade den till {client}"})
     else:
         st.append({"key": "search", "label": "Söker efter en nedladdning", "state": "current",
                    "detail": f"Seerr har skickat önskan till {tool}, som letar efter en release"})
@@ -302,7 +311,8 @@ def _stages(ctx):
     elif info:
         head, detail = _download_text(info)
         bad = info["state"] in ("error", "missingFiles")
-        st.append({"key": "download", "label": "qBittorrent: " + head, "state": "failed" if bad else "current",
+        st.append({"key": "download", "label": (info.get("client") or "qBittorrent") + ": " + head,
+                   "state": "failed" if bad else "current",
                    "detail": detail, "progress": info["pct"]})
     else:
         st.append({"key": "download", "label": "Laddas ner i qBittorrent", "state": "todo"})
