@@ -99,6 +99,17 @@
     updateSubControls();
   }
 
+  function fillAudio(list) {
+    var sel = P.audioSel;
+    sel.textContent = "";
+    (list || []).forEach(function (a) {
+      var o = el("option", null, a.label); o.value = String(a.id);
+      if (a.selected) o.selected = true;
+      sel.appendChild(o);
+    });
+    P.audioWrap.hidden = !(list && list.length > 1);
+  }
+
   function updateSubControls() {
     var isCustom = !!P.custom;
     P.syncWrap.hidden = !isCustom;
@@ -202,10 +213,11 @@
       P.session = null;
     }
     detach();
-    showMsg(opts.switching ? "Byter undertext …" : "Hämtar från Plex …");
+    showMsg(opts.note || (opts.switching ? "Byter undertext …" : "Hämtar från Plex …"));
     var body = { from_start: !!opts.fromStart };
     if (opts.subtitle != null) body.subtitle = opts.subtitle;
     if (opts.at != null) body.at = opts.at;
+    if (opts.audio != null) body.audio = opts.audio;
     var r, d;
     try {
       r = await fetch("/api/local/play/" + encodeURIComponent(ratingKey), {
@@ -222,6 +234,7 @@
     var first = !P.loadedOnce;
     P.loadedOnce = true;
     fillSubtitles(d.subtitles, d.custom_subtitles, opts.keep);
+    fillAudio(d.audio);
     if (P.custom) renderCustom();
     if (first) {                                   // förra valet för titeln: egen undertext
       var pref = loadPref();
@@ -253,12 +266,16 @@
         });
         hls.loadSource(d.url);
         hls.attachMedia(video);
-        hls.on(Hls.Events.MANIFEST_PARSED, function () { video.play().catch(function () {}); });
+        hls.on(Hls.Events.MANIFEST_PARSED, function () {
+          if (P && P.custom) renderCustom();   // hls.js tömmer videons textspår när en ny ström laddas
+          video.play().catch(function () {});
+        });
         return;
       }
     }
     if (video.canPlayType("application/vnd.apple.mpegurl")) {   // Safari/iOS spelar HLS själv
       video.src = d.url;
+      video.addEventListener("loadedmetadata", function () { if (P && P.custom) renderCustom(); }, { once: true });
       video.play().catch(function () {});
       return;
     }
@@ -276,6 +293,10 @@
     var bar = el("div", "fd-player-bar");
     var title = el("div", "fd-player-title", opts.title || "Startar …");
     var info = el("div", "fd-player-info");
+    var audioWrap = el("label", "fd-player-subs"); audioWrap.hidden = true;
+    audioWrap.appendChild(el("span", "fd-player-subs-label", "Ljud"));
+    var audioSel = el("select", "fd-player-select"); audioSel.setAttribute("aria-label", "Ljudspår");
+    audioWrap.appendChild(audioSel);
     var subWrap = el("label", "fd-player-subs");
     subWrap.appendChild(el("span", "fd-player-subs-label", "Undertext"));
     var subSel = el("select", "fd-player-select"); subSel.setAttribute("aria-label", "Undertext");
@@ -293,7 +314,7 @@
     var file = el("input"); file.type = "file"; file.accept = ".srt,.vtt,text/vtt,application/x-subrip"; file.hidden = true;
     var restart = el("button", "fd-player-btn", "Börja om"); restart.type = "button"; restart.hidden = true;
     var closeBtn = el("button", "fd-player-close", "✕"); closeBtn.type = "button"; closeBtn.setAttribute("aria-label", "Stäng spelaren");
-    bar.appendChild(title); bar.appendChild(info); bar.appendChild(subWrap); bar.appendChild(syncWrap); bar.appendChild(delBtn); bar.appendChild(file); bar.appendChild(restart); bar.appendChild(closeBtn);
+    bar.appendChild(title); bar.appendChild(info); bar.appendChild(audioWrap); bar.appendChild(subWrap); bar.appendChild(syncWrap); bar.appendChild(delBtn); bar.appendChild(file); bar.appendChild(restart); bar.appendChild(closeBtn);
     var stage = el("div", "fd-player-stage");
     var video = el("video", "fd-player-video");
     video.controls = true; video.autoplay = true; video.playsInline = true; video.preload = "auto";
@@ -305,7 +326,7 @@
 
     P = { overlay: overlay, video: video, hls: null, session: null, offset: 0, gen: 0, ratingKey: ratingKey,
           title: title, info: info, msg: msg, restart: restart, subSel: subSel, subWrap: subWrap,
-          syncWrap: syncWrap, syncVal: syncVal, delBtn: delBtn, file: file, sync: 0, custom: null, customList: [],
+          audioSel: audioSel, audioWrap: audioWrap, syncWrap: syncWrap, syncVal: syncVal, delBtn: delBtn, file: file, sync: 0, custom: null, customList: [],
           track: null, plexSub: "p:0", subValue: "p:0", loadedOnce: false,
           bodyOverflow: document.body.style.overflow, timer: null, onKey: null };
     document.body.style.overflow = "hidden";
@@ -318,6 +339,9 @@
       load(P.ratingKey, { fromStart: true, switching: false, keep: P.subValue });
     });
     subSel.addEventListener("change", onSubChange);
+    audioSel.addEventListener("change", function () {
+      load(P.ratingKey, { audio: audioSel.value, at: position(), switching: true, keep: P.subValue, note: "Byter ljudspår …" });
+    });
     file.addEventListener("change", onUpload);
     delBtn.addEventListener("click", onDelete);
     syncMinus.addEventListener("click", function () { P.sync -= 500; renderCustom(); updateSubControls(); });

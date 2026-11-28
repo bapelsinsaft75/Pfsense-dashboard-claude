@@ -151,7 +151,7 @@
 .fd-player-subs[hidden] { display: none; }
 .fd-player-select { min-height: 34px; max-width: 220px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--surface, #18181c); color: var(--text, #f2efe8); font: inherit; font-size: 14px; cursor: pointer; }
 .fd-player-select:focus-visible { outline: 2px solid var(--focus, #ffd22e); outline-offset: 2px; }
-@media (max-width: 600px) { .fd-player-bar { flex-wrap: wrap; } .fd-player-title { flex-basis: calc(100% - 54px); } .fd-player-subs-label { display: none; } .fd-player-select { max-width: 60vw; } }
+@media (max-width: 600px) { .fd-player-bar { flex-wrap: wrap; } .fd-player-title { flex-basis: calc(100% - 54px); } .fd-player-subs-label { display: none; } .fd-player-select { max-width: 42vw; } }
 .fd-player-sync { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2, #b3b0aa); font-size: 14px; }
 .fd-player-sync[hidden], .fd-player-btn[hidden] { display: none; }
 .fd-player-small { min-width: 34px; padding: 0 10px; }

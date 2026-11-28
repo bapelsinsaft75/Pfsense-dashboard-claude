@@ -1425,10 +1425,12 @@ async def local_play_start(request):
         return e
     b = await body_json(request)
     try:
-        sub, at = b.get("subtitle"), b.get("at")
-        sub = int(sub) if isinstance(sub, (int, str)) and str(sub).isdigit() else None
+        def num(v):
+            return int(v) if isinstance(v, (int, str)) and str(v).isdigit() else None
+        at = b.get("at")
         at = int(at) if isinstance(at, (int, float)) and at >= 0 else None
-        d = await player.start(u, request.path_params["rk"], bool(b.get("from_start")), sub, at)
+        d = await player.start(u, request.path_params["rk"], bool(b.get("from_start")), num(b.get("subtitle")), at,
+                               num(b.get("audio")))
         d["custom_subtitles"] = _custom_subs(u["id"], d["rating_key"])
         return ok(d)
     except plex.PlexError as ex:
