@@ -26,6 +26,10 @@ RADARR_URL = env("RADARR_URL").rstrip("/")
 RADARR_API_KEY = env("RADARR_API_KEY")
 RADARR_ROOT_FOLDER = env("RADARR_ROOT_FOLDER")
 RADARR_QUALITY_PROFILE = env("RADARR_QUALITY_PROFILE")
+# Valfritt: qBittorrent för detaljerad nedladdningsstatus på Requests-sidan (hastighet, tid kvar, källor)
+QBITTORRENT_URL = env("QBITTORRENT_URL").rstrip("/")
+QBITTORRENT_USERNAME = env("QBITTORRENT_USERNAME")
+QBITTORRENT_PASSWORD = env("QBITTORRENT_PASSWORD")
 OMDB_API_KEY = env("OMDB_API_KEY")
 # Hur "Request movie/show" fungerar:
 #   watchlist (standard) – lägg titeln på den inloggades Plex-watchlist; Seerr:s "Plex Watchlist Sync" önskar den

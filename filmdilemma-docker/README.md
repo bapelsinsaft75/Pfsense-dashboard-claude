@@ -154,6 +154,7 @@ Gör så här:
 | `OMDB_API_KEY` | – | Valfri. IMDb-betyg tas från Plex; den här gratisnyckeln (omdbapi.com) används när Plex saknar dem |
 | `REQUEST_MODE` | `watchlist` | `watchlist` = lägg på användarens Plex-watchlist, `seerr` = skicka direkt till Seerr |
 | `SEERR_URL` / `SEERR_API_KEY` | – | Skicka önskningar till Seerr (även Overseerr/Jellyseerr). Gamla namnen `OVERSEERR_URL`/`OVERSEERR_API_KEY` fungerar också |
+| `QBITTORRENT_URL` / `QBITTORRENT_USERNAME` / `QBITTORRENT_PASSWORD` | – | Valfritt. Visar nedladdningen på Requests direkt från qBittorrent: procent, hastighet, tid kvar, antal källor och om den står still. Utan detta används Seerrs uppgifter (procent och tid kvar) |
 | `RADARR_URL` / `RADARR_API_KEY` | – | ... eller direkt till Radarr |
 | `RADARR_ROOT_FOLDER` / `RADARR_QUALITY_PROFILE` | första i Radarr | Var och i vilken kvalitet Radarr laddar ner |
 

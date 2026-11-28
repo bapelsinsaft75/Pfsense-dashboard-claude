@@ -196,3 +196,18 @@
 .fd-local-root .adm-user .adm-secs { flex-basis: 100%; }
 .fd-local-root .adm-user .adm-secs .btn { margin-top: 10px; }
 .fd-local-root .adm-admin { margin-top: 14px; }
+
+/* Requests: tidslinje med förklaring per steg */
+.fd-local-root .rq-steps.rq-timeline { flex-direction: column; flex-wrap: nowrap; gap: 0; margin-top: 8px; }
+.fd-local-root .rq-timeline .rq-step { align-items: flex-start; gap: 10px; padding: 0 0 12px !important; font-size: 14px; }
+.fd-local-root .rq-timeline .rq-step:last-child { padding-bottom: 2px; }
+.fd-local-root .rq-timeline .rq-step::after { display: block !important; content: ""; position: absolute; left: 9.5px !important;
+  right: auto !important; top: 23px !important; bottom: 1px !important; width: 1px !important; height: auto !important;
+  background: var(--hairline-2, #3e3e48); }
+.fd-local-root .rq-timeline .rq-step:last-child::after { display: none !important; }
+.fd-local-root .rq-timeline .rq-step.done::after { background: var(--success, #4cc38a); opacity: .5; }
+.fd-local-root .rq-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 1px; }
+.fd-local-root .rq-detail { font-size: 13px; font-weight: 400; color: var(--text-3, #8d8a85); }
+.fd-local-root .rq-step.current .rq-detail { color: var(--text-2, #b3b0aa); }
+.fd-local-root .rq-timeline .rq-bar { width: min(320px, 60vw); margin-top: 6px; }
+.fd-local-root .rq-step.todo .rq-label { color: var(--text-3, #8d8a85); }

@@ -405,7 +405,7 @@
     head.appendChild(el("h1", null, "Requests"));
     var reload = el("button", "btn small-btn", "Uppdatera"); reload.type = "button";
     head.appendChild(reload);
-    var lead = el("p", "lead", "Dina önskningar och hur långt de har kommit: Plex-watchlist, Seerr, nedladdning och Plex.");
+    var lead = el("p", "lead", "Dina önskningar steg för steg: Plex-watchlist, Seerr, sökning, nedladdning i qBittorrent och Plex.");
     var scopeNav = el("nav", "libtabs"); scopeNav.hidden = true; scopeNav.setAttribute("aria-label", "Visa");
     var note = el("p", "msg"); note.setAttribute("role", "status");
     var list = el("ul", "rq");
@@ -434,18 +434,23 @@
         body.appendChild(top);
         body.appendChild(el("div", "small", "Önskad " + fmtDate(it.created_at) +
           (data.scope === "all" && it.requested_by ? " av " + it.requested_by : "")));
-        var steps = el("ol", "rq-steps");
+        var steps = el("ol", "rq-steps rq-timeline");
         it.stages.forEach(function (s) {
           var st = el("li", "rq-step " + s.state);
           st.appendChild(el("span", "rq-dot", ICON[s.state] || "○"));
-          st.appendChild(el("span", "rq-label", s.label));
+          var txt = el("div", "rq-text");
+          txt.appendChild(el("span", "rq-label", s.label));
+          if (s.detail) txt.appendChild(el("span", "rq-detail", s.detail));
+          if (s.progress != null && s.state === "current") {
+            var bar = el("div", "rq-bar"); var fill = el("span");
+            bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-valuenow", s.progress);
+            bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100");
+            fill.style.width = s.progress + "%"; bar.appendChild(fill); txt.appendChild(bar);
+          }
+          st.appendChild(txt);
           steps.appendChild(st);
         });
         body.appendChild(steps);
-        if (it.progress != null && it.progress < 100) {
-          var bar = el("div", "rq-bar"); var fill = el("span");
-          fill.style.width = it.progress + "%"; bar.appendChild(fill); body.appendChild(bar);
-        }
         var foot = el("div", "rq-foot");
         foot.appendChild(el("span", "rq-summary", it.summary));
         if (it.seerr_url) { var a = el("a", "rq-link", "Öppna i Seerr"); a.href = it.seerr_url; a.target = "_blank"; a.rel = "noopener"; foot.appendChild(a); }
@@ -473,13 +478,19 @@
           scopeNav.appendChild(t);
         });
         lead.textContent = data.scope === "all"
-          ? "Alla användares önskningar och hur långt de har kommit: Plex-watchlist, Seerr, nedladdning och Plex."
-          : "Dina önskningar och hur långt de har kommit: Plex-watchlist, Seerr, nedladdning och Plex.";
+          ? "Alla användares önskningar steg för steg: Plex-watchlist, Seerr, sökning, nedladdning i qBittorrent och Plex."
+          : "Dina önskningar steg för steg: Plex-watchlist, Seerr, sökning, nedladdning i qBittorrent och Plex.";
       }
       render(data);
     }
     reload.addEventListener("click", function () { load().catch(function () {}); });
     await load();
+    // Medan något är på gång: uppdatera var 20:e sekund så länge sidan är öppen
+    var timer = setInterval(function () {
+      if (!document.body.contains(root)) { clearInterval(timer); return; }
+      if (document.hidden || !root.querySelector(".rq-step.current")) return;
+      load().catch(function () {});
+    }, 20000);
   }
 
 
