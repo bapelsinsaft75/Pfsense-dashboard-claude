@@ -72,12 +72,10 @@ async def _qbit_torrents():
             cookies = {}
             if config.QBITTORRENT_USERNAME:
                 if not _qbit["sid"]:
-                    r = await c.post(f"{config.QBITTORRENT_URL}/api/v2/auth/login",
-                                     data={"username": config.QBITTORRENT_USERNAME,
-                                           "password": config.QBITTORRENT_PASSWORD},
-                                     headers={"Referer": config.QBITTORRENT_URL})
-                    _qbit["sid"] = r.cookies.get("SID")
-                cookies = {"SID": _qbit["sid"] or ""}
+                    from . import conncheck
+                    ok, sid, _why = await conncheck.qbit_login(c, config.QBITTORRENT_URL)
+                    _qbit["sid"] = (sid or {}) if ok else None
+                cookies = _qbit["sid"] or {}
             r = await c.get(f"{config.QBITTORRENT_URL}/api/v2/torrents/info", cookies=cookies,
                             headers={"Referer": config.QBITTORRENT_URL})
             if r.status_code == 403:                  # sessionen har gått ut: logga in igen nästa gång

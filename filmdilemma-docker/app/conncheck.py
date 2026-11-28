@@ -122,33 +122,40 @@ async def test_qbittorrent():
         r["message"] = "qBittorrent är inte inställt (QBITTORRENT_URL). Valfritt – utan det används Seerrs uppgifter."
         return r
     t0 = time.monotonic()
+    hdr = {"Referer": url, "Origin": url}
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT, verify=False) as c:
+            # 1. Behövs inloggning alls? (t.ex. när ditt nät är vitlistat i qBittorrent)
+            ver = await c.get(f"{url}/api/v2/app/version", headers=hdr)
+            r["ms"] = round((time.monotonic() - t0) * 1000)
             cookies = {}
-            if config.QBITTORRENT_USERNAME:
-                lr = await c.post(f"{url}/api/v2/auth/login", headers={"Referer": url},
-                                  data={"username": config.QBITTORRENT_USERNAME, "password": config.QBITTORRENT_PASSWORD})
-                r["ms"] = round((time.monotonic() - t0) * 1000)
-                if lr.status_code == 403:
-                    r["message"] = "qBittorrent har tillfälligt spärrat inloggningen efter för många felförsök."
-                    r["hint"] = "Vänta en stund (eller starta om qBittorrent) och kontrollera användarnamn och lösenord."
+            if ver.status_code == 200:
+                r["details"].append("Ingen inloggning behövs (adressen är vitlistad i qBittorrent)")
+            elif ver.status_code in (401, 403):
+                if not config.QBITTORRENT_USERNAME:
+                    r["message"] = "qBittorrent nås, men kräver inloggning."
+                    r["hint"] = "Fyll i QBITTORRENT_USERNAME och QBITTORRENT_PASSWORD."
                     return r
-                if "Ok" not in lr.text:
-                    r["message"] = "qBittorrent nås, men användarnamn eller lösenord är fel."
-                    r["hint"] = "Använd samma inloggning som i qBittorrents webbgränssnitt."
+                ok, sid, why = await qbit_login(c, url)
+                if not ok:
+                    r["message"] = why["message"]
+                    r["hint"] = why["hint"]
+                    r["details"].append(why["answer"])
                     return r
-                cookies = {"SID": lr.cookies.get("SID") or ""}
+                cookies = sid or {}
                 r["details"].append("Inloggning godkänd")
-            ver = await c.get(f"{url}/api/v2/app/version", headers={"Referer": url}, cookies=cookies)
-            if r["ms"] is None:
-                r["ms"] = round((time.monotonic() - t0) * 1000)
-            if ver.status_code == 403:
-                r["message"] = "qBittorrent nås, men kräver inloggning."
-                r["hint"] = "Fyll i QBITTORRENT_USERNAME och QBITTORRENT_PASSWORD."
+                ver = await c.get(f"{url}/api/v2/app/version", headers=hdr, cookies=cookies)
+                if ver.status_code != 200:
+                    r["message"] = f"Inloggningen godkändes, men qBittorrent svarade {ver.status_code} efteråt."
+                    r["hint"] = ("Stäng av Enable Host header validation eller lägg till adressen under Server domains "
+                                 "i qBittorrent (Verktyg → Alternativ → Webbgränssnitt).")
+                    return r
+            else:
+                r["message"] = f"qBittorrent svarade {ver.status_code}."
+                r["hint"] = "Kontrollera att QBITTORRENT_URL är adressen till qBittorrents webbgränssnitt."
                 return r
-            ver.raise_for_status()
             r["details"].insert(0, f"qBittorrent {ver.text.strip()}")
-            tr = await c.get(f"{url}/api/v2/torrents/info", headers={"Referer": url}, cookies=cookies)
+            tr = await c.get(f"{url}/api/v2/torrents/info", headers=hdr, cookies=cookies)
             if tr.status_code == 200:
                 ts = tr.json()
                 active = sum(1 for t in ts if t.get("state") in ("downloading", "forcedDL", "metaDL", "stalledDL", "queuedDL"))
@@ -159,6 +166,32 @@ async def test_qbittorrent():
     r["ok"] = True
     r["message"] = "Anslutningen till qBittorrent fungerar."
     return r
+
+
+async def qbit_login(c, url):
+    """Loggar in i qBittorrent. Returnerar (ok, kakor, förklaring vid fel)."""
+    lr = await c.post(f"{url}/api/v2/auth/login", headers={"Referer": url, "Origin": url},
+                      data={"username": config.QBITTORRENT_USERNAME, "password": config.QBITTORRENT_PASSWORD or ""})
+    body = (lr.text or "").strip()
+    # Kakans namn är "SID" i äldre versioner och t.ex. "QBT_SID_8080" i nyare
+    sid = {k: v for k, v in lr.cookies.items() if "SID" in k.upper()}
+    answer = f"qBittorrent svarade: {lr.status_code} {body[:60] or '(tomt)'}"
+    # Lyckad inloggning: "Ok." (äldre) eller en SID-cookie / 204 (nyare versioner)
+    if lr.status_code in (200, 204) and (sid or body.lower().startswith("ok")):
+        return True, sid, None
+    if lr.status_code == 403:
+        return False, None, {"message": "qBittorrent har tillfälligt spärrat inloggningen efter för många felförsök.",
+                             "hint": "Vänta en stund (eller starta om qBittorrent) och kontrollera användarnamn och lösenord.",
+                             "answer": answer}
+    if lr.status_code == 401:
+        return False, None, {"message": "qBittorrent nekade inloggningen (401).",
+                             "hint": "Stäng av Enable Host header validation eller lägg till adressen under Server domains "
+                                     "i qBittorrent (Verktyg → Alternativ → Webbgränssnitt).", "answer": answer}
+    return False, None, {"message": "qBittorrent nås, men användarnamn eller lösenord är fel.",
+                         "hint": "Använd exakt samma inloggning som i qBittorrents webbgränssnitt (skiftlägeskänsligt, "
+                                 "inga mellanslag före eller efter). I nyare qBittorrent finns ett tillfälligt lösenord i "
+                                 "containerns logg tills du sätter ett eget under Verktyg → Alternativ → Webbgränssnitt.",
+                         "answer": answer}
 
 
 TESTS = {"plex": test_plex, "seerr": test_seerr, "qbittorrent": test_qbittorrent}
