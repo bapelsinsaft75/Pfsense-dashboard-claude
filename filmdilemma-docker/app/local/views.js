@@ -3,6 +3,7 @@
  *   /requests                  – önskningar steg för steg
  *   /senaste/filmer|serier     – senast tillagt i Plex
  *   /anvandare                 – e-postkonton (bara administratören)
+ *   /anslutningar              – testa Plex, Seerr och qBittorrent (bara administratören)
  * Appen visar en tom behållare (#fd-local-root) på dessa adresser; här fylls den.
  */
 (function () {
@@ -656,10 +657,76 @@
     renderList(data.users);
   }
 
+
+  /* ---------- Anslutningar (bara administratören) ---------- */
+  async function connectionsView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Anslutningar | Filmkväll";
+    var head = el("div", "req-head");
+    head.appendChild(el("h1", null, "Anslutningar"));
+    var all = el("button", "btn small-btn", "Testa alla"); all.type = "button";
+    head.appendChild(all);
+    root.appendChild(head);
+    root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr och qBittorrent med inställningarna i containern."));
+    var list = el("div", "cx-list");
+    root.appendChild(list);
+    var services = await api("/api/local/admin/connections");
+    var runners = [];
+
+    services.forEach(function (svc) {
+      var card = el("section", "cx-card");
+      var top = el("div", "cx-top");
+      var name = el("div", "cx-name");
+      name.appendChild(el("h2", null, svc.name + (svc.optional ? " (valfritt)" : "")));
+      name.appendChild(el("div", "small cx-url", svc.url || "Inte inställt"));
+      top.appendChild(name);
+      var badge = el("span", "cx-badge", svc.configured ? "Inte testad" : "Inte inställd");
+      top.appendChild(badge);
+      var btn = el("button", "btn small-btn primary cx-btn", "Testa anslutning"); btn.type = "button";
+      btn.disabled = !svc.configured;
+      top.appendChild(btn);
+      card.appendChild(top);
+      var out = el("div", "cx-out"); out.setAttribute("role", "status"); out.setAttribute("aria-live", "polite");
+      if (!svc.configured) {
+        out.appendChild(el("p", "small", "Fyll i " + svc.settings.join(", ") + " i containerns inställningar i Unraid och tryck Apply."));
+      }
+      card.appendChild(out);
+      list.appendChild(card);
+
+      async function run() {
+        if (!svc.configured) return;
+        btn.disabled = true; btn.textContent = "Testar …";
+        badge.className = "cx-badge is-run"; badge.textContent = "Testar …";
+        out.innerHTML = "";
+        var r;
+        try { r = await api("/api/local/admin/connections/" + svc.service + "/test", { method: "POST", body: "{}" }); }
+        catch (e) { r = { ok: false, message: e.message, details: [] }; }
+        badge.className = "cx-badge " + (r.ok ? "is-ok" : "is-bad");
+        badge.textContent = r.ok ? "✓ Fungerar" : "✕ Fel";
+        out.appendChild(el("p", "cx-msg " + (r.ok ? "is-ok" : "is-bad"), r.message + (r.ms != null ? " (" + r.ms + " ms)" : "")));
+        if (r.details && r.details.length) {
+          var ul = el("ul", "cx-details");
+          r.details.forEach(function (d) { ul.appendChild(el("li", null, d)); });
+          out.appendChild(ul);
+        }
+        if (r.hint) out.appendChild(el("p", "cx-hint", r.hint));
+        out.appendChild(el("p", "small cx-when", "Testad " + new Date().toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", second: "2-digit" })));
+        btn.disabled = false; btn.textContent = "Testa igen";
+      }
+      btn.addEventListener("click", run);
+      runners.push(run);
+    });
+    all.addEventListener("click", async function () {
+      all.disabled = true;
+      await Promise.all(runners.map(function (f) { return f(); }));
+      all.disabled = false;
+    });
+  }
+
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+)?|requests|senaste\/[^/]+|anvandare)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+)?|requests|senaste\/[^/]+|anvandare|anslutningar)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -700,6 +767,7 @@
     else if ((m = /^\/plex\/([^/]+)$/.exec(p))) job = plexView(root, decodeURIComponent(m[1]));
     else if (p === "/requests") job = requestsView(root);
     else if (p === "/anvandare") job = adminView(root);
+    else if (p === "/anslutningar") job = connectionsView(root);
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);
     else return;
     Promise.resolve(job).catch(function (e) {

@@ -1,0 +1,164 @@
+"""Anslutningstest för administratören: Plex, Seerr och qBittorrent.
+
+Varje test returnerar {service, ok, configured, url, message, details: [...], hint}.
+Nycklar och lösenord skickas aldrig tillbaka till webbläsaren.
+"""
+import time
+import urllib.parse
+
+import httpx
+
+from . import config, plex
+
+TIMEOUT = httpx.Timeout(8, connect=5)
+
+
+def _result(service, url, configured=True):
+    return {"service": service, "url": url or None, "configured": configured, "ok": False,
+            "message": "", "details": [], "hint": None, "ms": None}
+
+
+def _explain(ex, url):
+    """Gör om nätverksfel till svenska med ett förslag."""
+    host = urllib.parse.urlparse(url).netloc or url
+    text = str(ex)
+    if isinstance(ex, httpx.ConnectTimeout) or isinstance(ex, httpx.ReadTimeout) or "timed out" in text:
+        return (f"Ingen kontakt med {host} inom några sekunder.",
+                "Kontrollera IP-adress och port. Ligger tjänsten på samma Unraid i Bridge-läge behöver "
+                "Settings → Docker → Host access to custom networks vara Enabled.")
+    if "Connection refused" in text or "Errno 111" in text or \
+            (isinstance(ex, httpx.ConnectError) and "All connection attempts failed" in text):
+        return (f"{host} svarar inte på den porten (connection refused).",
+                "Servern nås men inget lyssnar på porten. Kontrollera porten i containerns portmappning "
+                "under Docker (siffran före pilen, t.ex. 5050 i 0.0.0.0:5050->5055).")
+    if "Name or service not known" in text or "nodename nor servname" in text or "getaddrinfo" in text:
+        return (f"Namnet {host} kunde inte slås upp.", "Använd IP-adressen i stället för ett namn.")
+    if "SSL" in text or "certificate" in text.lower():
+        return (f"TLS/SSL-fel mot {host}: {text}", "Prova http:// i stället för https:// för interna adresser.")
+    return (f"Kunde inte ansluta till {host}: {text}", None)
+
+
+async def test_plex():
+    r = _result("plex", config.PLEX_URL, bool(config.PLEX_URL and config.PLEX_TOKEN))
+    if not r["configured"]:
+        r["message"] = "Plex är inte inställt (PLEX_URL och PLEX_TOKEN)."
+        return r
+    t0 = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT, verify=False) as c:
+            idr = await c.get(f"{config.PLEX_URL}/identity", headers={"Accept": "application/json"})
+            r["ms"] = round((time.monotonic() - t0) * 1000)
+            if idr.status_code != 200:
+                r["message"] = f"Plex svarade {idr.status_code} på /identity."
+                r["hint"] = "Kontrollera att PLEX_URL pekar på Plex Media Server (oftast port 32400)."
+                return r
+            ident = idr.json().get("MediaContainer", {})
+            r["details"].append(f"Plex Media Server {ident.get('version') or ''}".strip())
+            secs = await c.get(f"{config.PLEX_URL}/library/sections", headers=plex._headers(config.PLEX_TOKEN))
+            if secs.status_code in (401, 403):
+                r["message"] = "Servern nås, men PLEX_TOKEN godkänns inte."
+                r["hint"] = "Hämta en ny token från Plex (Hämta XML för en titel → X-Plex-Token i adressen)."
+                return r
+            secs.raise_for_status()
+            dirs = secs.json().get("MediaContainer", {}).get("Directory") or []
+            r["details"].append(f"{len(dirs)} bibliotek: " + ", ".join(d.get("title", "?") for d in dirs[:8])
+                                + (" …" if len(dirs) > 8 else ""))
+            mid = await plex.server_identity()
+            if mid:
+                r["details"].append("Serverns id hittat (används för att kontrollera vilka Plex-konton som får logga in)")
+    except (httpx.HTTPError, ValueError) as ex:
+        r["message"], r["hint"] = _explain(ex, config.PLEX_URL)
+        return r
+    r["ok"] = True
+    r["message"] = "Anslutningen till Plex fungerar."
+    return r
+
+
+async def test_seerr():
+    r = _result("seerr", config.SEERR_URL, bool(config.SEERR_URL and config.SEERR_API_KEY))
+    if not r["configured"]:
+        r["message"] = "Seerr är inte inställt (SEERR_URL och SEERR_API_KEY)."
+        return r
+    h = plex._seerr_headers()
+    t0 = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT, verify=False) as c:
+            st = await c.get(f"{config.SEERR_URL}/api/v1/status")
+            r["ms"] = round((time.monotonic() - t0) * 1000)
+            if st.status_code != 200:
+                r["message"] = f"Seerr svarade {st.status_code} på /api/v1/status."
+                r["hint"] = "Kontrollera att SEERR_URL är adressen till Seerr (t.ex. http://192.168.2.56:5050)."
+                return r
+            r["details"].append(f"Seerr {st.json().get('version') or ''}".strip())
+            users = await c.get(f"{config.SEERR_URL}/api/v1/user", params={"take": 100}, headers=h)
+            if users.status_code in (401, 403):
+                r["message"] = "Seerr nås, men API-nyckeln godkänns inte."
+                r["hint"] = "Kopiera nyckeln igen från Seerr: Settings → General → API Key."
+                return r
+            users.raise_for_status()
+            ud = users.json()
+            n = (ud.get("pageInfo") or {}).get("results") or len(ud.get("results") or [])
+            r["details"].append(f"{n} användare i Seerr")
+            for kind, name in (("radarr", "Radarr"), ("sonarr", "Sonarr")):
+                s = await c.get(f"{config.SEERR_URL}/api/v1/settings/{kind}", headers=h)
+                if s.status_code == 200:
+                    servers = s.json() or []
+                    r["details"].append(f"{name}: " + (", ".join(x.get("name") or "?" for x in servers)
+                                                       if servers else "inte kopplat i Seerr"))
+    except (httpx.HTTPError, ValueError) as ex:
+        r["message"], r["hint"] = _explain(ex, config.SEERR_URL)
+        return r
+    r["ok"] = True
+    r["message"] = "Anslutningen till Seerr fungerar."
+    if any(d.endswith("inte kopplat i Seerr") for d in r["details"]):
+        r["hint"] = "Koppla Radarr/Sonarr i Seerr under Settings → Services för att se sökning och nedladdning."
+    return r
+
+
+async def test_qbittorrent():
+    url = config.QBITTORRENT_URL
+    r = _result("qbittorrent", url, bool(url))
+    if not url:
+        r["message"] = "qBittorrent är inte inställt (QBITTORRENT_URL). Valfritt – utan det används Seerrs uppgifter."
+        return r
+    t0 = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT, verify=False) as c:
+            cookies = {}
+            if config.QBITTORRENT_USERNAME:
+                lr = await c.post(f"{url}/api/v2/auth/login", headers={"Referer": url},
+                                  data={"username": config.QBITTORRENT_USERNAME, "password": config.QBITTORRENT_PASSWORD})
+                r["ms"] = round((time.monotonic() - t0) * 1000)
+                if lr.status_code == 403:
+                    r["message"] = "qBittorrent har tillfälligt spärrat inloggningen efter för många felförsök."
+                    r["hint"] = "Vänta en stund (eller starta om qBittorrent) och kontrollera användarnamn och lösenord."
+                    return r
+                if "Ok" not in lr.text:
+                    r["message"] = "qBittorrent nås, men användarnamn eller lösenord är fel."
+                    r["hint"] = "Använd samma inloggning som i qBittorrents webbgränssnitt."
+                    return r
+                cookies = {"SID": lr.cookies.get("SID") or ""}
+                r["details"].append("Inloggning godkänd")
+            ver = await c.get(f"{url}/api/v2/app/version", headers={"Referer": url}, cookies=cookies)
+            if r["ms"] is None:
+                r["ms"] = round((time.monotonic() - t0) * 1000)
+            if ver.status_code == 403:
+                r["message"] = "qBittorrent nås, men kräver inloggning."
+                r["hint"] = "Fyll i QBITTORRENT_USERNAME och QBITTORRENT_PASSWORD."
+                return r
+            ver.raise_for_status()
+            r["details"].insert(0, f"qBittorrent {ver.text.strip()}")
+            tr = await c.get(f"{url}/api/v2/torrents/info", headers={"Referer": url}, cookies=cookies)
+            if tr.status_code == 200:
+                ts = tr.json()
+                active = sum(1 for t in ts if t.get("state") in ("downloading", "forcedDL", "metaDL", "stalledDL", "queuedDL"))
+                r["details"].append(f"{len(ts)} torrents, varav {active} som laddar ner eller väntar")
+    except (httpx.HTTPError, ValueError) as ex:
+        r["message"], r["hint"] = _explain(ex, url)
+        return r
+    r["ok"] = True
+    r["message"] = "Anslutningen till qBittorrent fungerar."
+    return r
+
+
+TESTS = {"plex": test_plex, "seerr": test_seerr, "qbittorrent": test_qbittorrent}

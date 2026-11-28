@@ -23,7 +23,7 @@ from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, Redir
 from starlette.middleware import Middleware
 from starlette.routing import Route
 
-from . import accounts, auth, config, db, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
+from . import accounts, auth, config, conncheck, db, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -358,6 +358,39 @@ async def admin_users(request):
         return err(str(ex), 400)
     log.info("E-postkonto %s skapat av %s", uid, u["username"])
     return ok({"id": uid, "users": accounts.list_users()})
+
+
+@route("/api/local/admin/connections", methods=("GET",))
+async def admin_connections(request):
+    """Vilka tjänster som är inställda (utan nycklar och lösenord)."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    return ok([{"service": "plex", "name": "Plex", "url": config.PLEX_URL or None,
+                "configured": bool(config.PLEX_URL and config.PLEX_TOKEN), "settings": ["PLEX_URL", "PLEX_TOKEN"]},
+               {"service": "seerr", "name": "Seerr", "url": config.SEERR_URL or None,
+                "configured": bool(config.SEERR_URL and config.SEERR_API_KEY), "settings": ["SEERR_URL", "SEERR_API_KEY"]},
+               {"service": "qbittorrent", "name": "qBittorrent", "url": config.QBITTORRENT_URL or None,
+                "configured": bool(config.QBITTORRENT_URL), "optional": True,
+                "settings": ["QBITTORRENT_URL", "QBITTORRENT_USERNAME", "QBITTORRENT_PASSWORD"]}])
+
+
+@route("/api/local/admin/connections/{service}/test", methods=("POST",))
+async def admin_connection_test(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    fn = conncheck.TESTS.get(request.path_params["service"])
+    if not fn:
+        return err("Okänd tjänst.", 404)
+    if rate_limited(request, "conntest", 30, 60):
+        return err("För många tester. Vänta en minut.", 429)
+    try:
+        return ok(await fn())
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Anslutningstest %s: %s", request.path_params["service"], ex)
+        return ok({"service": request.path_params["service"], "ok": False, "configured": True,
+                   "message": f"Oväntat fel: {ex}", "details": [], "hint": None})
 
 
 @route("/api/local/admin/users/{uid:int}", methods=("PATCH", "DELETE"))
