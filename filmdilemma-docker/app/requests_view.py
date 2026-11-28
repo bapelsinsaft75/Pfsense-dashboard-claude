@@ -22,10 +22,11 @@ def _local_id(media, tmdb_id):
 
 async def _title(media, tmdb_id):
     """Titel och affisch: från databasen, annars direkt från TMDB (cachas)."""
-    row = db.connect().execute("SELECT title, year, poster_path FROM movies WHERE id=?",
+    row = db.connect().execute("SELECT title, original_title, year, poster_path FROM movies WHERE id=?",
                                (_local_id(media, tmdb_id),)).fetchone()
     if row:
-        return {"title": row["title"], "year": row["year"], "poster_path": row["poster_path"], "in_db": True}
+        return {"title": row["title"], "original_title": row["original_title"], "year": row["year"],
+                "poster_path": row["poster_path"], "in_db": True}
     key = (media, tmdb_id)
     if key in _titles:
         return _titles[key]
@@ -51,7 +52,7 @@ _qbit = {"sid": None, "at": 0, "torrents": {}, "fail_at": 0}
 
 QBIT_STATES = {
     "downloading": "Laddar ner", "forcedDL": "Laddar ner", "metaDL": "Hämtar information om torrenten",
-    "forcedMetaDL": "Hämtar information om torrenten", "stalledDL": "Står still – inga källor just nu",
+    "forcedMetaDL": "Hämtar information om torrenten", "stalledDL": "Står still, inga källor just nu",
     "pausedDL": "Pausad", "stoppedDL": "Pausad", "queuedDL": "I kö i qBittorrent",
     "checkingDL": "Kontrollerar filerna", "checkingResumeData": "Kontrollerar filerna", "allocating": "Förbereder disken",
     "moving": "Flyttar filerna", "error": "Fel i qBittorrent", "missingFiles": "Filer saknas",
@@ -147,13 +148,67 @@ def _download_info(downloads, torrents):
     return info
 
 
+def _norm(text):
+    import re
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", t.replace("&", " and ")).split())
+
+
+def _find_torrent(torrents, titles, year, media):
+    """Torrent i qBittorrent vars namn innehåller titeln (och året för filmer). Bästa träffen eller None."""
+    best = None
+    for t in torrents.values():
+        if (t.get("progress") or 0) >= 1:
+            continue
+        name = " " + _norm(t.get("name")) + " "
+        for title in titles:
+            nt = _norm(title)
+            if len(nt) < 2 or f" {nt} " not in name:
+                continue
+            if media == "movie" and year and str(year) not in name:
+                continue
+            if not best or t.get("added_on", 0) > best.get("added_on", 0):
+                best = t
+    return best
+
+
+def _fmt_clock(seconds):
+    """När nedladdningen beräknas vara klar, i svensk tid: "kl. 23:45" eller "i morgon kl. 07:10"."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("Europe/Stockholm")
+    now = datetime.now(tz)
+    t = now + timedelta(seconds=int(seconds))
+    if t.date() == now.date():
+        return f"kl. {t:%H:%M}"
+    if t.date() == (now + timedelta(days=1)).date():
+        return f"i morgon kl. {t:%H:%M}"
+    return f"{t.day}/{t.month} kl. {t:%H:%M}"
+
+
 def _download_text(info):
-    label = QBIT_STATES.get(info["state"] or "downloading", "Laddar ner")
-    head = f"{label} {info['pct']} %" if info["pct"] is not None and label in ("Laddar ner", "Pausad") else label
-    bits = [x for x in [_fmt_speed(info["speed"]) if info["state"] in ("downloading", "forcedDL") else None,
-                        f"{_fmt_eta(info['eta'])} kvar" if _fmt_eta(info["eta"]) and info["state"] not in
-                        ("pausedDL", "stoppedDL") else None,
-                        f"{info['seeds']} källor" if info["seeds"] is not None else None] if x]
+    """Rubrik (läge + procent) och rad med tid kvar, klockslag, hastighet och källor."""
+    state = info["state"] or "downloading"
+    label = QBIT_STATES.get(state, "Laddar ner")
+    pct = info["pct"]
+    if pct is None:
+        head = label
+    elif label == "Laddar ner":
+        head = f"Laddar ner {pct} %"
+    else:
+        head = f"{pct} % – {label[0].lower() + label[1:]}"
+    eta = info["eta"] if info["eta"] and 0 < info["eta"] < 8640000 else None
+    paused = state in ("pausedDL", "stoppedDL", "queuedDL")
+    bits = []
+    if eta and not paused:
+        bits.append(f"{_fmt_eta(eta)} kvar (klar {_fmt_clock(eta)})")
+    elif not paused and state not in ("uploading",):
+        bits.append("Tid kvar okänd")
+    if state in ("downloading", "forcedDL") and _fmt_speed(info["speed"]):
+        bits.append(_fmt_speed(info["speed"]))
+    if info["seeds"] is not None:
+        bits.append(f"{info['seeds']} källor")
     return head, " · ".join(bits) or None
 
 
@@ -263,6 +318,8 @@ def _stages(ctx):
 
     current = next((x for x in st if x["state"] in ("current", "failed")), None)
     summary = "Uppe i Plex" if in_plex else (current["label"] if current else st[-1]["label"])
+    if current and current["key"] == "download" and current.get("detail"):
+        summary = current["label"] + " · " + current["detail"].split(" · ")[0]
     return st, summary, (info or {}).get("pct"), info
 
 
@@ -309,7 +366,8 @@ async def build(user_row, scope="mine"):
             results, note = await _seerr_list(user_row, show_all)
         except (httpx.HTTPError, ValueError) as ex:
             results, note = None, f"Kunde inte nå Seerr: {ex}"
-        torrents = await _qbit_torrents() if any((q.get("media") or {}).get("downloadStatus") for q in results or []) else {}
+        torrents = await _qbit_torrents() if any((q.get("media") or {}).get("status") in (2, 3)
+                                                 for q in results or []) else {}
         for q in results or []:
             media = q.get("media") or {}
             mtype = "tv" if (q.get("type") or media.get("mediaType")) == "tv" else "movie"
@@ -318,11 +376,18 @@ async def build(user_row, scope="mine"):
                 continue
             info = await _title(mtype, tmdb_id)
             lid = _local_id(mtype, tmdb_id)
+            downloads = media.get("downloadStatus") or []
+            if not downloads and torrents and media.get("status") in (2, 3) and SEERR_REQ.get(q.get("status")) == "approved":
+                # Seerr har inte rapporterat nedladdningen än: leta upp torrenten i qBittorrent på titel och år
+                hit = _find_torrent(torrents, [info.get("title"), info.get("original_title")], info.get("year"), mtype)
+                if hit:
+                    downloads = [{"downloadId": hit["hash"], "size": hit.get("size"),
+                                  "sizeLeft": int((hit.get("size") or 0) * (1 - (hit.get("progress") or 0)))}]
             stages, summary, pct, dl = _stages({
                 "mode": mode if mode == "watchlist" else "seerr", "media": mtype, "has_seerr": True,
                 "watchlist_at": watchlist_at.get(lid), "auto": bool(q.get("isAutoRequest")),
                 "seerr_at": q.get("createdAt") or "", "req_status": SEERR_REQ.get(q.get("status"), "pending"),
-                "media_status": media.get("status"), "downloads": media.get("downloadStatus") or [],
+                "media_status": media.get("status"), "downloads": downloads,
                 "torrents": torrents, "in_plex": lid in plex_ids})
             who = q.get("requestedBy") or {}
             items.append({
