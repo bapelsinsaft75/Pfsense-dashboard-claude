@@ -101,15 +101,24 @@ def merged_params(request, body=None):
 # ------------------------------------------------------------------ frontend
 
 BRAND_REPLACEMENTS = [
-    ('children:"D"}),"ilemma"]', 'children:"F"}),"örslag"]'),     # loggan i sidhuvudet
-    ('children:"Dilemma"}', 'children:"Förslag"}'),               # loggan i stor storlek
+    # Namnet: Filmkväll, i Fraunces utan versaler (samma som inloggningssidan)
+    ('{className:"fd-mq-word",children:[(0,o.jsxs)("span",{className:"fd-mq-w1",children:[(0,o.jsx)("span",'
+     '{className:"fd-mq-initial",children:"F"}),"ilm"]})," ",(0,o.jsxs)("span",{className:"fd-mq-w2",children:['
+     '(0,o.jsx)("span",{className:"fd-mq-initial",children:"D"}),"ilemma"]})]}',
+     '{className:"fd-mq-word fd-wm-new",children:"Filmkv\u00e4ll"}'),
+    ('children:[(0,o.jsx)("span",{className:"fd-wordmark-film",children:(0,i.t)("Film")}),(0,o.jsxs)("span",'
+     '{className:"fd-wordmark-dilemma",children:[" ",(0,i.t)("Dilemma")]})]',
+     'children:"Filmkv\u00e4ll"'),
+    ('children:[(0,a.jsx)("span",{style:{color:"#F4EFE6"},children:"Film"})," ",(0,a.jsx)("span",'
+     '{style:{color:s.JJ.plate},children:"Dilemma"})]',
+     'children:"Filmkv\u00e4ll"'),
+    ('"short_name": "Movies"', '"short_name": "Filmkväll"'),
     ("Dilemma Solver: one film for tonight", "Vad ska jag se? Ett förslag för ikväll"),
     ("Dilemma solver", "Vad ska jag se?"),
     ("What are you in the mood for?", "Vad är du sugen på?"),
     ("Dilemma Solver", "Vad ska jag se?"),
-    ("Film Dilemma", "Filmförslag"),
-    ('"Dilemma"', '"Filmförslag"'),
-    # Nya sidor: TV-shows (samma som Movies) och TV-förslag (samma som Filmförslag)
+    ("Film Dilemma", "Filmkväll"),
+    # Nya sidor: TV-shows (samma som Movies) och TV-förslag (samma som Vad ska jag se?)
     ('(0,S.jsx)(u.qh,{path:"/movies",element:(0,S.jsx)(T,{children:(0,S.jsx)(Ke,{})})}),',
      '(0,S.jsx)(u.qh,{path:"/movies",element:(0,S.jsx)(T,{children:(0,S.jsx)(Ke,{})})}),'
      '(0,S.jsx)(u.qh,{path:"/tv-shows",element:(0,S.jsx)(T,{children:(0,S.jsx)(Ke,{})})}),'),
@@ -118,8 +127,8 @@ BRAND_REPLACEMENTS = [
      '(0,S.jsx)(u.qh,{path:"/tv-forslag",element:(0,S.jsx)(T,{children:(0,S.jsx)(In,{})})}),'),
     # Egna vyer (Plex, Requests, Senaste): appen känner inte till adresserna och visar sin
     # "sidan finns inte"-sida (med sidhuvud och meny); views.js byter ut innehållet mot vyn.
-    ("/favicon.svg?v=2", "/favicon.svg?v=3"),
-    ("/favicon.ico?v=2", "/favicon.ico?v=3"),
+    ("/favicon.svg?v=2", "/favicon.svg?v=4"),
+    ("/favicon.ico?v=2", "/favicon.ico?v=4"),
 ]
 
 
@@ -147,7 +156,7 @@ def prepare_web():
             n = s.replace("https://api.filmdilemma.com", "").replace("https://filmdilemma.com", pub)
             # Ta bort originalets Amazon-affiliatetaggar
             n = n.replace('tag:"filmdilemma20-20"', 'tag:""').replace('"filmdilemma-22"', '""')
-            # Nytt namn: Filmförslag (loggan visas som "Film Förslag")
+            # Nytt namn och ny logga: Filmkväll
             for old_s, new_s in BRAND_REPLACEMENTS:
                 n = n.replace(old_s, new_s)
             if f == "index.html" and root == WEB:
@@ -626,7 +635,7 @@ async def dilemma_finalists(request):
         return ok(await dilemma.finalists_media(dict(request.query_params), uid(request), scope,
                                                 dilemma.media_from_request(request, tv_mode(request))))
     except Exception as ex:  # noqa: BLE001
-        log.warning("Filmförslag (%s) misslyckades: %s", scope, ex)
+        log.warning("Förslag (%s) misslyckades: %s", scope, ex)
         return ok(dilemma.finalists(dict(request.query_params), uid(request), "all",
                                     "tv" if tv_mode(request) else "movie"))
 

@@ -198,16 +198,21 @@
   }
 
   /* Ny filmikon i loggan (ersätter originalets "D") */
-  var LOGO_SVG = '<rect x="1" y="1" width="30" height="30" rx="7" fill="#FFC800"/>' +
-    '<g transform="rotate(-14 6.5 13)"><rect x="6.5" y="8.2" width="19.5" height="4.8" rx="1" fill="#141000"/>' +
-    '<path d="M9.6 8.2h2.8l-2.3 4.8H7.3zM15.2 8.2H18l-2.3 4.8h-2.8zM20.8 8.2h2.8l-2.3 4.8h-2.8z" fill="#FFC800"/></g>' +
-    '<rect x="6.5" y="14.2" width="19.5" height="11.8" rx="1.6" fill="#141000"/>' +
-    '<path d="M14.2 17.1v6l5.2-3z" fill="#FFC800"/>';
+  // Loggan: biobiljett i guld (samma som favicon.svg)
+  var logoN = 0;
+  function logoSvg() {
+    var id = "fk-gold-" + (++logoN);
+    return '<defs><linearGradient id="' + id + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD84D"/>' +
+      '<stop offset="1" stop-color="#F0A800"/></linearGradient></defs>' +
+      '<path d="M8 12h48a4 4 0 0 1 4 4v9a7 7 0 0 0 0 14v9a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-9a7 7 0 0 0 0-14v-9a4 4 0 0 1 4-4z" fill="url(#' + id + ')"/>' +
+      '<path d="M44 15v34" stroke="#141000" stroke-width="2" stroke-dasharray="3 3" opacity=".5"/>' +
+      '<path d="M19 22.5 33 32 19 41.5z" fill="#141000"/>';
+  }
   function patchLogo() {
     document.querySelectorAll("svg.fd-logo, svg.fd-mq-logo").forEach(function (svg) {
       if (svg.getAttribute("data-fd-logo") === "1") return;
-      svg.setAttribute("viewBox", "0 0 32 32");
-      svg.innerHTML = LOGO_SVG;
+      svg.setAttribute("viewBox", "0 0 64 64");
+      svg.innerHTML = logoSvg();
       svg.setAttribute("data-fd-logo", "1");
     });
   }
@@ -607,20 +612,19 @@
   }
   window.addEventListener("popstate", function () { setTimeout(guardMediaSwitch, 0); });
 
-  /* Texter på TV-sidorna (sidorna är samma som Movies/Filmförslag) */
+  /* Texter på TV-sidorna (sidorna är samma som Movies/Vad ska jag se?) */
   function tvTexts() {
     var p = location.pathname;
     var shows = /^\/tv-shows/.test(p), sugg = /^\/tv-forslag/.test(p);
     if (!shows && !sugg) return;
-    if (shows && /movies/i.test(document.title)) document.title = "TV-shows | Filmförslag";
-    if (sugg && !/^TV-förslag/.test(document.title)) document.title = "TV-förslag | Filmförslag";
+    if (shows && /movies/i.test(document.title)) document.title = "TV-shows | Filmkväll";
+    if (sugg && !/^TV-förslag/.test(document.title)) document.title = "TV-förslag | Filmkväll";
     var walker = document.createTreeWalker(document.querySelector("main") || document.body, NodeFilter.SHOW_TEXT);
     var n;
     while ((n = walker.nextNode())) {
       var t = n.nodeValue;
       if (!t || !t.trim()) continue;
       var r = t;
-      if (sugg) r = r.replace(/^Filmförslag$/, "TV-förslag");
       if (shows) {
         r = r.replace(/^([\d,.\s]+) movies?$/i, "$1 serier")
              .replace(/^No movies found$/i, "Inga serier hittades")

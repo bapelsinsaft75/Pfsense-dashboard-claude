@@ -157,3 +157,9 @@
 .fd-player-small { min-width: 34px; padding: 0 10px; }
 .fd-player-syncval { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; color: var(--text, #f2efe8); }
 .fd-player-video::cue { font-size: 1.15em; background: rgba(0, 0, 0, .6); }
+
+/* Namnet Filmkväll i sidhuvudet: Fraunces, som på inloggningssidan */
+.fd-wm-new { font-family: 'Fraunces Display', 'Fraunces', Georgia, serif !important; font-weight: 600 !important; font-variant: normal !important;
+  text-transform: none !important; letter-spacing: -.01em !important; color: var(--text, #f2efe8) !important; white-space: nowrap;
+  text-shadow: none !important; font-size: 1.12em !important; text-box: normal !important; }
+.fd-wm-new::after, .fd-wm-new::before { display: none !important; }

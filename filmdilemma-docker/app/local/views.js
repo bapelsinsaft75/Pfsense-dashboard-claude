@@ -292,14 +292,14 @@
     var sections = await api("/api/local/plex/sections");
     renderTabs(sections);
     if (!key) {
-      document.title = "Plex | Filmförslag";
+      document.title = "Plex | Filmkväll";
       renderLibs(sections);
       showSync(false).catch(function () {});
       return;
     }
     msg.textContent = "Laddar …";
     var data = await api("/api/local/plex/sections/" + encodeURIComponent(key) + "/items");
-    document.title = data.title + " | Plex | Filmförslag";
+    document.title = data.title + " | Plex | Filmkväll";
     h1.textContent = data.title;
     toolbar.hidden = false;
     try { var saved = sessionStorage.getItem("fd-plex-sort"); if (saved) sort.value = saved; } catch (e) {}
@@ -357,7 +357,7 @@
     var grid = el("ul", "pgrid");
     var msg = el("p", "msg"); msg.setAttribute("role", "status");
     [tabs, head, lead, grid, msg].forEach(function (n) { root.appendChild(n); });
-    document.title = (episodes ? "Senaste serier" : "Senaste filmer") + " | Filmförslag";
+    document.title = (episodes ? "Senaste serier" : "Senaste filmer") + " | Filmkväll";
 
     syncbtn.addEventListener("click", async function () {
       syncbtn.disabled = true;
@@ -398,7 +398,7 @@
 
   async function requestsView(root) {
     root.classList.add("fd-narrow");
-    document.title = "Requests | Filmförslag";
+    document.title = "Requests | Filmkväll";
     var head = el("div", "req-head");
     head.appendChild(el("h1", null, "Requests"));
     var reload = el("button", "btn small-btn", "Uppdatera"); reload.type = "button";
@@ -421,7 +421,7 @@
       data.items.forEach(function (it) {
         var li = el("li", "rq-item");
         var img = el("img", "rq-poster");
-        img.src = it.poster_url || "/favicon.svg?v=3"; img.alt = ""; img.loading = "lazy";
+        img.src = it.poster_url || "/favicon.svg?v=4"; img.alt = ""; img.loading = "lazy";
         li.appendChild(img);
         var body = el("div", "rq-body");
         var top = el("div", "rq-top");

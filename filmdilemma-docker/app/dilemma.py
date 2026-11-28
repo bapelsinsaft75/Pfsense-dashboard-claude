@@ -1,4 +1,4 @@
-"""Filmförslag (originalets "Dilemma solver"): föreslår filmer utifrån känsla, era, språk m.m.
+"""Vad ska jag se? (originalets "Dilemma solver"): föreslår filmer utifrån känsla, era, språk m.m.
 
 Cookien fd_dilemma_scope väljer var den letar:
   plex – bara titlar i ditt Plex-bibliotek (lokal databas)

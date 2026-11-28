@@ -15,7 +15,7 @@ from . import config, plex
 
 log = logging.getLogger("player")
 
-PRODUCT = "Filmforslag"   # HTTP-huvuden måste vara ASCII
+PRODUCT = "Filmkvall"   # HTTP-huvuden måste vara ASCII
 SESSIONS = {}          # sid -> {...}
 SESSION_TTL = 6 * 3600
 MAX_BITRATE = int(config.env("PLAY_MAX_BITRATE", "12000") or 12000)        # kbit/s

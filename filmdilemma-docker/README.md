@@ -11,7 +11,7 @@ Inget anrop går till filmdilemma.com. Filmdata kommer från **TMDB** och inlogg
 | Filmer, personer, sök, filter | Eget API (`app/`) med data importerad från TMDB till SQLite. Sökningen frågar även TMDB direkt, och nya filmer (på bio, kommande, trendande, årets populäraste) hämtas varje dygn |
 | TV-shows | Menyval som fungerar som **Movies** men bara visar TV-serier (filter, sortering, sök) |
 | TV-serier | Importeras från TMDB efter filmerna (`MAX_SHOWS`, standard 4 000), nya serier hämtas varje dygn |
-| Namn och ikon | Sidan heter **Filmförslag** och har en egen favicon/appikon (filmklappa) |
+| Namn och ikon | Sidan heter **Filmkväll** och har en egen favicon/appikon (biobiljett i guld) |
 | Listor | Skapas automatiskt: "Best movies about …" (TMDB-nyckelord), filmserier, bästa per genre och årtionde |
 | Inloggning | Det första man möter är **Logga in via Plex** – hela sidan kräver inloggning. **Endast Plex.** Bara du och de du delat Plex-servern med kommer in. Du blir admin. |
 | Finns i Plex | Filmsidan visar **▶ Spela på Plex** om filmen finns i ditt bibliotek |
