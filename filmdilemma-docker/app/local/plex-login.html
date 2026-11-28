@@ -3,18 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0b0d">
 <title>Logga in via Plex | Filmförslag</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3">
-<link rel="stylesheet" href="/local/page.css">
+<link rel="preload" href="/fonts/fraunces-latin-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/local/login.css">
 </head>
 <body>
-<main class="card">
-  <a href="/" class="brand"><img src="/favicon.svg?v=3" alt="" width="36" height="36"><span>Filmförslag</span></a>
-  <h1>Logga in via Plex</h1>
-  <p class="lead">Logga in med ditt Plex-konto. Du kommer in om du har tillgång till Plex-servern.</p>
-  <button id="go" class="btn primary" type="button">Logga in via Plex</button>
+<div class="bds" id="bds" aria-hidden="true"></div><div class="grad" aria-hidden="true"></div><div class="grain" aria-hidden="true"></div>
+<header><a href="/" class="brand"><img src="/favicon.svg?v=3" alt="" width="34" height="34"><span>Filmförslag</span></a></header>
+<main>
+  <span class="eyebrow">Din egen biograf</span>
+  <h1>Kvällens film väntar redan.</h1>
+  <p class="lead">Bläddra i Plex-biblioteket, få förslag efter humör och titta direkt i webbläsaren.</p>
+  <button id="go" class="btn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 2h6.2l7.8 10-7.8 10H5l7.8-10z"/></svg>Logga in via Plex</button>
   <p id="msg" class="msg" role="status" aria-live="polite"></p>
-  </main>
+  <p class="fine">Bara konton med tillgång till Plex-servern kommer in.</p>
+</main>
+<div class="now" id="now" hidden>Just nu på duken<b id="now-title"></b><div class="dots" id="dots"></div></div>
+<script>
+/* Bakgrund: filmbilder från TMDB som tonar över i varandra */
+(function () {
+  fetch("/api/local/login-art").then(function (r) { return r.ok ? r.json() : []; }).then(function (items) {
+    if (!items || !items.length) return;
+    var box = document.getElementById("bds"), dotsBox = document.getElementById("dots");
+    var els = [], dots = [], n = 0, ready = [];
+    items.forEach(function (it, i) {
+      var d = document.createElement("div");
+      d.className = "bd";
+      box.appendChild(d);
+      els.push(d);
+      var dot = document.createElement("i");
+      dotsBox.appendChild(dot);
+      dots.push(dot);
+      var img = new Image();
+      img.onload = function () {
+        d.style.backgroundImage = "url(" + img.src + ")";
+        ready[i] = true;
+        if (i === 0) show();
+      };
+      img.src = "https://image.tmdb.org/t/p/w1280" + it.backdrop;
+    });
+    function show() {
+      if (!ready[n]) { n = (n + 1) % items.length; return; }
+      els.forEach(function (e, i) { e.classList.toggle("on", i === n); });
+      dots.forEach(function (e, i) { e.classList.toggle("on", i === n); });
+      document.getElementById("now-title").textContent = items[n].title + (items[n].year ? " (" + items[n].year + ")" : "");
+      document.getElementById("now").hidden = false;
+      n = (n + 1) % items.length;
+    }
+    var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setInterval(show, reduce ? 15000 : 7000);
+  }).catch(function () {});
+})();
+</script>
 <script>
 (function () {
   var btn = document.getElementById("go");
@@ -120,7 +162,7 @@
   var pin = params.get("pin");
   if (pin) {
     if (window.opener && window.opener !== window && window.name === "plexauth") {
-      document.querySelector("main").innerHTML = "<p class='lead'>Klart! Du kan stänga det här fönstret.</p>";
+      document.querySelector("main").innerHTML = "<h1>Klart!</h1><p class='lead'>Du kan stänga det här fönstret.</p>";
       setTimeout(function () { window.close(); }, 500);
       return;
     }

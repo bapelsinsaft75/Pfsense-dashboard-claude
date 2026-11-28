@@ -300,6 +300,25 @@ async def auth_logout(request):
     return resp
 
 
+_LOGIN_ART = {"at": 0, "items": []}
+
+
+@route("/api/local/login-art", methods=("GET",))
+async def local_login_art(request):
+    """Bakgrundsbilder till inloggningssidan: kända filmer från TMDB-katalogen (inte från Plex-biblioteket,
+    så att sidan inte avslöjar vad som finns på servern för den som inte är inloggad)."""
+    if time.time() - _LOGIN_ART["at"] > 3600 or not _LOGIN_ART["items"]:
+        rows = db.connect().execute("""
+            SELECT title, year, backdrop_path FROM movies
+            WHERE backdrop_path IS NOT NULL AND COALESCE(media_type, 'movie') = 'movie'
+              AND vote_count > 3000 AND vote_average >= 6.5
+            ORDER BY popularity DESC LIMIT 60""").fetchall()
+        _LOGIN_ART["items"] = [{"title": r["title"], "year": r["year"], "backdrop": r["backdrop_path"]} for r in rows]
+        _LOGIN_ART["at"] = time.time()
+    items = random.sample(_LOGIN_ART["items"], min(6, len(_LOGIN_ART["items"])))
+    return JSONResponse(items, headers={"Cache-Control": "no-store"})
+
+
 @route("/api/local/session", methods=("GET",))
 async def local_session_get(request):
     """Inloggningssidan: finns en giltig sessionscookie får webbläsaren nya tokens (ingen ny Plex-inloggning)."""
@@ -1652,7 +1671,7 @@ async def lifespan(app):
 
 # ------------------------------------------------------------------ spärr: inloggning krävs
 
-PUBLIC_EXACT = {"/plex-login", "/api/local/plex/pin", "/api/local/session", "/api/v1/auth/refresh",
+PUBLIC_EXACT = {"/plex-login", "/api/local/plex/pin", "/api/local/session", "/api/local/login-art", "/api/v1/auth/refresh",
                 "/api/v1/auth/logout", "/__fd/pass", "/api/v1/pass-trade", "/favicon.svg", "/favicon.ico",
                 "/manifest.json", "/robots.txt", "/apple-touch-icon.png"}
 PUBLIC_PREFIX = ("/api/local/plex/pin/", "/local/", "/static/", "/v/", "/fonts/", "/icon-")
