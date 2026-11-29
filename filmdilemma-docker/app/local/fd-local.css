@@ -244,3 +244,6 @@
 /* Knappen Skapa konto / Byt lösenord: egen rad, högerställd i rutan */
 .fd-local-root .adm-card .adm-admin { display: flex; }
 .fd-local-root .adm-card .adm-submit { display: flex; margin: 18px 0 0 auto; }
+.fd-local-root .adm-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 18px; }
+.fd-local-root .adm-foot .adm-admin { margin: 0; flex: 1 1 280px; }
+.fd-local-root .adm-card .adm-foot .adm-submit { margin: 0 0 0 auto; }

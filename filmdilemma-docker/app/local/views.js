@@ -673,9 +673,10 @@
     var adminL = el("label", "adm-check adm-admin"); var fAdmin = el("input"); fAdmin.type = "checkbox";
     adminL.appendChild(fAdmin);
     adminL.appendChild(el("span", null, "Administratör: kan skapa, ändra och ta bort konton och ser alla bibliotek"));
-    form.appendChild(adminL);
     var submit = el("button", "btn primary adm-submit", "Skapa konto"); submit.type = "submit";
-    form.appendChild(submit);
+    var foot = el("div", "adm-foot");          // kryssrutan till vänster, knappen till höger på samma rad
+    foot.appendChild(adminL); foot.appendChild(submit);
+    form.appendChild(foot);
     var created = el("div", "adm-created"); created.hidden = true;
     form.appendChild(created);
     root.appendChild(form);
