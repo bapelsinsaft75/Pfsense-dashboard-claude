@@ -33,6 +33,7 @@
     if (r.status === 401 && !retried && await refresh()) return api(path, opts, true);
     if (r.status === 401) { location.replace("/plex-login?next=" + encodeURIComponent(location.pathname)); throw new Error("401"); }
     var d = await r.json().catch(function () { return null; });
+    if (r.status === 403 && d && d.code === "password_change_required") { location.replace("/plex-login?change=1"); throw new Error("401"); }
     if (!r.ok) throw new Error((d && d.detail) || "Fel " + r.status);
     return d;
   }
@@ -495,6 +496,125 @@
   }
 
 
+
+  function fmtTs(ts) {
+    if (!ts) return "";
+    return new Date(ts * 1000).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
+  function ago(ts) {
+    if (!ts) return "";
+    var s = Math.max(0, Date.now() / 1000 - ts);
+    if (s < 120) return "nyss";
+    if (s < 3600) return Math.round(s / 60) + " min sedan";
+    if (s < 86400) return Math.round(s / 3600) + " h sedan";
+    return Math.round(s / 86400) + " dagar sedan";
+  }
+  var METHOD = { email: "E-post", plex: "Plex" };
+
+  function eventsTable(events, showWho) {
+    var t = el("table", "sec-table");
+    var head = el("tr");
+    ["Tid", showWho ? "Konto" : null, "Sätt", "Resultat", "IP-adress", "Enhet"].forEach(function (h) { if (h) head.appendChild(el("th", null, h)); });
+    var thead = el("thead"); thead.appendChild(head); t.appendChild(thead);
+    var tb = el("tbody");
+    events.forEach(function (e) {
+      var tr = el("tr", e.ok ? "" : "is-bad");
+      tr.appendChild(el("td", null, fmtTs(e.at)));
+      if (showWho) tr.appendChild(el("td", null, e.name || e.ident || "–"));
+      tr.appendChild(el("td", null, METHOD[e.method] || e.method || ""));
+      tr.appendChild(el("td", null, e.ok ? ("Lyckad" + (e.reason ? " (" + e.reason + ")" : "")) : ("Misslyckad" + (e.reason ? ": " + e.reason : ""))));
+      tr.appendChild(el("td", null, e.ip || ""));
+      tr.appendChild(el("td", null, e.device || ""));
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb);
+    var wrap = el("div", "sec-scroll"); wrap.appendChild(t);
+    return wrap;
+  }
+
+  /* ---------- Konto och säkerhet (alla) ---------- */
+  async function accountView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Konto och säkerhet | Filmkväll";
+    root.appendChild(el("h1", null, "Konto och säkerhet"));
+    var data = await api("/api/local/account");
+    root.appendChild(el("p", "lead", (data.user.auth_provider === "local" ? "E-postkonto: " : "Plex-konto: ") +
+      data.user.username + (data.user.email ? " · " + data.user.email : "")));
+
+    if (data.can_change_password) {
+      var form = el("form", "adm-card");
+      form.appendChild(el("h2", null, "Byt lösenord"));
+      var grid = el("div", "adm-grid");
+      var field = function (label, auto) {
+        var l = el("label", "adm-field"); l.appendChild(el("span", null, label));
+        var i = el("input"); i.type = "password"; i.autocomplete = auto; i.required = true;
+        l.appendChild(i); grid.appendChild(l); return i;
+      };
+      var cur = field("Nuvarande lösenord", "current-password");
+      var nw = field("Nytt lösenord (minst " + data.min_password + " tecken)", "new-password");
+      var nw2 = field("Upprepa nytt lösenord", "new-password");
+      form.appendChild(grid);
+      form.appendChild(el("p", "small", "Undvik vanliga lösenord och ditt namn. Andra enheter loggas ut när du byter."));
+      var save = el("button", "btn primary adm-submit", "Byt lösenord"); save.type = "submit";
+      form.appendChild(save);
+      var fmsg = el("p", "msg"); fmsg.setAttribute("role", "status"); form.appendChild(fmsg);
+      form.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        fmsg.className = "msg";
+        if (nw.value !== nw2.value) { fmsg.className = "msg error"; fmsg.textContent = "Lösenorden är inte likadana."; return; }
+        save.disabled = true;
+        try {
+          await api("/api/local/account/password", { method: "POST", body: JSON.stringify({ current: cur.value, new: nw.value }) });
+          fmsg.textContent = "Lösenordet är bytt. Andra enheter har loggats ut.";
+          cur.value = nw.value = nw2.value = "";
+          loadSessions();
+        } catch (err) { fmsg.className = "msg error"; fmsg.textContent = err.message; }
+        save.disabled = false;
+      });
+      root.appendChild(form);
+    } else {
+      root.appendChild(el("p", "small", "Lösenord och tvåstegsverifiering för Plex-konton hanteras hos Plex (plex.tv)."));
+    }
+
+    var sh = el("div", "req-head"); sh.appendChild(el("h2", "adm-h2", "Inloggade enheter"));
+    var others = el("button", "btn small-btn", "Logga ut alla andra"); others.type = "button";
+    sh.appendChild(others); root.appendChild(sh);
+    root.appendChild(el("p", "small", "En inloggning gäller i högst 30 dagar och upphör efter 14 dagar utan användning."));
+    var slist = el("ul", "adm-list"); root.appendChild(slist);
+    function renderSessions(list) {
+      slist.innerHTML = "";
+      list.forEach(function (x) {
+        var li = el("li", "adm-user");
+        var who = el("div", "adm-who");
+        var top = el("div", "adm-name"); top.appendChild(el("strong", null, x.device));
+        if (x.current) top.appendChild(el("span", "adm-tag is-admin", "Den här enheten"));
+        who.appendChild(top);
+        who.appendChild(el("div", "small", (x.ip || "okänd IP") + " · inloggad " + fmtTs(x.created_at) + " · senast aktiv " + ago(x.last_used)));
+        li.appendChild(who);
+        if (!x.current) {
+          var out = el("button", "btn small-btn", "Logga ut"); out.type = "button";
+          out.addEventListener("click", async function () {
+            var d = await api("/api/local/account/sessions/" + encodeURIComponent(x.id), { method: "DELETE" });
+            renderSessions(d.sessions);
+          });
+          var acts = el("div", "adm-acts"); acts.appendChild(out); li.appendChild(acts);
+        }
+        slist.appendChild(li);
+      });
+      others.disabled = list.filter(function (x) { return !x.current; }).length === 0;
+    }
+    async function loadSessions() { renderSessions((await api("/api/local/account")).sessions); }
+    others.addEventListener("click", async function () {
+      var d = await api("/api/local/account/sessions/others", { method: "DELETE" });
+      renderSessions(d.sessions);
+    });
+    renderSessions(data.sessions);
+
+    root.appendChild(el("h2", "adm-h2", "Senaste inloggningar"));
+    if (data.events.length) root.appendChild(eventsTable(data.events, false));
+    else root.appendChild(el("p", "small", "Inga inloggningar registrerade än."));
+  }
+
   /* ---------- Användare (bara administratören) ---------- */
   async function adminView(root) {
     root.classList.add("fd-narrow");
@@ -505,7 +625,7 @@
 
     function json(method, body) { return { method: method, body: body ? JSON.stringify(body) : undefined }; }
     function genPassword() {
-      var abc = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789", out = "", a = new Uint32Array(14);
+      var abc = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789", out = "", a = new Uint32Array(16);
       crypto.getRandomValues(a);
       for (var i = 0; i < a.length; i++) out += abc[a[i] % abc.length];
       return out;
@@ -542,7 +662,7 @@
       l.appendChild(i); grid.appendChild(l); return i;
     }
     var fName = field("Namn", "text", "off"), fEmail = field("E-post", "email", "off");
-    var fPw = field("Lösenord (minst " + data.min_password + " tecken)", "text", "new-password");
+    var fPw = field("Tillfälligt lösenord (minst " + data.min_password + " tecken)", "text", "new-password");
     fPw.minLength = data.min_password;
     var gen = el("button", "btn small-btn adm-gen", "Skapa lösenord"); gen.type = "button";
     gen.addEventListener("click", function () { fPw.value = genPassword(); });
@@ -574,7 +694,7 @@
         var d = await api("/api/local/admin/users", json("POST", body));
         created.hidden = false;
         created.innerHTML = "";
-        created.appendChild(el("strong", null, "Kontot är skapat. Ge personen de här uppgifterna:"));
+        created.appendChild(el("strong", null, "Kontot är skapat. Ge personen de här uppgifterna – vid första inloggningen väljer personen ett eget lösenord:"));
         var pre = el("div", "adm-cred");
         pre.appendChild(el("div", null, "Adress: " + location.origin + "/plex-login"));
         pre.appendChild(el("div", null, "E-post: " + body.email.trim().toLowerCase()));
@@ -598,18 +718,36 @@
         top.appendChild(el("span", "adm-tag " + (u.type === "local" ? "is-mail" : "is-plex"), u.type === "local" ? "E-post" : "Plex"));
         if (u.is_admin) top.appendChild(el("span", "adm-tag is-admin", "Admin"));
         if (u.disabled) top.appendChild(el("span", "adm-tag is-off", "Avstängd"));
+        if (u.locked_until) top.appendChild(el("span", "adm-tag is-off", "Spärrad till " + fmtTs(u.locked_until)));
+        if (u.must_change_password) top.appendChild(el("span", "adm-tag", "Ska välja eget lösenord"));
         who.appendChild(top);
         var secTxt = u.type !== "local" ? "Bibliotek enligt delning i Plex"
           : u.is_admin ? "Alla bibliotek"
           : (u.sections == null ? "Alla bibliotek" : (data.sections.filter(function (x) { return u.sections.indexOf(String(x.key)) >= 0; })
               .map(function (x) { return x.title; }).join(", ") || "Inga bibliotek"));
-        who.appendChild(el("div", "small", (u.email || "") + " · " + secTxt + " · Senast inloggad " + (u.last_login ? fmtDate(u.last_login) : "aldrig")));
+        who.appendChild(el("div", "small", (u.email || "") + " · " + secTxt + " · Senast inloggad " + (u.last_login ? fmtDate(u.last_login) : "aldrig")
+          + " · " + (u.sessions || 0) + (u.sessions === 1 ? " inloggad enhet" : " inloggade enheter")));
         li.appendChild(who);
+        var common = el("div", "adm-acts");
+        if (u.locked_until) {
+          var unl = el("button", "btn small-btn", "Lås upp"); unl.type = "button";
+          unl.addEventListener("click", async function () { renderList((await api("/api/local/admin/users/" + u.id + "/unlock", json("POST"))).users); });
+          common.appendChild(unl);
+        }
+        if (u.sessions) {
+          var lo = el("button", "btn small-btn", u.id === data.me ? "Logga ut mina andra enheter" : "Logga ut överallt"); lo.type = "button";
+          lo.addEventListener("click", async function () {
+            if (u.id !== data.me && !confirm("Logga ut " + u.name + " från alla enheter?")) return;
+            renderList((await api("/api/local/admin/users/" + u.id + "/logout", json("POST"))).users);
+          });
+          common.appendChild(lo);
+        }
+        if (common.childElementCount) li.appendChild(common);
         if (u.type === "local") {
           var acts = el("div", "adm-acts");
           var pw = el("button", "btn small-btn", "Nytt lösenord"); pw.type = "button";
           pw.addEventListener("click", async function () {
-            var np = prompt("Nytt lösenord för " + u.name + " (minst " + data.min_password + " tecken):", genPassword());
+            var np = prompt("Nytt tillfälligt lösenord för " + u.name + " (minst " + data.min_password + " tecken). Personen väljer ett eget vid nästa inloggning:", genPassword());
             if (!np) return;
             try { await api("/api/local/admin/users/" + u.id, json("PATCH", { password: np }));
               msg.className = "msg"; msg.textContent = "Nytt lösenord för " + u.name + ": " + np + " (personen loggas ut överallt)."; }
@@ -655,6 +793,21 @@
       });
     }
     renderList(data.users);
+
+    // Inloggningslogg
+    var lh = el("div", "req-head"); lh.appendChild(el("h2", "adm-h2", "Inloggningar"));
+    var onlyBad = el("label", "adm-check"); var ob = el("input"); ob.type = "checkbox";
+    onlyBad.appendChild(ob); onlyBad.appendChild(el("span", null, "Bara misslyckade"));
+    lh.appendChild(onlyBad); root.appendChild(lh);
+    root.appendChild(el("p", "small", "Senaste 150 inloggningsförsöken (sparas i 90 dagar). Efter 5 felaktiga lösenord spärras ett e-postkonto i 15 minuter, sedan längre för varje ny spärr."));
+    var logBox = el("div"); root.appendChild(logBox);
+    async function loadLog() {
+      var evs = await api("/api/local/admin/logins" + (ob.checked ? "?failed=1" : ""));
+      logBox.innerHTML = "";
+      logBox.appendChild(evs.length ? eventsTable(evs, true) : el("p", "small", "Inga inloggningar registrerade än."));
+    }
+    ob.addEventListener("change", loadLog);
+    await loadLog();
   }
 
 
@@ -726,7 +879,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+)?|requests|senaste\/[^/]+|anvandare|anslutningar)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+)?|requests|senaste\/[^/]+|anvandare|anslutningar|konto)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -768,6 +921,7 @@
     else if (p === "/requests") job = requestsView(root);
     else if (p === "/anvandare") job = adminView(root);
     else if (p === "/anslutningar") job = connectionsView(root);
+    else if (p === "/konto") job = accountView(root);
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);
     else return;
     Promise.resolve(job).catch(function (e) {

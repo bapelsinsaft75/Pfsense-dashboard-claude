@@ -69,3 +69,4 @@ body.mail-open .lead{margin-bottom:26px}
 body.mail-open h1{font-size:clamp(38px,5vw,64px)}
 body.mail-open .eyebrow{margin-bottom:12px}
 body.mail-open .lead{margin:16px 0 24px}
+[hidden]{display:none!important}

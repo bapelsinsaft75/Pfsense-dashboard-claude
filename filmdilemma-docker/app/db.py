@@ -189,6 +189,25 @@ CREATE TABLE IF NOT EXISTS tmdb_find (
     tmdb_id INTEGER,
     media TEXT                    -- movie / tv / NULL (hittades inte)
 );
+CREATE TABLE IF NOT EXISTS login_events (      -- inloggningslogg (lyckade och misslyckade)
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    user_id INTEGER,
+    ident TEXT,                   -- e-post eller Plex-namn
+    method TEXT,                  -- email / plex
+    ok INTEGER,
+    reason TEXT,
+    ip TEXT,
+    user_agent TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_login_events_at ON login_events (at);
+CREATE TABLE IF NOT EXISTS login_failures (    -- spärr per konto (e-post) efter för många fel
+    key TEXT PRIMARY KEY,
+    count INTEGER DEFAULT 0,
+    level INTEGER DEFAULT 0,
+    locked_until INTEGER DEFAULT 0,
+    last_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS user_progress (     -- tittarhistorik för e-postkonton (de har ingen egen Plex)
     user_id INTEGER NOT NULL,
     rating_key TEXT NOT NULL,     -- film eller avsnitt
@@ -237,7 +256,11 @@ MIGRATIONS = [("plex_items", "art", "TEXT"), ("plex_items", "imdb_id", "TEXT"), 
               ("requests", "seerr_id", "INTEGER"), ("requests", "updated_at", "TEXT"),
               ("users", "disabled", "INTEGER DEFAULT 0"), ("users", "verified_at", "INTEGER"),
               ("users", "auth", "TEXT DEFAULT 'plex'"), ("users", "password_hash", "TEXT"),
-              ("users", "local_sections", "TEXT"), ("users", "created_by", "INTEGER")]
+              ("users", "local_sections", "TEXT"), ("users", "created_by", "INTEGER"),
+              ("users", "must_change_password", "INTEGER DEFAULT 0"),
+              ("refresh_tokens", "sid", "TEXT"), ("refresh_tokens", "created_at", "INTEGER"),
+              ("refresh_tokens", "last_used", "INTEGER"), ("refresh_tokens", "ip", "TEXT"),
+              ("refresh_tokens", "user_agent", "TEXT")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000

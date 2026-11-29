@@ -232,3 +232,12 @@
 .fd-local-root .cx-details { margin: 8px 0 0; padding-left: 18px; color: var(--text-2, #b3b0aa); font-size: 14px; }
 .fd-local-root .cx-hint { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(255,200,0,.08); border: 1px solid rgba(255,200,0,.3); font-size: 14px; }
 .fd-local-root .cx-when { margin: 8px 0 0; }
+
+/* Inloggningslogg */
+.fd-local-root .sec-scroll { overflow-x: auto; border: 1px solid var(--hairline, #2e2e36); border-radius: 12px; }
+.fd-local-root .sec-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fd-local-root .sec-table th { text-align: left; padding: 9px 12px; color: var(--text-3, #8d8a85); font-weight: 600; border-bottom: 1px solid var(--hairline, #2e2e36); white-space: nowrap; }
+.fd-local-root .sec-table td { padding: 8px 12px; border-bottom: 1px solid var(--hairline, #2e2e36); color: var(--text-2, #b3b0aa); white-space: nowrap; }
+.fd-local-root .sec-table tr:last-child td { border-bottom: 0; }
+.fd-local-root .sec-table tr.is-bad td:nth-child(n) { color: var(--error, #f0614f); }
+.fd-local-root .req-head .adm-check { margin-left: auto; }

@@ -46,6 +46,10 @@ def _qbit_instances():
 
 
 QBITTORRENTS = _qbit_instances()
+
+# Betrodda proxyer (t.ex. pfSense med HAProxy): IP-adresser/nät, kommaseparerade. Bara härifrån räknas
+# X-Forwarded-For och X-Forwarded-Proto. Tomt = sidan nås direkt, inga proxyuppgifter godtas.
+TRUSTED_PROXIES = ",".join(x.strip() for x in env("TRUSTED_PROXIES").split(",") if x.strip())
 OMDB_API_KEY = env("OMDB_API_KEY")
 # Hur "Request movie/show" fungerar:
 #   watchlist (standard) – lägg titeln på den inloggades Plex-watchlist; Seerr:s "Plex Watchlist Sync" önskar den

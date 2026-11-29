@@ -8,8 +8,10 @@ import time
 
 from . import config, db
 
-ACCESS_TTL = 60 * 60            # 1 timme
-REFRESH_TTL = 60 * 60 * 24 * 60  # 60 dagar
+ACCESS_TTL = 60 * 60                  # 1 timme
+REFRESH_TTL = 60 * 60 * 24 * 30       # en inloggning gäller högst 30 dagar
+IDLE_TTL = 60 * 60 * 24 * 14          # ... och upphör efter 14 dagar utan användning
+TOUCH_EVERY = 300                     # uppdatera "senast använd" högst var 5:e minut
 
 
 def _b64(b):
@@ -20,51 +22,121 @@ def _unb64(s):
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
-def make_access(user_id):
+def _sign(msg):
+    return hmac.new(config.secret_key().encode(), msg.encode(), hashlib.sha256).digest()
+
+
+def make_access(user_id, sid):
     header = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     now = int(time.time())
-    payload = _b64(json.dumps({"sub": str(user_id), "iat": now, "exp": now + ACCESS_TTL}).encode())
-    sig = hmac.new(config.secret_key().encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest()
-    return f"{header}.{payload}.{_b64(sig)}"
+    payload = _b64(json.dumps({"sub": str(user_id), "sid": sid, "iat": now, "exp": now + ACCESS_TTL}).encode())
+    return f"{header}.{payload}.{_b64(_sign(f'{header}.{payload}'))}"
 
 
 def verify_access(token):
+    """(användar-id, sessions-id) för en giltig åtkomsttoken, annars (None, None)."""
     try:
         header, payload, sig = token.split(".")
-        expected = hmac.new(config.secret_key().encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, _unb64(sig)):
-            return None
+        if not hmac.compare_digest(_sign(f"{header}.{payload}"), _unb64(sig)):
+            return None, None
         data = json.loads(_unb64(payload))
         if int(data["exp"]) < time.time():
-            return None
-        return int(data["sub"])
+            return None, None
+        return int(data["sub"]), data.get("sid")
     except (ValueError, KeyError, TypeError):
-        return None
+        return None, None
 
 
-def issue_tokens(user_id):
+# ---------- Sessioner (en per inloggad enhet) ----------
+
+def _client_info(request):
+    if request is None:
+        return None, None
+    ip = request.client.host if request.client else None
+    return ip, (request.headers.get("user-agent") or "")[:300]
+
+
+def session_alive(user_id, sid, touch=True):
+    """Finns sessionen kvar (inte utloggad, inte för gammal, inte inaktiv för länge)?"""
+    if not sid:
+        return False
+    now = int(time.time())
+    conn = db.connect()
+    row = conn.execute("SELECT MAX(expires) exp, MAX(last_used) last FROM refresh_tokens WHERE sid=? AND user_id=?",
+                       (sid, user_id)).fetchone()
+    if not row or not row["exp"] or row["exp"] < now or (row["last"] or 0) < now - IDLE_TTL:
+        return False
+    if touch and (row["last"] or 0) < now - TOUCH_EVERY:
+        conn.execute("UPDATE refresh_tokens SET last_used=? WHERE sid=?", (now, sid))
+        conn.commit()
+    return True
+
+
+def issue_tokens(user_id, request=None, sid=None):
+    """Ny inloggning (ny session) eller nya tokens för en befintlig session (samma sid)."""
+    conn = db.connect()
+    now = int(time.time())
+    ip, ua = _client_info(request)
+    created = now
+    if sid:
+        old = conn.execute("SELECT MIN(created_at) c FROM refresh_tokens WHERE sid=? AND user_id=?",
+                           (sid, user_id)).fetchone()
+        created = (old["c"] if old and old["c"] else now)
+        conn.execute("DELETE FROM refresh_tokens WHERE sid=?", (sid,))
+    else:
+        sid = secrets.token_urlsafe(12)
     refresh = secrets.token_urlsafe(40)
-    conn = db.connect()
-    conn.execute("INSERT INTO refresh_tokens(token,user_id,expires) VALUES(?,?,?)",
-                 (refresh, user_id, int(time.time()) + REFRESH_TTL))
-    conn.execute("DELETE FROM refresh_tokens WHERE expires < ?", (int(time.time()),))
+    conn.execute("""INSERT INTO refresh_tokens(token, user_id, expires, sid, created_at, last_used, ip, user_agent)
+                    VALUES (?,?,?,?,?,?,?,?)""", (refresh, user_id, created + REFRESH_TTL, sid, created, now, ip, ua))
+    conn.execute("DELETE FROM refresh_tokens WHERE expires < ? OR COALESCE(last_used, 0) < ?", (now, now - IDLE_TTL))
     conn.commit()
-    return {"access_token": make_access(user_id), "refresh_token": refresh, "token_type": "bearer"}
+    return {"access_token": make_access(user_id, sid), "refresh_token": refresh, "token_type": "bearer",
+            "session_id": sid}
 
 
-def refresh(token):
+def refresh(token, request=None):
     conn = db.connect()
-    row = conn.execute("SELECT user_id, expires FROM refresh_tokens WHERE token=?", (token,)).fetchone()
-    if not row or row["expires"] < time.time() or not _active_user(row["user_id"]):
+    row = conn.execute("SELECT * FROM refresh_tokens WHERE token=?", (token,)).fetchone()
+    now = int(time.time())
+    if not row or row["expires"] < now or (row["last_used"] or now) < now - IDLE_TTL \
+            or not _active_user(row["user_id"]):
+        if row:
+            conn.execute("DELETE FROM refresh_tokens WHERE token=?", (token,))
+            conn.commit()
         return None
-    conn.execute("DELETE FROM refresh_tokens WHERE token=?", (token,))
-    conn.commit()
-    return issue_tokens(row["user_id"])
+    return issue_tokens(row["user_id"], request, sid=row["sid"] or None)
 
 
 def revoke(token):
     conn = db.connect()
+    row = conn.execute("SELECT sid FROM refresh_tokens WHERE token=?", (token,)).fetchone()
+    if row and row["sid"]:
+        conn.execute("DELETE FROM refresh_tokens WHERE sid=?", (row["sid"],))
     conn.execute("DELETE FROM refresh_tokens WHERE token=?", (token,))
+    conn.commit()
+
+
+def list_sessions(user_id):
+    now = int(time.time())
+    rows = db.connect().execute("""SELECT sid, MIN(created_at) created_at, MAX(last_used) last_used, ip, user_agent
+            FROM refresh_tokens WHERE user_id=? AND expires>=? AND COALESCE(last_used,0)>=? AND sid IS NOT NULL
+            GROUP BY sid ORDER BY last_used DESC""", (user_id, now, now - IDLE_TTL)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def revoke_session(user_id, sid):
+    conn = db.connect()
+    cur = conn.execute("DELETE FROM refresh_tokens WHERE user_id=? AND sid=?", (user_id, sid))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def revoke_all(user_id, keep_sid=None):
+    conn = db.connect()
+    if keep_sid:
+        conn.execute("DELETE FROM refresh_tokens WHERE user_id=? AND sid IS NOT ?", (user_id, keep_sid))
+    else:
+        conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (user_id,))
     conn.commit()
 
 
@@ -73,28 +145,28 @@ SESSION_COOKIE = "fd_sess"
 SESSION_TTL = REFRESH_TTL
 
 
-def make_session(user_id):
+def make_session(user_id, sid):
     exp = int(time.time()) + SESSION_TTL
-    msg = f"{user_id}.{exp}"
-    sig = hmac.new(config.secret_key().encode(), ("sess:" + msg).encode(), hashlib.sha256).digest()
-    return f"{msg}.{_b64(sig)}"
+    msg = f"{user_id}.{sid}.{exp}"
+    return f"{msg}.{_b64(_sign('sess:' + msg))}"
 
 
 def verify_session(value):
+    """(användar-id, sessions-id) för en giltig sessionscookie, annars (None, None)."""
     try:
-        uid, exp, sig = (value or "").split(".")
-        msg = f"{uid}.{exp}"
-        expected = hmac.new(config.secret_key().encode(), ("sess:" + msg).encode(), hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, _unb64(sig)) or int(exp) < time.time():
-            return None
-        return int(uid)
+        uid, sid, exp, sig = (value or "").split(".")
+        msg = f"{uid}.{sid}.{exp}"
+        if not hmac.compare_digest(_sign("sess:" + msg), _unb64(sig)) or int(exp) < time.time():
+            return None, None
+        return int(uid), sid
     except (ValueError, TypeError):
-        return None
+        return None, None
 
 
-def set_session_cookie(response, request, user_id):
-    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "") == "https"
-    response.set_cookie(SESSION_COOKIE, make_session(user_id), max_age=SESSION_TTL, httponly=True,
+def set_session_cookie(response, request, user_id, sid):
+    # uvicorn sätter schemat från X-Forwarded-Proto bara för betrodda proxyer (TRUSTED_PROXIES)
+    secure = request.url.scheme == "https"
+    response.set_cookie(SESSION_COOKIE, make_session(user_id, sid), max_age=SESSION_TTL, httponly=True,
                         samesite="lax", secure=secure, path="/")
 
 
@@ -112,13 +184,27 @@ def _active_user(uid):
 
 
 def user_from_request(request):
-    """Inloggad användare via Bearer-token eller sessionscookie. Spärrade användare räknas som utloggade."""
+    """Inloggad användare via Bearer-token eller sessionscookie, om sessionen fortfarande finns.
+    Spärrade användare och utloggade sessioner räknas som utloggade. Sessionens id sparas i request.state.sid."""
     h = request.headers.get("authorization", "")
     if h.lower().startswith("bearer "):
-        user = _active_user(verify_access(h[7:].strip()))
+        uid, sid = verify_access(h[7:].strip())
+        if uid and session_alive(uid, sid):
+            user = _active_user(uid)
+            if user:
+                request.state.sid = sid
+                return user
+    uid, sid = verify_session(request.cookies.get(SESSION_COOKIE))
+    if uid and session_alive(uid, sid):
+        user = _active_user(uid)
         if user:
+            request.state.sid = sid
             return user
-    return _active_user(verify_session(request.cookies.get(SESSION_COOKIE)))
+    return None
+
+
+def current_sid(request):
+    return getattr(request.state, "sid", None)
 
 
 def revoke_user(user_id):
@@ -151,5 +237,6 @@ def user_json(row):
         "rated_count": rated,
         "watched_count": watched,
         "auth_provider": "local" if (row["auth"] or "plex") == "local" else "plex",
+        "must_change_password": bool(row["must_change_password"]) if "must_change_password" in row.keys() else False,
         "has_password": (row["auth"] or "plex") == "local",
     }

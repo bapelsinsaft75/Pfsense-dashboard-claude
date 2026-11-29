@@ -11,9 +11,9 @@ import re
 import secrets
 import time
 
-from . import db
+from . import db, security
 
-MIN_PASSWORD = 8
+MIN_PASSWORD = security.MIN_PASSWORD
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _DUMMY = None
 
@@ -71,10 +71,9 @@ def _validate(name, email, password, user_id=None, need_password=True):
     if not _EMAIL.match(email) or len(email) > 200:
         raise AccountError("Ange en giltig e-postadress.")
     if need_password or password:
-        if len(password or "") < MIN_PASSWORD:
-            raise AccountError(f"Lösenordet måste vara minst {MIN_PASSWORD} tecken.")
-        if len(password) > 200:
-            raise AccountError("Lösenordet är för långt.")
+        problem = security.password_problem(password, name, email)
+        if problem:
+            raise AccountError(problem)
     clash = db.connect().execute("SELECT id FROM users WHERE lower(email)=? AND id IS NOT ?", (email, user_id)).fetchone()
     if clash:
         raise AccountError("Det finns redan ett konto med den e-postadressen.")
@@ -91,8 +90,9 @@ def _sections_value(sections):
 def create(admin_id, name, email, password, sections=None, is_admin=False):
     name, email = _validate(name, email, password)
     conn = db.connect()
+    # Lösenordet som administratören sätter är tillfälligt: personen väljer ett eget vid första inloggningen
     cur = conn.execute("""INSERT INTO users (username, email, is_admin, auth, password_hash, local_sections,
-                          created_by, verified_at) VALUES (?,?,?,'local',?,?,?,?)""",
+                          created_by, verified_at, must_change_password) VALUES (?,?,?,'local',?,?,?,?,1)""",
                        (name, email, 1 if is_admin else 0, hash_password(password), _sections_value(sections),
                         admin_id, int(time.time())))
     conn.commit()
@@ -108,8 +108,11 @@ def update(user_id, name=None, email=None, password=None, sections="keep", disab
                             email if email is not None else row["email"], password, user_id, need_password=False)
     conn.execute("UPDATE users SET username=?, email=? WHERE id=?", (name, email, user_id))
     if password:
-        conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(password), user_id))
-        conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (user_id,))     # logga ut överallt
+        # Nytt tillfälligt lösenord från administratören: logga ut överallt, eget lösenord väljs vid inloggning
+        conn.execute("UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?",
+                     (hash_password(password), user_id))
+        conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (user_id,))
+        security.clear_failures(row["email"])
     if sections != "keep":
         conn.execute("UPDATE users SET local_sections=? WHERE id=?", (_sections_value(sections), user_id))
     if acting_id == user_id and (disabled or is_admin is False):
@@ -120,6 +123,23 @@ def update(user_id, name=None, email=None, password=None, sections="keep", disab
         conn.execute("UPDATE users SET disabled=? WHERE id=?", (1 if disabled else 0, user_id))
         if disabled:
             conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (user_id,))
+    conn.commit()
+
+
+def change_own_password(user_row, current, new):
+    """Användaren byter sitt eget lösenord (kräver nuvarande lösenord)."""
+    if not is_local(user_row):
+        raise AccountError("Plex-konton byter lösenord hos Plex.")
+    if not check_password(current or "", user_row["password_hash"]):
+        raise AccountError("Nuvarande lösenord stämmer inte.")
+    if new == current:
+        raise AccountError("Välj ett annat lösenord än det nuvarande.")
+    problem = security.password_problem(new, user_row["username"], user_row["email"])
+    if problem:
+        raise AccountError(problem)
+    conn = db.connect()
+    conn.execute("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?",
+                 (hash_password(new), user_row["id"]))
     conn.commit()
 
 
@@ -161,6 +181,10 @@ def section_of(meta):
 
 def list_users():
     conn = db.connect()
+    locks = security.locked_accounts()
+    now = int(time.time())
+    sessions = {r[0]: r[1] for r in conn.execute(
+        "SELECT user_id, COUNT(DISTINCT sid) FROM refresh_tokens WHERE expires>=? GROUP BY user_id", (now,))}
     rows = conn.execute("SELECT * FROM users ORDER BY auth='local', lower(username)").fetchall()
     out = []
     for r in rows:
@@ -173,7 +197,10 @@ def list_users():
                 secs = None
         out.append({"id": r["id"], "name": r["username"], "email": r["email"], "type": "local" if local else "plex",
                     "is_admin": bool(r["is_admin"]), "disabled": bool(r["disabled"]), "sections": secs,
-                    "created_at": r["created_at"], "last_login": r["last_login"]})
+                    "created_at": r["created_at"], "last_login": r["last_login"],
+                    "locked_until": locks.get((r["email"] or "").lower()) if local else None,
+                    "must_change_password": bool(r["must_change_password"]) if local else False,
+                    "sessions": sessions.get(r["id"], 0)})
     return out
 
 

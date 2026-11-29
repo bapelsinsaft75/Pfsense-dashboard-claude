@@ -23,7 +23,7 @@ from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, Redir
 from starlette.middleware import Middleware
 from starlette.routing import Route
 
-from . import accounts, auth, config, conncheck, db, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
+from . import accounts, auth, config, conncheck, db, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -291,13 +291,13 @@ async def auth_refresh(request):
                    else "Ditt Plex-konto har inte längre tillgång till servern.", 401)
         auth.clear_session_cookie(resp)
         return resp
-    t = auth.refresh(b.get("refresh_token", ""))
+    t = auth.refresh(b.get("refresh_token", ""), request)
     if not t:
         resp = err("Invalid refresh token", 401)
         auth.clear_session_cookie(resp)
         return resp
     resp = ok(t)
-    auth.set_session_cookie(resp, request, row["id"])
+    auth.set_session_cookie(resp, request, row["id"], t["session_id"])
     return resp
 
 
@@ -305,6 +305,9 @@ async def auth_refresh(request):
 async def auth_logout(request):
     b = await body_json(request)
     auth.revoke(b.get("refresh_token", ""))
+    uid_c, sid_c = auth.verify_session(request.cookies.get(auth.SESSION_COOKIE))
+    if uid_c and sid_c:
+        auth.revoke_session(uid_c, sid_c)
     resp = ok()
     auth.clear_session_cookie(resp)
     return resp
@@ -316,18 +319,33 @@ async def login_email(request):
     if rate_limited(request, "email-login", 10, 300):
         return err("För många inloggningsförsök. Vänta några minuter.", 429)
     b = await body_json(request)
-    email, pw = str(b.get("email") or "")[:200], str(b.get("password") or "")[:200]
+    email, pw = str(b.get("email") or "").strip()[:200], str(b.get("password") or "")[:200]
+    if not email or not pw:
+        return err("Fyll i e-post och lösenord.", 400)
+    left = security.lock_status(email)
+    if left:
+        security.log_event(request, "email", False, ident=email, reason="spärrad")
+        return err(f"För många felaktiga försök. Kontot är spärrat i {security.fmt_wait(left)} till.", 429)
     row = await asyncio.to_thread(accounts.authenticate, email, pw)
     if not row:
+        lock = security.register_failure(email)
+        security.log_event(request, "email", False, ident=email, reason="fel lösenord")
+        if lock:
+            log.warning("E-postkonto %s spärrat i %s s efter för många fel", email, lock)
+            return err(f"För många felaktiga försök. Kontot är spärrat i {security.fmt_wait(lock)}.", 429)
         return err("Fel e-post eller lösenord.", 401)
     if row["disabled"]:
+        security.log_event(request, "email", False, user_id=row["id"], ident=email, reason="avstängt")
         return err("Kontot är avstängt. Kontakta administratören.", 403)
+    security.clear_failures(email)
+    security.log_event(request, "email", True, user_id=row["id"], ident=email)
     conn = db.connect()
     conn.execute("UPDATE users SET last_login=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
     conn.commit()
-    tokens = auth.issue_tokens(row["id"])
-    resp = ok({"status": "ok", **tokens, "user": auth.user_json(row)})
-    auth.set_session_cookie(resp, request, row["id"])
+    tokens = auth.issue_tokens(row["id"], request)
+    resp = ok({"status": "ok", **tokens, "user": auth.user_json(row),
+               "must_change_password": bool(row["must_change_password"])})
+    auth.set_session_cookie(resp, request, row["id"], tokens["session_id"])
     return resp
 
 
@@ -413,6 +431,89 @@ async def admin_user(request):
     return ok({"users": accounts.list_users()})
 
 
+def _session_json(row, current):
+    return {"id": row["sid"], "current": row["sid"] == current, "device": security.device(row["user_agent"]),
+            "ip": row["ip"], "created_at": row["created_at"], "last_used": row["last_used"]}
+
+
+@route("/api/local/account", methods=("GET",))
+async def account_get(request):
+    """Mitt konto: inloggade enheter och senaste inloggningar."""
+    u, e = require_user(request)
+    if e:
+        return e
+    cur = auth.current_sid(request)
+    evs = [{"at": x["at"], "ok": bool(x["ok"]), "method": x["method"], "ip": x["ip"],
+            "device": security.device(x["user_agent"]), "reason": x["reason"]}
+           for x in security.events(10, user_id=u["id"])]
+    return ok({"user": auth.user_json(u), "can_change_password": accounts.is_local(u),
+               "min_password": security.MIN_PASSWORD,
+               "sessions": [_session_json(r, cur) for r in auth.list_sessions(u["id"])], "events": evs})
+
+
+@route("/api/local/account/password", methods=("POST",))
+async def account_password(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    if rate_limited(request, "pwchange", 10, 300):
+        return err("För många försök. Vänta några minuter.", 429)
+    b = await body_json(request)
+    try:
+        await asyncio.to_thread(accounts.change_own_password, u, str(b.get("current") or ""), str(b.get("new") or ""))
+    except accounts.AccountError as ex:
+        return err(str(ex), 400)
+    # Logga ut alla andra enheter; den här fortsätter vara inloggad
+    auth.revoke_all(u["id"], keep_sid=auth.current_sid(request))
+    security.log_event(request, "email", True, user_id=u["id"], ident=u["email"], reason="bytte lösenord")
+    return ok({"ok": True})
+
+
+@route("/api/local/account/sessions/{sid}", methods=("DELETE",))
+async def account_session_delete(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    sid = request.path_params["sid"]
+    if sid == "others":
+        auth.revoke_all(u["id"], keep_sid=auth.current_sid(request))
+    elif not auth.revoke_session(u["id"], sid):
+        return err("Sessionen finns inte.", 404)
+    return ok({"sessions": [_session_json(r, auth.current_sid(request)) for r in auth.list_sessions(u["id"])]})
+
+
+@route("/api/local/admin/logins", methods=("GET",))
+async def admin_logins(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    failed = request.query_params.get("failed") == "1"
+    return ok([{"at": x["at"], "ok": bool(x["ok"]), "method": x["method"], "ident": x["ident"],
+                "name": x["username"], "ip": x["ip"], "device": security.device(x["user_agent"]), "reason": x["reason"]}
+               for x in security.events(150, failed_only=failed)])
+
+
+@route("/api/local/admin/users/{uid:int}/logout", methods=("POST",))
+async def admin_user_logout(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    uid = request.path_params["uid"]
+    auth.revoke_all(uid, keep_sid=auth.current_sid(request) if uid == u["id"] else None)
+    return ok({"users": accounts.list_users()})
+
+
+@route("/api/local/admin/users/{uid:int}/unlock", methods=("POST",))
+async def admin_user_unlock(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    row = db.connect().execute("SELECT email FROM users WHERE id=?", (request.path_params["uid"],)).fetchone()
+    if row and row["email"]:
+        security.clear_failures(row["email"])
+    return ok({"users": accounts.list_users()})
+
+
 _LOGIN_ART = {"at": 0, "items": []}
 
 
@@ -435,8 +536,8 @@ async def local_login_art(request):
 @route("/api/local/session", methods=("GET",))
 async def local_session_get(request):
     """Inloggningssidan: finns en giltig sessionscookie får webbläsaren nya tokens (ingen ny Plex-inloggning)."""
-    uid = auth.verify_session(request.cookies.get(auth.SESSION_COOKIE))
-    user = auth._active_user(uid)
+    uid, sid = auth.verify_session(request.cookies.get(auth.SESSION_COOKIE))
+    user = auth._active_user(uid) if uid and auth.session_alive(uid, sid) else None
     if not user:
         return err("Inte inloggad.", 401)
     if not await plex.reverify_user(user):
@@ -444,8 +545,10 @@ async def local_session_get(request):
                    else "Ditt Plex-konto har inte längre tillgång till servern.", 401)
         auth.clear_session_cookie(resp)
         return resp
-    resp = ok({"status": "ok", **auth.issue_tokens(user["id"]), "user": auth.user_json(user)})
-    auth.set_session_cookie(resp, request, user["id"])
+    tokens = auth.issue_tokens(user["id"], request, sid=sid)
+    resp = ok({"status": "ok", **tokens, "user": auth.user_json(user),
+               "must_change_password": bool(user["must_change_password"])})
+    auth.set_session_cookie(resp, request, user["id"], tokens["session_id"])
     return resp
 
 
@@ -455,8 +558,8 @@ async def local_session_post(request):
     u = current_user(request)
     if not u:
         return err("Inte inloggad.", 401)
-    resp = ok({"status": "ok"})
-    auth.set_session_cookie(resp, request, u["id"])
+    resp = ok({"status": "ok", "must_change_password": bool(u["must_change_password"])})
+    auth.set_session_cookie(resp, request, u["id"], auth.current_sid(request))
     return resp
 
 
@@ -504,7 +607,7 @@ async def plex_pin(request):
         return err("Kunde inte nå plex.tv.", 502)
     # PIN:en knyts till den här webbläsaren – ingen annan kan hämta inloggningen
     resp = ok(pin)
-    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "") == "https"
+    secure = request.url.scheme == "https"
     resp.set_cookie(PIN_COOKIE, f"{pin['id']}.{_pin_sig(pin['id'])}", max_age=900, httponly=True,
                     samesite="lax", secure=secure, path="/")
     return resp
@@ -526,16 +629,18 @@ async def plex_pin_check(request):
             return ok({"status": "waiting"})
         user_id = await plex.login_with_token(token)
     except plex.PlexError as e:
+        security.log_event(request, "plex", False, reason=str(e)[:120])
         return err(str(e), 403)
     except Exception as e:  # noqa: BLE001
         log.warning("Plex-inloggning: %s", e)
         return err("Något gick fel vid Plex-inloggningen.", 502)
     _used_pins.add(pin_id)
     asyncio.create_task(_safe(plex.sync_watched(user_id)))
-    tokens = auth.issue_tokens(user_id)
+    tokens = auth.issue_tokens(user_id, request)
     user = db.connect().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    security.log_event(request, "plex", True, user_id=user_id, ident=user["username"])
     resp = ok({"status": "ok", **tokens, "user": auth.user_json(user)})
-    auth.set_session_cookie(resp, request, user_id)
+    auth.set_session_cookie(resp, request, user_id, tokens["session_id"])
     resp.delete_cookie(PIN_COOKIE, path="/")
     return resp
 
@@ -1817,6 +1922,10 @@ def is_public(path):
     return path in PUBLIC_EXACT or path.startswith(PUBLIC_PREFIX)
 
 
+PASSWORD_CHANGE_PATHS = {"/api/local/account", "/api/local/account/password", "/api/v1/auth/logout",
+                         "/api/v1/auth/refresh", "/api/local/session", "/api/local/config"}
+
+
 class SecurityMiddleware:
     """Kräver giltig Plex-inloggning (token eller sessionscookie) för allt utom inloggningssidan och
     sidans statiska filer, och lägger till säkerhetsrubriker."""
@@ -1829,7 +1938,7 @@ class SecurityMiddleware:
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
         path = scope["path"]
-        https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "") == "https"
+        https = request.url.scheme == "https"     # X-Forwarded-Proto räknas bara från TRUSTED_PROXIES
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
@@ -1842,7 +1951,17 @@ class SecurityMiddleware:
                 headers.extend(extra)
             await send(message)
 
-        if not is_public(path) and not auth.user_from_request(request):
+        user = None if is_public(path) else auth.user_from_request(request)
+        if user and user["must_change_password"] and path not in PASSWORD_CHANGE_PATHS:
+            # Tillfälligt lösenord: inget annat får göras förrän ett eget lösenord är valt
+            if path.startswith("/api/"):
+                resp = JSONResponse({"detail": "Välj ett eget lösenord först.", "code": "password_change_required"},
+                                    status_code=403)
+            else:
+                resp = RedirectResponse("/plex-login?change=1", status_code=302)
+                resp.headers["Cache-Control"] = "no-store"
+            return await resp(scope, receive, send_with_headers)
+        if not is_public(path) and not user:
             if path.startswith("/api/"):
                 resp = JSONResponse({"detail": "Authentication required.", "code": "login_required"}, status_code=401)
             elif request.method == "GET" and not re.search(r"\.(js|css|png|jpg|jpeg|svg|ico|webp|woff2?|json|map|txt|xml)$", path):
@@ -1864,8 +1983,10 @@ def main():
     import uvicorn
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "80")), proxy_headers=True,
-                forwarded_allow_ips="*", log_level="warning")
+    # X-Forwarded-For/-Proto räknas bara från betrodda proxyer (t.ex. HAProxy i pfSense), annars kan vem
+    # som helst ange en falsk IP-adress och slippa förbi spärrarna
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "80")), proxy_headers=bool(config.TRUSTED_PROXIES),
+                forwarded_allow_ips=config.TRUSTED_PROXIES or "127.0.0.1", log_level="warning")
 
 
 if __name__ == "__main__":
