@@ -817,9 +817,10 @@
             var secPk = sectionPicker(data.sections, u.sections);
             var reqPk = requestPicker(u.requests);
             box.appendChild(secPk.node); box.appendChild(reqPk.node);
+            var adminNote = el("p", "small adm-note", "Administratörer ser alla bibliotek och kan önska utan gräns. Valen nedan sparas och gäller om kontot inte längre är administratör.");
+            box.insertBefore(adminNote, secPk.node);
             function adminState() {
-              var on = adminChk ? adminChk.checked : u.is_admin;
-              secPk.node.hidden = reqPk.node.hidden = on;
+              adminNote.hidden = !(adminChk ? adminChk.checked : u.is_admin);
             }
             if (adminChk) adminChk.addEventListener("change", adminState);
             adminState();
@@ -837,7 +838,7 @@
                 if (adminChk.checked && !u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
                 body.is_admin = adminChk.checked;
               }
-              if (!(adminChk ? adminChk.checked : u.is_admin)) { body.sections = secPk.value(); body.requests = reqPk.value(); }
+              body.sections = secPk.value(); body.requests = reqPk.value();
               save.disabled = true; emsg.className = "msg"; emsg.textContent = "Sparar …";
               try {
                 var d = await api("/api/local/admin/users/" + u.id, json("PATCH", body));
