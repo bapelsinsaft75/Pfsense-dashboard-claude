@@ -957,8 +957,36 @@
       var card = el("section", "cx-card");
       var top = el("div", "cx-top");
       var name = el("div", "cx-name");
-      name.appendChild(el("h3", null, svc.name));
+      var h3 = el("h3", null, svc.name);
+      name.appendChild(h3);
       top.appendChild(name);
+      if (svc.renamable) {
+        // Byt visningsnamn direkt på kortet
+        var ren = el("button", "cx-rename", "Byt namn"); ren.type = "button";
+        ren.title = "Byt namn på " + svc.name;
+        name.appendChild(ren);
+        ren.addEventListener("click", function () {
+          if (card.querySelector(".cx-renform")) return;
+          var f = el("form", "cx-renform");
+          var inp = el("input"); inp.type = "text"; inp.maxLength = 40; inp.value = h3.textContent;
+          inp.setAttribute("aria-label", "Nytt namn för " + svc.name); inp.placeholder = svc.default_name;
+          var ok = el("button", "btn small-btn primary", "Spara"); ok.type = "submit";
+          var no = el("button", "btn small-btn", "Avbryt"); no.type = "button";
+          f.appendChild(inp); f.appendChild(ok); f.appendChild(no);
+          f.appendChild(el("span", "small cx-renhint", "Lämna tomt för att återgå till \u201d" + svc.default_name + "\u201d."));
+          ren.hidden = true; top.insertAdjacentElement("afterend", f);
+          inp.focus(); inp.select();
+          function close() { f.remove(); ren.hidden = false; }
+          no.addEventListener("click", close);
+          f.addEventListener("submit", async function (e) {
+            e.preventDefault(); ok.disabled = true;
+            try {
+              var r = await api("/api/local/admin/connections/" + svc.service + "/name", { method: "PUT", body: JSON.stringify({ name: inp.value }) });
+              h3.textContent = r.name; svc.name = r.name; ren.title = "Byt namn på " + r.name; close();
+            } catch (err) { ok.disabled = false; inp.setCustomValidity(err.message); inp.reportValidity(); }
+          });
+        });
+      }
       var badge = el("span", "cx-badge", svc.configured ? "Inte testad" : "Inte inställd");
       top.appendChild(badge);
       card.appendChild(top);

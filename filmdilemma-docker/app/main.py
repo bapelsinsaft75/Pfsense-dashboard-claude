@@ -380,6 +380,9 @@ async def admin_users(request):
     return ok({"id": uid, "users": accounts.list_users()})
 
 
+_DEFAULT_NAMES = {"plex": "Plex", "seerr": "Seerr", "radarr": "Radarr", "sonarr": "Sonarr"}
+
+
 def _missing(*names):
     """Vilka av inställningarna som saknas i containern (tomma eller inte satta)."""
     return [n for n in names if not os.environ.get(n, "").strip()]
@@ -401,13 +404,35 @@ async def admin_connections(request):
                {"service": "sonarr", "name": "Sonarr", "url": config.SONARR_URL or None,
                 "configured": arr.configured("sonarr"), "optional": True,
                 "settings": ["SONARR_URL", "SONARR_API_KEY"]},
-              ] + [{"service": q["id"], "name": q["name"], "url": q["url"] or None, "configured": bool(q["url"]),
+              ] + [{"service": q["id"], "name": conncheck.qbit_name(q), "default_name": q["name"], "renamable": True,
+                    "url": q["url"] or None, "configured": bool(q["url"]),
                     "optional": True, "settings": [f"{q['env']}_URL", f"{q['env']}_USERNAME", f"{q['env']}_PASSWORD"]}
                    for q in config.QBITTORRENTS])
     for row in rows:
         need = row["settings"][:1] if row["service"].startswith("qbittorrent") else row["settings"][:2]
         row["missing"] = _missing(*need)
+        row["default_name"] = row.get("default_name") or _DEFAULT_NAMES.get(row["service"], row["name"])
+        row["name"] = (db.get_meta(f"{row['service']}_name") or "").strip() or row["default_name"]
+        row["renamable"] = True
     return ok(rows)
+
+
+@route("/api/local/admin/connections/{service}/name", methods=("PUT",))
+async def admin_connection_name(request):
+    """Byt visningsnamn på en anslutning (tomt = standardnamnet)."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    service = request.path_params["service"]
+    if service not in ("plex", "seerr", "radarr", "sonarr") and not any(q["id"] == service for q in config.QBITTORRENTS):
+        return err("Okänd anslutning.", 404)
+    name = " ".join(str((await body_json(request)).get("name") or "").split())[:40]
+    db.set_meta(f"{service}_name", name)
+    requests_view.invalidate()
+    for st in requests_view._qbit.values():     # nytt qBittorrent-namn syns direkt på Requests
+        st["at"] = 0
+    return ok({"name": name or _DEFAULT_NAMES.get(service) or next(
+        (q["name"] for q in config.QBITTORRENTS if q["id"] == service), service)})
 
 
 @route("/api/local/admin/arr/{kind}", methods=("GET", "PUT"))

@@ -8,9 +8,14 @@ import urllib.parse
 
 import httpx
 
-from . import config, plex
+from . import config, db, plex
 
 TIMEOUT = httpx.Timeout(8, connect=5)
+
+
+def qbit_name(q):
+    """Visningsnamn för en qBittorrent: namnet som valts under Anslutningar, annars mallens/standardnamnet."""
+    return (db.get_meta(f"{q['id']}_name") or "").strip() or q["name"]
 
 
 def _result(service, url, configured=True):
@@ -119,7 +124,7 @@ async def test_qbittorrent(q):
     url = q["url"]
     r = _result(q["id"], url, bool(url))
     if not url:
-        r["message"] = (f"{q['name']} är inte inställt ({q['env']}_URL). Valfritt – utan det används Seerrs uppgifter.")
+        r["message"] = (f"{qbit_name(q)} är inte inställt ({q['env']}_URL). Valfritt – utan det används Seerrs uppgifter.")
         return r
     t0 = time.monotonic()
     hdr = {"Referer": url, "Origin": url}
@@ -164,7 +169,7 @@ async def test_qbittorrent(q):
         r["message"], r["hint"] = _explain(ex, url)
         return r
     r["ok"] = True
-    r["message"] = f"Anslutningen till {q['name']} fungerar."
+    r["message"] = f"Anslutningen till {qbit_name(q)} fungerar."
     return r
 
 

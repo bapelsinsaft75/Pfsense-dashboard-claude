@@ -79,7 +79,9 @@ async def _qbit_one(q):
                 st["sid"] = None
                 raise httpx.HTTPError("qBittorrent nekade (403)")
             r.raise_for_status()
-            st["torrents"] = {t["hash"].lower(): {**t, "_client": q["name"]} for t in r.json() if t.get("hash")}
+            from . import conncheck as _cc
+            name = _cc.qbit_name(q)
+            st["torrents"] = {t["hash"].lower(): {**t, "_client": name} for t in r.json() if t.get("hash")}
             st["at"] = now
     except (httpx.HTTPError, ValueError) as ex:
         st["fail_at"] = now

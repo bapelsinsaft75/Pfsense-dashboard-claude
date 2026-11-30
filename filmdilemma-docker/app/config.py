@@ -42,7 +42,7 @@ def _qbit_instances():
     out = []
     for n in ("", "2", "3", "4"):
         url = env(f"QBITTORRENT{n}_URL").rstrip("/")
-        default = "qBittorrent" + (f" {n}" if n else "")
+        default = {"": "Peters qBittorrent", "2": "Alex qBittorrent"}.get(n, f"qBittorrent {n}")
         out.append({"id": f"qbittorrent{n}", "env": f"QBITTORRENT{n}", "url": url,
                     "username": env(f"QBITTORRENT{n}_USERNAME"), "password": env(f"QBITTORRENT{n}_PASSWORD"),
                     "name": env(f"QBITTORRENT{n}_NAME") or default})

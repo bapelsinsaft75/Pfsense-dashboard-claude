@@ -282,3 +282,11 @@
 .fd-local-root .cx-arr[open] > summary { margin-bottom: 10px; }
 .fd-local-root .cx-arr .adm-grid { grid-template-columns: 1fr; }
 @media (max-width: 760px) { .fd-local-root .cx-group .cx-list { grid-template-columns: 1fr; } }
+.fd-local-root .cx-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.fd-local-root .cx-rename { padding: 0; border: 0; background: none; color: var(--accent, #ffc800); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.fd-local-root .cx-renform { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; }
+.fd-local-root .cx-renform input { flex: 1 1 160px; min-width: 0; height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--bg, #0e0e10); color: var(--text, #f2efe8); font: inherit; }
+.fd-local-root .cx-renform input:focus { outline: none; border-color: var(--accent, #ffc800); }
+.fd-local-root .cx-renform .btn { width: auto !important; }
+.fd-local-root .cx-renform { margin-top: 10px; }
+.fd-local-root .cx-renhint { flex-basis: 100%; }
