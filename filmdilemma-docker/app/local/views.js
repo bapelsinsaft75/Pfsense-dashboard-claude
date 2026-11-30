@@ -793,29 +793,60 @@
               msg.className = "msg"; msg.textContent = "Nytt lösenord för " + u.name + ": " + np + " (personen loggas ut överallt)."; }
             catch (err) { msg.className = "msg error"; msg.textContent = err.message; }
           });
-          var secBtn = el("button", "btn small-btn", "Bibliotek"); secBtn.type = "button";
-          secBtn.addEventListener("click", function () {
-            if (li.querySelector(".adm-secs")) return;
-            var pk = sectionPicker(data.sections, u.sections);
-            var save = el("button", "btn small-btn primary", "Spara bibliotek"); save.type = "button";
+          var mine = u.id === data.me;
+          // Redigera: namn, e-post, bibliotek, önskningar och admin på ett ställe
+          var editBtn = el("button", "btn small-btn primary", "Redigera"); editBtn.type = "button";
+          editBtn.addEventListener("click", function () {
+            var open = li.querySelector(".adm-edit");
+            if (open) { open.remove(); editBtn.textContent = "Redigera"; return; }
+            editBtn.textContent = "Stäng";
+            var box = el("div", "adm-edit");
+            var grid = el("div", "adm-grid");
+            function inp(label, type, value) {
+              var l = el("label", "adm-field"); l.appendChild(el("span", null, label));
+              var i = el("input"); i.type = type; i.value = value || ""; l.appendChild(i); grid.appendChild(l); return i;
+            }
+            var eName = inp("Namn", "text", u.name), eMail = inp("E-post", "email", u.email);
+            box.appendChild(grid);
+            var adminChk = null;
+            if (!mine) {
+              var al = el("label", "adm-check adm-admin"); adminChk = el("input"); adminChk.type = "checkbox"; adminChk.checked = !!u.is_admin;
+              al.appendChild(adminChk); al.appendChild(el("span", null, "Administratör: kan skapa, ändra och ta bort konton och ser alla bibliotek"));
+              box.appendChild(al);
+            }
+            var secPk = sectionPicker(data.sections, u.sections);
+            var reqPk = requestPicker(u.requests);
+            box.appendChild(secPk.node); box.appendChild(reqPk.node);
+            function adminState() {
+              var on = adminChk ? adminChk.checked : u.is_admin;
+              secPk.node.hidden = reqPk.node.hidden = on;
+            }
+            if (adminChk) adminChk.addEventListener("change", adminState);
+            adminState();
+            var foot = el("div", "adm-foot");
+            var emsg = el("span", "msg"); emsg.setAttribute("role", "status");
+            var cancel = el("button", "btn small-btn", "Avbryt"); cancel.type = "button";
+            var save = el("button", "btn small-btn primary", "Spara"); save.type = "button";
+            var btnRow = el("div", "adm-acts"); btnRow.appendChild(cancel); btnRow.appendChild(save);
+            foot.appendChild(emsg); foot.appendChild(btnRow);
+            box.appendChild(foot);
+            cancel.addEventListener("click", function () { box.remove(); editBtn.textContent = "Redigera"; });
             save.addEventListener("click", async function () {
-              var d = await api("/api/local/admin/users/" + u.id, json("PATCH", { sections: pk.value() }));
-              renderList(d.users);
+              var body = { name: eName.value, email: eMail.value };
+              if (adminChk) {
+                if (adminChk.checked && !u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
+                body.is_admin = adminChk.checked;
+              }
+              if (!(adminChk ? adminChk.checked : u.is_admin)) { body.sections = secPk.value(); body.requests = reqPk.value(); }
+              save.disabled = true; emsg.className = "msg"; emsg.textContent = "Sparar …";
+              try {
+                var d = await api("/api/local/admin/users/" + u.id, json("PATCH", body));
+                renderList(d.users);
+                msg.className = "msg"; msg.textContent = "Ändringarna för " + body.name + " är sparade.";
+              } catch (err) { emsg.className = "msg error"; emsg.textContent = err.message; save.disabled = false; }
             });
-            pk.node.appendChild(save);
-            li.appendChild(pk.node);
-          });
-          var rqBtn = el("button", "btn small-btn", "Önskningar"); rqBtn.type = "button";
-          rqBtn.addEventListener("click", function () {
-            if (li.querySelector(".adm-req")) return;
-            var pk = requestPicker(u.requests);
-            var save = el("button", "btn small-btn primary", "Spara önskningar"); save.type = "button";
-            save.addEventListener("click", async function () {
-              var d = await api("/api/local/admin/users/" + u.id, json("PATCH", { requests: pk.value() }));
-              renderList(d.users);
-            });
-            pk.node.appendChild(save);
-            li.appendChild(pk.node);
+            li.appendChild(box);
+            eName.focus();
           });
           var off = el("button", "btn small-btn", u.disabled ? "Aktivera" : "Stäng av"); off.type = "button";
           off.addEventListener("click", async function () {
@@ -828,15 +859,7 @@
             var d = await api("/api/local/admin/users/" + u.id, json("DELETE"));
             renderList(d.users);
           });
-          var adm = el("button", "btn small-btn", u.is_admin ? "Ta bort admin" : "Gör till admin"); adm.type = "button";
-          adm.addEventListener("click", async function () {
-            if (!u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
-            try { var d = await api("/api/local/admin/users/" + u.id, json("PATCH", { is_admin: !u.is_admin })); renderList(d.users); }
-            catch (err) { msg.className = "msg error"; msg.textContent = err.message; }
-          });
-          var mine = u.id === data.me;
-          var btns = mine ? [pw] : [pw, secBtn, rqBtn, adm, off, del];
-          if (u.is_admin && !mine) btns = [pw, adm, off, del];   // admin ser alla bibliotek
+          var btns = mine ? [editBtn, pw] : [editBtn, pw, off, del];
           if (mine) acts.appendChild(el("span", "small", "Ditt konto"));
           btns.forEach(function (b) { acts.appendChild(b); });
           li.appendChild(acts);

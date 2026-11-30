@@ -258,3 +258,9 @@
 .fd-local-root .cx-arr h3 { margin: 0 0 10px; font-size: 15px; font-weight: 700; }
 .fd-local-root .cx-select { height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--bg, #0e0e10); color: var(--text, #f2efe8); font: inherit; font-size: 15px; font-weight: 400; }
 .fd-local-root .cx-arr .adm-foot .btn { width: auto !important; margin: 0 0 0 auto; }
+.fd-local-root .adm-edit { flex-basis: 100%; margin-top: 6px; padding: 16px; border: 1px solid var(--hairline-2, #3e3e48); border-radius: 12px; background: var(--bg, #0e0e10); }
+.fd-local-root .adm-edit .adm-admin { display: flex; margin-top: 14px; }
+.fd-local-root .adm-edit .adm-foot .btn { width: auto !important; margin: 0; }
+.fd-local-root .adm-edit .adm-foot .msg { margin: 0; }
+.fd-local-root .adm-edit [hidden] { display: none !important; }
+.fd-local-root .adm-acts .btn { width: auto !important; }
