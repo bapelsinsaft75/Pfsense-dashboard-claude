@@ -380,13 +380,18 @@ async def admin_users(request):
     return ok({"id": uid, "users": accounts.list_users()})
 
 
+def _missing(*names):
+    """Vilka av inställningarna som saknas i containern (tomma eller inte satta)."""
+    return [n for n in names if not os.environ.get(n, "").strip()]
+
+
 @route("/api/local/admin/connections", methods=("GET",))
 async def admin_connections(request):
     """Vilka tjänster som är inställda (utan nycklar och lösenord)."""
     u, e = _require_admin(request)
     if e:
         return e
-    return ok([{"service": "plex", "name": "Plex", "url": config.PLEX_URL or None,
+    rows = ([{"service": "plex", "name": "Plex", "url": config.PLEX_URL or None,
                 "configured": bool(config.PLEX_URL and config.PLEX_TOKEN), "settings": ["PLEX_URL", "PLEX_TOKEN"]},
                {"service": "seerr", "name": "Seerr", "url": config.SEERR_URL or None,
                 "configured": bool(config.SEERR_URL and config.SEERR_API_KEY), "settings": ["SEERR_URL", "SEERR_API_KEY"]},
@@ -399,6 +404,10 @@ async def admin_connections(request):
               ] + [{"service": q["id"], "name": q["name"], "url": q["url"] or None, "configured": bool(q["url"]),
                     "optional": True, "settings": [f"{q['env']}_URL", f"{q['env']}_USERNAME", f"{q['env']}_PASSWORD"]}
                    for q in config.QBITTORRENTS])
+    for row in rows:
+        need = row["settings"][:1] if row["service"].startswith("qbittorrent") else row["settings"][:2]
+        row["missing"] = _missing(*need)
+    return ok(rows)
 
 
 @route("/api/local/admin/arr/{kind}", methods=("GET", "PUT"))
