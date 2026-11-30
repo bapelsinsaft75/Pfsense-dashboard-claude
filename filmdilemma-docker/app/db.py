@@ -260,7 +260,10 @@ MIGRATIONS = [("plex_items", "art", "TEXT"), ("plex_items", "imdb_id", "TEXT"), 
               ("users", "must_change_password", "INTEGER DEFAULT 0"),
               ("refresh_tokens", "sid", "TEXT"), ("refresh_tokens", "created_at", "INTEGER"),
               ("refresh_tokens", "last_used", "INTEGER"), ("refresh_tokens", "ip", "TEXT"),
-              ("refresh_tokens", "user_agent", "TEXT")]
+              ("refresh_tokens", "user_agent", "TEXT"),
+              ("users", "req_movies", "INTEGER DEFAULT 0"), ("users", "req_tv", "INTEGER DEFAULT 0"),
+              ("users", "req_week_limit", "INTEGER DEFAULT 3"),
+              ("requests", "backend", "TEXT"), ("requests", "arr_id", "INTEGER")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000

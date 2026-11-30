@@ -247,3 +247,14 @@
 .fd-local-root .adm-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 18px; }
 .fd-local-root .adm-foot .adm-admin { margin: 0; flex: 1 1 280px; }
 .fd-local-root .adm-card .adm-foot .adm-submit { margin: 0 0 0 auto; }
+.fd-local-root .adm-num input { width: 70px; height: 34px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--bg, #0e0e10); color: var(--text, #f2efe8); font: inherit; accent-color: auto; }
+.fd-local-root .adm-num input:disabled { opacity: .5; }
+.fd-local-root .adm-warn { margin-left: 6px; font-size: 12px; color: var(--accent, #ffc800); }
+.fd-local-root .adm-reqtxt { margin-top: 2px; }
+.fd-local-root .adm-user .adm-req { flex-basis: 100%; }
+.fd-local-root .adm-user .adm-req .btn { margin-top: 10px; }
+.fd-local-root .adm-user .adm-secs .btn { width: auto !important; display: flex; margin: 10px 0 0 auto; }
+.fd-local-root .cx-arr { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hairline, #2e2e36); }
+.fd-local-root .cx-arr h3 { margin: 0 0 10px; font-size: 15px; font-weight: 700; }
+.fd-local-root .cx-select { height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--bg, #0e0e10); color: var(--text, #f2efe8); font: inherit; font-size: 15px; font-weight: 400; }
+.fd-local-root .cx-arr .adm-foot .btn { width: auto !important; margin: 0 0 0 auto; }

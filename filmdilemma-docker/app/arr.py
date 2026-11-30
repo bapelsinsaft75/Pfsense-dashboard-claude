@@ -1,0 +1,213 @@
+"""Radarr (filmer) och Sonarr (serier): önskningar från e-postkonton och deras status.
+
+Används när ett e-postkonto önskar något. Plex-konton går som tidigare via Plex-watchlist/Seerr.
+Både Radarr 5+ och Sonarr 4+ använder API v3.
+"""
+import time
+
+import httpx
+
+from . import config, db, plex, tmdb_import
+
+NAMES = {"radarr": "Radarr", "sonarr": "Sonarr"}
+
+
+class ArrError(Exception):
+    pass
+
+
+def kind_for(media):
+    return "sonarr" if media == "tv" else "radarr"
+
+
+def cfg(kind):
+    """Inställningar för Radarr/Sonarr. Mapp och kvalitetsprofil som valts under Anslutningar går före mallens värden."""
+    if kind == "sonarr":
+        c = {"url": config.SONARR_URL, "key": config.SONARR_API_KEY, "root": config.SONARR_ROOT_FOLDER,
+             "profile": config.SONARR_QUALITY_PROFILE, "name": "Sonarr"}
+    else:
+        c = {"url": config.RADARR_URL, "key": config.RADARR_API_KEY, "root": config.RADARR_ROOT_FOLDER,
+             "profile": config.RADARR_QUALITY_PROFILE, "name": "Radarr"}
+    c["root"] = db.get_meta(f"{kind}_root_folder") or c["root"]
+    c["profile"] = db.get_meta(f"{kind}_quality_profile") or c["profile"]
+    return c
+
+
+async def options(kind):
+    """Mappar (Root Folders) och kvalitetsprofiler som finns i Radarr/Sonarr, och vilka som används nu."""
+    if not configured(kind):
+        raise ArrError(f"{NAMES[kind]} är inte inställt.")
+    async with plex._lan_client() as c:
+        folders = await _get(c, kind, "/api/v3/rootfolder")
+        profiles = await _get(c, kind, "/api/v3/qualityprofile")
+        try:
+            prof, root = await profile_and_root(c, kind)
+        except ArrError:
+            prof, root = None, None
+    return {"root_folders": [{"path": f["path"], "free": f.get("freeSpace"), "accessible": f.get("accessible", True)}
+                             for f in folders],
+            "profiles": [{"id": p["id"], "name": p["name"]} for p in profiles],
+            "current": {"root": root["path"] if root else None, "profile": prof["id"] if prof else None},
+            "saved": {"root": db.get_meta(f"{kind}_root_folder"), "profile": db.get_meta(f"{kind}_quality_profile")}}
+
+
+def save_options(kind, root, profile):
+    db.set_meta(f"{kind}_root_folder", (root or "").strip())
+    db.set_meta(f"{kind}_quality_profile", str(profile or "").strip())
+
+
+def configured(kind):
+    c = cfg(kind)
+    return bool(c["url"] and c["key"])
+
+
+def _h(kind):
+    return {"X-Api-Key": cfg(kind)["key"], "Accept": "application/json"}
+
+
+async def _get(c, kind, path, **params):
+    r = await c.get(f"{cfg(kind)['url']}{path}", params=params or None, headers=_h(kind))
+    if r.status_code in (401, 403):
+        raise ArrError(f"{NAMES[kind]} godkänner inte API-nyckeln.")
+    r.raise_for_status()
+    return r.json()
+
+
+async def profile_and_root(c, kind):
+    """Kvalitetsprofil (id) och mapp att lägga till i: från inställningarna, annars den första som finns."""
+    conf = cfg(kind)
+    profiles = await _get(c, kind, "/api/v3/qualityprofile")
+    want = (conf["profile"] or "").strip()
+    prof = next((p for p in profiles if want and (str(p["id"]) == want or p["name"].lower() == want.lower())), None)
+    if want and not prof:
+        raise ArrError(f"Kvalitetsprofilen \"{want}\" finns inte i {conf['name']}.")
+    prof = prof or (profiles[0] if profiles else None)
+    folders = await _get(c, kind, "/api/v3/rootfolder")
+    want_root = (conf["root"] or "").strip().rstrip("/")
+    root = next((f for f in folders if want_root and f["path"].rstrip("/") == want_root), None)
+    if want_root and not root:
+        raise ArrError(f"Mappen \"{want_root}\" finns inte i {conf['name']} (Settings → Media Management → Root Folders).")
+    root = root or (folders[0] if folders else None)
+    if not prof or not root:
+        raise ArrError(f"{conf['name']} saknar kvalitetsprofil eller mapp.")
+    return prof, root
+
+
+async def _tvdb_id(tmdb_tv_id):
+    row = db.connect().execute("SELECT ext_key FROM tmdb_find WHERE tmdb_id=? AND media='tv' AND ext_key LIKE 'tvdb:%'",
+                               (tmdb_tv_id,)).fetchone()
+    if row:
+        return int(row["ext_key"].split(":", 1)[1])
+    t = tmdb_import.Tmdb()
+    try:
+        d = await t.get(f"/tv/{tmdb_tv_id}/external_ids")
+    finally:
+        await t.close()
+    return (d or {}).get("tvdb_id")
+
+
+async def add(movie_row):
+    """Lägger till filmen i Radarr eller serien i Sonarr och startar sökning.
+    Returnerar (kind, arr_id, detalj). Kastar ArrError vid fel."""
+    is_tv = (movie_row["media_type"] or "movie") == "tv"
+    kind = "sonarr" if is_tv else "radarr"
+    name = NAMES[kind]
+    if not configured(kind):
+        raise ArrError(f"{name} är inte inställt – be administratören fylla i {kind.upper()}_URL och {kind.upper()}_API_KEY.")
+    tmdb_id = movie_row["id"] - db.TV_OFFSET if is_tv else movie_row["id"]
+    async with plex._lan_client() as c:
+        prof, root = await profile_and_root(c, kind)
+        if kind == "radarr":
+            existing = await _get(c, kind, "/api/v3/movie", tmdbId=tmdb_id)
+            if existing:
+                m = existing[0]
+                if not m.get("monitored"):
+                    m["monitored"] = True
+                    await c.put(f"{cfg(kind)['url']}/api/v3/movie/{m['id']}", json=m, headers=_h(kind))
+                if not m.get("hasFile"):
+                    await c.post(f"{cfg(kind)['url']}/api/v3/command", json={"name": "MoviesSearch", "movieIds": [m["id"]]},
+                                 headers=_h(kind))
+                return kind, m["id"], "Fanns redan i Radarr – sökning startad" if not m.get("hasFile") else "Finns redan i Radarr"
+            look = await _get(c, kind, "/api/v3/movie/lookup/tmdb", tmdbId=tmdb_id)
+            if isinstance(look, list):
+                look = look[0] if look else None
+            if not look:
+                raise ArrError("Radarr hittade inte filmen.")
+            body = {**look, "qualityProfileId": prof["id"], "rootFolderPath": root["path"], "monitored": True,
+                    "minimumAvailability": "released", "addOptions": {"searchForMovie": True}}
+            r = await c.post(f"{cfg(kind)['url']}/api/v3/movie", json=body, headers=_h(kind))
+        else:
+            tvdb = await _tvdb_id(tmdb_id)
+            if not tvdb:
+                raise ArrError("Serien saknar TVDB-id och kan inte läggas till i Sonarr.")
+            existing = await _get(c, kind, "/api/v3/series", tvdbId=tvdb)
+            existing = [x for x in existing if x.get("tvdbId") == tvdb]
+            if existing:
+                s = existing[0]
+                if not s.get("monitored"):
+                    s["monitored"] = True
+                    await c.put(f"{cfg(kind)['url']}/api/v3/series/{s['id']}", json=s, headers=_h(kind))
+                await c.post(f"{cfg(kind)['url']}/api/v3/command", json={"name": "SeriesSearch", "seriesId": s["id"]},
+                             headers=_h(kind))
+                return kind, s["id"], "Fanns redan i Sonarr – sökning startad"
+            look = await _get(c, kind, "/api/v3/series/lookup", term=f"tvdb:{tvdb}")
+            look = look[0] if look else None
+            if not look:
+                raise ArrError("Sonarr hittade inte serien.")
+            body = {**look, "qualityProfileId": prof["id"], "rootFolderPath": root["path"], "monitored": True,
+                    "seasonFolder": True,
+                    "addOptions": {"monitor": "all", "searchForMissingEpisodes": True,
+                                   "searchForCutoffUnmetEpisodes": False}}
+            r = await c.post(f"{cfg(kind)['url']}/api/v3/series", json=body, headers=_h(kind))
+        if r.status_code in (200, 201):
+            return kind, r.json().get("id"), f"Tillagd i {name} – sökning startad"
+        raise ArrError(f"{name} svarade {r.status_code}: {r.text[:200]}")
+
+
+# ---------- Status ----------
+
+_cache = {}   # (kind, arr_id) -> (tid, data)
+
+
+async def status(kind, arr_id):
+    """Status för en film/serie i Radarr/Sonarr (cachas 10 s):
+    {exists, added, monitored, has_file, files, total, downloads: [köposter]}."""
+    key = (kind, arr_id)
+    hit = _cache.get(key)
+    if hit and time.time() - hit[0] < 10:
+        return hit[1]
+    out = {"exists": False, "added": None, "monitored": False, "has_file": False, "files": 0, "total": 0,
+           "downloads": [], "error": None}
+    if not configured(kind) or not arr_id:
+        out["error"] = f"{NAMES[kind]} är inte inställt"
+        return out
+    try:
+        async with plex._lan_client() as c:
+            path = "movie" if kind == "radarr" else "series"
+            r = await c.get(f"{cfg(kind)['url']}/api/v3/{path}/{arr_id}", headers=_h(kind))
+            if r.status_code == 404:
+                _cache[key] = (time.time(), out)
+                return out
+            r.raise_for_status()
+            item = r.json()
+            out.update(exists=True, added=item.get("added"), monitored=bool(item.get("monitored")))
+            if kind == "radarr":
+                out["has_file"] = bool(item.get("hasFile"))
+                out["files"], out["total"] = (1 if out["has_file"] else 0), 1
+                qp = {"movieId": arr_id}
+            else:
+                st = item.get("statistics") or {}
+                out["files"], out["total"] = st.get("episodeFileCount") or 0, st.get("episodeCount") or 0
+                out["has_file"] = out["total"] > 0 and out["files"] >= out["total"]
+                qp = {"seriesId": arr_id}
+            q = await c.get(f"{cfg(kind)['url']}/api/v3/queue/details", params=qp, headers=_h(kind))
+            if q.status_code == 200:
+                for d in q.json() or []:
+                    out["downloads"].append({"downloadId": d.get("downloadId"), "size": d.get("size"),
+                                             "sizeLeft": d.get("sizeleft"), "timeLeft": d.get("timeleft"),
+                                             "status": d.get("status"), "title": d.get("title"),
+                                             "state": d.get("trackedDownloadState")})
+    except (httpx.HTTPError, ValueError, ArrError) as ex:
+        out["error"] = f"Kunde inte nå {NAMES[kind]}: {ex}"
+    _cache[key] = (time.time(), out)
+    return out

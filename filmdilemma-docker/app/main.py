@@ -23,7 +23,7 @@ from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, Redir
 from starlette.middleware import Middleware
 from starlette.routing import Route
 
-from . import accounts, auth, config, conncheck, db, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
+from . import accounts, arr, auth, config, conncheck, db, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -367,11 +367,13 @@ async def admin_users(request):
         secs = [{"key": r["key"], "title": r["title"], "type": r["type"]}
                 for r in db.connect().execute("SELECT * FROM plex_sections ORDER BY rowid")]
         return ok({"users": accounts.list_users(), "sections": secs, "min_password": accounts.MIN_PASSWORD,
-                   "me": u["id"]})
+                   "me": u["id"], "radarr": arr.configured("radarr"), "sonarr": arr.configured("sonarr")})
     b = await body_json(request)
     try:
+        rq = b.get("requests") or {}
         uid = await asyncio.to_thread(accounts.create, u["id"], b.get("name"), b.get("email"), b.get("password"),
-                                      b.get("sections"), bool(b.get("is_admin")))
+                                      b.get("sections"), bool(b.get("is_admin")), bool(rq.get("movies")),
+                                      bool(rq.get("tv")), rq.get("per_week", 3))
     except accounts.AccountError as ex:
         return err(str(ex), 400)
     log.info("E-postkonto %s skapat av %s", uid, u["username"])
@@ -387,10 +389,44 @@ async def admin_connections(request):
     return ok([{"service": "plex", "name": "Plex", "url": config.PLEX_URL or None,
                 "configured": bool(config.PLEX_URL and config.PLEX_TOKEN), "settings": ["PLEX_URL", "PLEX_TOKEN"]},
                {"service": "seerr", "name": "Seerr", "url": config.SEERR_URL or None,
-                "configured": bool(config.SEERR_URL and config.SEERR_API_KEY), "settings": ["SEERR_URL", "SEERR_API_KEY"]}
+                "configured": bool(config.SEERR_URL and config.SEERR_API_KEY), "settings": ["SEERR_URL", "SEERR_API_KEY"]},
+               {"service": "radarr", "name": "Radarr", "url": config.RADARR_URL or None,
+                "configured": arr.configured("radarr"), "optional": True,
+                "settings": ["RADARR_URL", "RADARR_API_KEY"]},
+               {"service": "sonarr", "name": "Sonarr", "url": config.SONARR_URL or None,
+                "configured": arr.configured("sonarr"), "optional": True,
+                "settings": ["SONARR_URL", "SONARR_API_KEY"]},
               ] + [{"service": q["id"], "name": q["name"], "url": q["url"] or None, "configured": bool(q["url"]),
                     "optional": True, "settings": [f"{q['env']}_URL", f"{q['env']}_USERNAME", f"{q['env']}_PASSWORD"]}
                    for q in config.QBITTORRENTS])
+
+
+@route("/api/local/admin/arr/{kind}", methods=("GET", "PUT"))
+async def admin_arr_options(request):
+    """Mapp (Root Folder) och kvalitetsprofil för önskningar från e-postkonton, hämtat från Radarr/Sonarr."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    kind = request.path_params["kind"]
+    if kind not in ("radarr", "sonarr"):
+        return err("Okänd tjänst.", 404)
+    if request.method == "PUT":
+        b = await body_json(request)
+        try:
+            opts = await arr.options(kind)
+        except (arr.ArrError, httpx.HTTPError) as ex:
+            return err(f"Kunde inte läsa från {arr.NAMES[kind]}: {ex}", 502)
+        root, prof = (b.get("root") or "").strip(), str(b.get("profile") or "").strip()
+        if root and root not in [f["path"] for f in opts["root_folders"]]:
+            return err("Mappen finns inte i " + arr.NAMES[kind] + ".", 400)
+        if prof and prof not in [str(p["id"]) for p in opts["profiles"]]:
+            return err("Kvalitetsprofilen finns inte i " + arr.NAMES[kind] + ".", 400)
+        arr.save_options(kind, root, prof)
+        log.info("%s: mapp %s, profil %s (av %s)", arr.NAMES[kind], root or "standard", prof or "standard", u["username"])
+    try:
+        return ok(await arr.options(kind))
+    except (arr.ArrError, httpx.HTTPError) as ex:
+        return err(f"Kunde inte läsa från {arr.NAMES[kind]}: {ex}", 502)
 
 
 @route("/api/local/admin/connections/{service}/test", methods=("POST",))
@@ -425,7 +461,8 @@ async def admin_user(request):
             await asyncio.to_thread(accounts.update, uid, b.get("name"), b.get("email"), b.get("password") or None,
                                     b["sections"] if "sections" in b else "keep",
                                     b.get("disabled") if "disabled" in b else None,
-                                    bool(b["is_admin"]) if "is_admin" in b else None, u["id"])
+                                    bool(b["is_admin"]) if "is_admin" in b else None, u["id"],
+                                    b["requests"] if isinstance(b.get("requests"), dict) else None)
     except accounts.AccountError as ex:
         return err(str(ex), 400)
     return ok({"users": accounts.list_users()})
@@ -1278,7 +1315,14 @@ async def local_movie_status(request):
         "media_type": (mrow["media_type"] if mrow else None) or ("tv" if mid > db.TV_OFFSET else "movie"),
         "on_plex": rk is not None,
         "plex_url": config.plex_web_url(rk) if rk and not accounts.is_local(u) else None,
-        "can_request": bool(u) and not accounts.is_local(u),
+        "can_request": bool(u) and accounts.can_request(u, (mrow["media_type"] if mrow else None) or
+                                                         ("tv" if mid > db.TV_OFFSET else "movie"))
+        and (not accounts.is_local(u) or arr.configured(arr.kind_for((mrow["media_type"] if mrow else None) or
+                                                                    ("tv" if mid > db.TV_OFFSET else "movie")))),
+        "request_quota": accounts.quota(u) if u and accounts.is_local(u) else None,
+        "request_via": arr.NAMES[arr.kind_for((mrow["media_type"] if mrow else None) or ("tv" if mid > db.TV_OFFSET
+                                                                                          else "movie"))]
+        if u and accounts.is_local(u) else None,
         "watched": mid in st.watched,
         "request_status": req["status"] if req else None,
         "request_backend": config.request_backend(),
@@ -1294,8 +1338,6 @@ async def local_request_create(request):
     u, e = require_user(request)
     if e:
         return e
-    if accounts.is_local(u):
-        return err("Konton med e-post kan inte önska titlar. Be administratören.", 403)
     b = await body_json(request)
     mid = int(b.get("movie_id") or 0)
     row = _movie_row(mid)
@@ -1304,6 +1346,8 @@ async def local_request_create(request):
     conn = db.connect()
     if conn.execute("SELECT 1 FROM plex_library WHERE tmdb_id=?", (mid,)).fetchone():
         return err("Filmen finns redan i Plex.", 409)
+    if accounts.is_local(u):
+        return await _local_arr_request(u, row)
     try:
         if config.REQUEST_MODE == "watchlist":
             status, detail = await plex.add_to_watchlist(u, row)
@@ -1320,6 +1364,39 @@ async def local_request_create(request):
                  (u["id"], mid, status, detail, row["media_type"] or "movie", seerr_id))
     requests_view.invalidate()
     conn.commit()
+    return ok({"status": status, "detail": detail}, 200 if status != "failed" else 502)
+
+
+async def _local_arr_request(u, row):
+    """E-postkonto: önskan går direkt till Radarr (film) eller Sonarr (serie), med rättigheter och veckogräns."""
+    media = row["media_type"] or "movie"
+    what = "serier" if media == "tv" else "filmer"
+    if not accounts.can_request(u, media):
+        return err(f"Ditt konto får inte önska {what}. Be administratören.", 403)
+    conn = db.connect()
+    prev = conn.execute("SELECT status FROM requests WHERE user_id=? AND movie_id=?", (u["id"], row["id"])).fetchone()
+    if prev and prev["status"] != "failed":
+        return err("Du har redan önskat den här.", 409)
+    q = accounts.quota(u)
+    if q["limit"] and q["left"] == 0:
+        when = time.strftime("%-d/%-m kl. %H:%M", time.localtime(q["next_free"])) if q["next_free"] else "om några dagar"
+        return err(f"Du har använt dina {q['limit']} önskningar för veckan. Nästa blir ledig {when}.", 429)
+    try:
+        kind, arr_id, detail = await arr.add(row)
+        status = "sent"
+    except arr.ArrError as ex:
+        kind, arr_id, detail, status = arr.kind_for(media), None, str(ex), "failed"
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Önskan till Radarr/Sonarr misslyckades: %s", ex)
+        kind, arr_id, detail, status = arr.kind_for(media), None, f"Kunde inte nå {arr.NAMES[arr.kind_for(media)]}.", "failed"
+    conn.execute("""INSERT INTO requests(user_id,movie_id,status,detail,media_type,backend,arr_id,updated_at)
+        VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+        ON CONFLICT(user_id,movie_id) DO UPDATE SET status=excluded.status, detail=excluded.detail,
+        backend=excluded.backend, arr_id=excluded.arr_id, created_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP""",
+                 (u["id"], row["id"], status, detail, media, kind, arr_id))
+    conn.commit()
+    requests_view.invalidate()
+    log.info("Önskan från e-postkonto %s: %s -> %s (%s)", u["id"], row["title"], kind, status)
     return ok({"status": status, "detail": detail}, 200 if status != "failed" else 502)
 
 
@@ -1368,7 +1445,9 @@ async def local_request_delete(request):
     if u["is_admin"]:
         conn.execute("DELETE FROM requests WHERE id=?", (request.path_params["rid"],))
     else:
-        conn.execute("DELETE FROM requests WHERE id=? AND user_id=?", (request.path_params["rid"], u["id"]))
+        conn.execute("""DELETE FROM requests WHERE id=? AND user_id=?
+                        AND (COALESCE(backend,'') NOT IN ('radarr','sonarr') OR status='failed')""",
+                     (request.path_params["rid"], u["id"]))
     requests_view.invalidate()
     conn.commit()
     return ok()

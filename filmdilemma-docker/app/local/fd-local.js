@@ -268,7 +268,7 @@
     } else if (st.request_status && st.request_status !== "failed") {
       var label = {
         pending: st.request_backend === "seerr" ? "Önskad – väntar på godkännande" : "Önskad – väntar på att läggas till",
-        sent: "Önskad – laddas ner",
+        sent: st.request_via ? "Önskad via " + st.request_via : "Önskad – laddas ner",
         declined: "Nekad i Seerr",
         watchlist: "På din Plex-watchlist",
         available: "Tillagd i Plex"
@@ -276,6 +276,11 @@
       children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
       children.push(el("span", { class: "fd-plex-badge fd-plex-wish", text: "★ " + label }));
       children.push(el("a", { class: "fd-plex-link", href: "/requests", text: "Mina requests" }));
+    } else if (st.request_quota && st.request_quota.limit && st.request_quota.left === 0) {
+      children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
+      var nf = st.request_quota.next_free ? new Date(st.request_quota.next_free * 1000) : null;
+      children.push(el("span", { class: "fd-plex-note", text: "Du har använt dina " + st.request_quota.limit +
+        " önskningar den här veckan." + (nf ? " Nästa blir ledig " + nf.toLocaleString("sv-SE", { weekday: "long", hour: "2-digit", minute: "2-digit" }) + "." : "") }));
     } else {
       var reqLabel = isTv ? "Request show" : "Request movie";
       var btn = el("button", { class: "fd-plex-btn fd-plex-primary", type: "button" },
@@ -294,6 +299,12 @@
       });
       children.push(btn);
       children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
+      if (st.request_quota && st.request_quota.limit) {
+        children.push(el("span", { class: "fd-plex-note", text: st.request_quota.left + " av " + st.request_quota.limit +
+          " önskningar kvar den här veckan" + (st.request_via ? " · går till " + st.request_via : "") }));
+      } else if (st.request_via) {
+        children.push(el("span", { class: "fd-plex-note", text: "Går till " + st.request_via }));
+      }
       if (st.request_status === "failed") {
         children.push(el("span", { class: "fd-plex-note fd-plex-err", text: "Förra försöket misslyckades." }));
       }
@@ -561,7 +572,9 @@
     last = addMenuItem(profile, last, "fd-menu-account", "/konto", "Konto och säkerhet", LOCK_ICON);
     // E-postkonton kan inte önska (Seerr och watchlist kräver ett Plex-konto)
     // (en admin med e-postkonto ser ändå allas önskningar)
-    if (u.auth_provider !== "local" || u.is_admin) last = addMenuItem(profile, last, "fd-menu-requests", "/requests", "Requests", REQ_ICON);
+    if (u.auth_provider !== "local" || u.is_admin || u.can_request_movies || u.can_request_tv) {
+      last = addMenuItem(profile, last, "fd-menu-requests", "/requests", "Requests", REQ_ICON);
+    }
     if (u.is_admin) {
       last = addMenuItem(profile, last, "fd-menu-users", "/anvandare", "Användare", USERS_ICON);
       addMenuItem(profile, last, "fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON);

@@ -195,11 +195,58 @@ async def qbit_login(c, q):
                          "answer": answer}
 
 
+async def test_arr(kind):
+    from . import arr
+    conf = arr.cfg(kind)
+    name = conf["name"]
+    r = _result(kind, conf["url"], arr.configured(kind))
+    if not r["configured"]:
+        r["message"] = (f"{name} är inte inställt ({kind.upper()}_URL och {kind.upper()}_API_KEY). Behövs för att "
+                        f"e-postkonton ska kunna önska {'serier' if kind == 'sonarr' else 'filmer'}.")
+        return r
+    t0 = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT, verify=False) as c:
+            st = await c.get(f"{conf['url']}/api/v3/system/status", headers={"X-Api-Key": conf["key"]})
+            r["ms"] = round((time.monotonic() - t0) * 1000)
+            if st.status_code in (401, 403):
+                r["message"] = f"{name} nås, men API-nyckeln godkänns inte."
+                r["hint"] = f"Kopiera nyckeln igen från {name}: Settings → General → API Key."
+                return r
+            if st.status_code != 200:
+                r["message"] = f"{name} svarade {st.status_code}."
+                r["hint"] = f"Kontrollera att {kind.upper()}_URL är adressen till {name} (utan /api på slutet)."
+                return r
+            r["details"].append(f"{name} {st.json().get('version') or ''}".strip())
+            try:
+                prof, root = await arr.profile_and_root(c, kind)
+            except arr.ArrError as ex:
+                r["message"] = str(ex)
+                r["hint"] = (f"Ange en befintlig profil i {kind.upper()}_QUALITY_PROFILE och mapp i "
+                             f"{kind.upper()}_ROOT_FOLDER, eller lämna dem tomma för att använda den första.")
+                return r
+            free = root.get("freeSpace")
+            r["details"].append(f"Kvalitetsprofil: {prof['name']}")
+            r["details"].append(f"Mapp: {root['path']}" + (f" ({free / 1e12:.1f} TB ledigt)".replace(".", ",")
+                                                          if free else ""))
+            q = await c.get(f"{conf['url']}/api/v3/queue", params={"pageSize": 1}, headers={"X-Api-Key": conf["key"]})
+            if q.status_code == 200:
+                r["details"].append(f"{q.json().get('totalRecords', 0)} i nedladdningskön")
+    except (httpx.HTTPError, ValueError) as ex:
+        r["message"], r["hint"] = _explain(ex, conf["url"])
+        return r
+    r["ok"] = True
+    r["message"] = f"Anslutningen till {name} fungerar."
+    return r
+
+
 def get_test(service):
     if service == "plex":
         return test_plex
     if service == "seerr":
         return test_seerr
+    if service in ("radarr", "sonarr"):
+        return lambda: test_arr(service)
     q = next((x for x in config.QBITTORRENTS if x["id"] == service), None)
     if q:
         return lambda: test_qbittorrent(q)

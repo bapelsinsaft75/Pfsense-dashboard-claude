@@ -238,5 +238,7 @@ def user_json(row):
         "watched_count": watched,
         "auth_provider": "local" if (row["auth"] or "plex") == "local" else "plex",
         "must_change_password": bool(row["must_change_password"]) if "must_change_password" in row.keys() else False,
+        "can_request_movies": (row["auth"] or "plex") != "local" or bool(row["is_admin"] or row["req_movies"]),
+        "can_request_tv": (row["auth"] or "plex") != "local" or bool(row["is_admin"] or row["req_tv"]),
         "has_password": (row["auth"] or "plex") == "local",
     }

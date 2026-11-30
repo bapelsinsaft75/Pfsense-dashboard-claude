@@ -38,8 +38,12 @@
   <Config Name="QBITTORRENT2_USERNAME" Target="QBITTORRENT2_USERNAME" Default="" Mode="" Description="Andra qBittorrent: användarnamn" Type="Variable" Display="always" Required="false" Mask="false"></Config>
   <Config Name="QBITTORRENT2_PASSWORD" Target="QBITTORRENT2_PASSWORD" Default="" Mode="" Description="Andra qBittorrent: lösenord" Type="Variable" Display="always" Required="false" Mask="true"></Config>
   <Config Name="QBITTORRENT2_NAME" Target="QBITTORRENT2_NAME" Default="" Mode="" Description="Valfritt: namn som visas för andra qBittorrent" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
-  <Config Name="RADARR_URL" Target="RADARR_URL" Default="" Mode="" Description="Radarr för önskningar (om Overseerr inte används)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="RADARR_URL" Target="RADARR_URL" Default="" Mode="" Description="Radarr för filmer som e-postkonton önskar, t.ex. http://192.168.2.56:7878" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="RADARR_API_KEY" Target="RADARR_API_KEY" Default="" Mode="" Description="API-nyckel till Radarr" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
   <Config Name="RADARR_ROOT_FOLDER" Target="RADARR_ROOT_FOLDER" Default="" Mode="" Description="Radarr-mapp (tom = första)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="RADARR_QUALITY_PROFILE" Target="RADARR_QUALITY_PROFILE" Default="" Mode="" Description="Radarr-kvalitetsprofil, namn eller id (tom = första)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="SONARR_URL" Target="SONARR_URL" Default="" Mode="" Description="Sonarr för serier som e-postkonton önskar, t.ex. http://192.168.2.56:8989" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="SONARR_API_KEY" Target="SONARR_API_KEY" Default="" Mode="" Description="API-nyckel till Sonarr (Settings -> General -> API Key)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="SONARR_ROOT_FOLDER" Target="SONARR_ROOT_FOLDER" Default="" Mode="" Description="Sonarr-mapp för nya serier (tom = första mappen i Sonarr)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="SONARR_QUALITY_PROFILE" Target="SONARR_QUALITY_PROFILE" Default="" Mode="" Description="Sonarr-kvalitetsprofil, namn eller id (tom = första profilen)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 </Container>

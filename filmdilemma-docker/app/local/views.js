@@ -456,7 +456,7 @@
         var foot = el("div", "rq-foot");
         foot.appendChild(el("span", "rq-summary", it.summary));
         if (it.seerr_url) { var a = el("a", "rq-link", "Öppna i Seerr"); a.href = it.seerr_url; a.target = "_blank"; a.rel = "noopener"; foot.appendChild(a); }
-        if (it.source === "local" && (it.mine || data.is_admin)) {
+        if (it.source === "local" && (it.deletable != null ? it.deletable : (it.mine || data.is_admin))) {
           var del = el("button", "btn small-btn", "Ta bort"); del.type = "button";
           del.addEventListener("click", async function () { await api("/api/local/requests/" + it.local_id, { method: "DELETE" }); load(); });
           foot.appendChild(del);
@@ -482,6 +482,10 @@
         lead.textContent = data.scope === "all"
           ? "Alla användares önskningar steg för steg: Plex-watchlist, Seerr, sökning, nedladdning i qBittorrent och Plex."
           : "Dina önskningar steg för steg: Plex-watchlist, Seerr, sökning, nedladdning i qBittorrent och Plex.";
+      }
+      if (data.flow === "arr") {
+        lead.textContent = "Dina önskningar steg för steg: Radarr (filmer) eller Sonarr (serier), sökning, nedladdning i qBittorrent och Plex.";
+        empty.innerHTML = "Du har inga önskningar än. Öppna en film eller serie som inte finns i Plex och tryck på <b>Request movie</b> eller <b>Request show</b>.";
       }
       render(data);
     }
@@ -650,6 +654,38 @@
       return { node: box, value: function () { return all.checked ? null : boxes.filter(function (c) { return c.checked; }).map(function (c) { return c.value; }); } };
     }
 
+    function requestPicker(rq) {
+      // rq: {movies, tv, per_week}
+      rq = rq || { movies: false, tv: false, per_week: 3 };
+      var box = el("fieldset", "adm-secs adm-req");
+      box.appendChild(el("legend", null, "Önskningar"));
+      var row = el("div", "adm-seclist");
+      function chk(label, on, note) {
+        var l = el("label", "adm-check"); var c = el("input"); c.type = "checkbox"; c.checked = !!on;
+        l.appendChild(c); l.appendChild(el("span", null, label));
+        if (note) l.appendChild(el("span", "adm-warn", note));
+        row.appendChild(l); return c;
+      }
+      var mv = chk("Filmer (via Radarr)", rq.movies, data.radarr ? null : "Radarr är inte inställt");
+      var tv = chk("Serier (via Sonarr)", rq.tv, data.sonarr ? null : "Sonarr är inte inställt");
+      var nl = el("label", "adm-check adm-num");
+      var n = el("input"); n.type = "number"; n.min = "0"; n.max = "100"; n.value = rq.per_week != null ? rq.per_week : 3;
+      nl.appendChild(n); nl.appendChild(el("span", null, "per vecka (0 = obegränsat)"));
+      row.appendChild(nl);
+      box.appendChild(row);
+      function sync() { n.disabled = !mv.checked && !tv.checked; }
+      mv.addEventListener("change", sync); tv.addEventListener("change", sync); sync();
+      return { node: box, value: function () { return { movies: mv.checked, tv: tv.checked, per_week: parseInt(n.value, 10) || 0 }; } };
+    }
+    function requestText(u) {
+      if (u.type !== "local") return "Önskar via Plex/Seerr";
+      if (u.is_admin) return "Får önska allt";
+      var r = u.requests || {};
+      var what = [r.movies ? "filmer" : null, r.tv ? "serier" : null].filter(Boolean);
+      if (!what.length) return "Får inte önska";
+      return "Får önska " + what.join(" och ") + " · " + (r.per_week ? (r.used || 0) + " av " + r.per_week + " denna vecka" : "obegränsat");
+    }
+
     var data = await api("/api/local/admin/users");
 
     // Nytt konto
@@ -670,6 +706,8 @@
     form.appendChild(grid);
     var picker = sectionPicker(data.sections, null);
     form.appendChild(picker.node);
+    var reqPick = requestPicker(null);
+    form.appendChild(reqPick.node);
     var adminL = el("label", "adm-check adm-admin"); var fAdmin = el("input"); fAdmin.type = "checkbox";
     adminL.appendChild(fAdmin);
     adminL.appendChild(el("span", null, "Administratör: kan skapa, ändra och ta bort konton och ser alla bibliotek"));
@@ -691,7 +729,7 @@
       submit.disabled = true; msg.textContent = ""; msg.className = "msg";
       try {
         var body = { name: fName.value, email: fEmail.value, password: fPw.value, sections: picker.value(),
-                     is_admin: fAdmin.checked };
+                     is_admin: fAdmin.checked, requests: reqPick.value() };
         var d = await api("/api/local/admin/users", json("POST", body));
         created.hidden = false;
         created.innerHTML = "";
@@ -728,6 +766,7 @@
               .map(function (x) { return x.title; }).join(", ") || "Inga bibliotek"));
         who.appendChild(el("div", "small", (u.email || "") + " · " + secTxt + " · Senast inloggad " + (u.last_login ? fmtDate(u.last_login) : "aldrig")
           + " · " + (u.sessions || 0) + (u.sessions === 1 ? " inloggad enhet" : " inloggade enheter")));
+        if (u.type === "local") who.appendChild(el("div", "small adm-reqtxt", requestText(u)));
         li.appendChild(who);
         var common = el("div", "adm-acts");
         if (u.locked_until) {
@@ -766,6 +805,18 @@
             pk.node.appendChild(save);
             li.appendChild(pk.node);
           });
+          var rqBtn = el("button", "btn small-btn", "Önskningar"); rqBtn.type = "button";
+          rqBtn.addEventListener("click", function () {
+            if (li.querySelector(".adm-req")) return;
+            var pk = requestPicker(u.requests);
+            var save = el("button", "btn small-btn primary", "Spara önskningar"); save.type = "button";
+            save.addEventListener("click", async function () {
+              var d = await api("/api/local/admin/users/" + u.id, json("PATCH", { requests: pk.value() }));
+              renderList(d.users);
+            });
+            pk.node.appendChild(save);
+            li.appendChild(pk.node);
+          });
           var off = el("button", "btn small-btn", u.disabled ? "Aktivera" : "Stäng av"); off.type = "button";
           off.addEventListener("click", async function () {
             var d = await api("/api/local/admin/users/" + u.id, json("PATCH", { disabled: !u.disabled }));
@@ -784,7 +835,7 @@
             catch (err) { msg.className = "msg error"; msg.textContent = err.message; }
           });
           var mine = u.id === data.me;
-          var btns = mine ? [pw] : [pw, secBtn, adm, off, del];
+          var btns = mine ? [pw] : [pw, secBtn, rqBtn, adm, off, del];
           if (u.is_admin && !mine) btns = [pw, adm, off, del];   // admin ser alla bibliotek
           if (mine) acts.appendChild(el("span", "small", "Ditt konto"));
           btns.forEach(function (b) { acts.appendChild(b); });
@@ -813,6 +864,46 @@
 
 
   /* ---------- Anslutningar (bara administratören) ---------- */
+  // Mapp (Root Folder) och kvalitetsprofil för önskningar från e-postkonton – hämtas från Radarr/Sonarr
+  async function arrSettings(card, svc) {
+    var box = el("div", "cx-arr");
+    box.appendChild(el("h3", null, "Önskningar från e-postkonton"));
+    var note = el("p", "small", "Hämtar mappar och profiler från " + svc.name + " …");
+    box.appendChild(note);
+    card.appendChild(box);
+    var o;
+    try { o = await api("/api/local/admin/arr/" + svc.service); }
+    catch (e) { note.className = "msg error"; note.textContent = e.message; return; }
+    note.remove();
+    function tb(bytes) { return bytes ? (bytes / 1e12).toFixed(1).replace(".", ",") + " TB ledigt" : ""; }
+    var grid = el("div", "adm-grid");
+    function select(label, items, value) {
+      var l = el("label", "adm-field"); l.appendChild(el("span", null, label));
+      var sel = el("select", "cx-select");
+      items.forEach(function (it) { var op = el("option", null, it[1]); op.value = it[0]; if (String(it[0]) === String(value)) op.selected = true; sel.appendChild(op); });
+      l.appendChild(sel); grid.appendChild(l); return sel;
+    }
+    var rootSel = select("Mapp (Root Folder)", o.root_folders.map(function (f) {
+      return [f.path, f.path + (f.free ? " – " + tb(f.free) : "") + (f.accessible === false ? " (ej åtkomlig)" : "")];
+    }), o.current.root);
+    var profSel = select("Kvalitetsprofil", o.profiles.map(function (p) { return [p.id, p.name]; }), o.current.profile);
+    box.appendChild(grid);
+    var foot = el("div", "adm-foot");
+    var info = el("span", "small", (svc.service === "radarr" ? "Filmer" : "Serier") + " som e-postkonton önskar läggs till här.");
+    var save = el("button", "btn small-btn primary", "Spara"); save.type = "button";
+    foot.appendChild(info); foot.appendChild(save);
+    box.appendChild(foot);
+    var msg = el("p", "msg"); msg.setAttribute("role", "status"); box.appendChild(msg);
+    save.addEventListener("click", async function () {
+      save.disabled = true; msg.className = "msg"; msg.textContent = "";
+      try {
+        var r = await api("/api/local/admin/arr/" + svc.service, { method: "PUT", body: JSON.stringify({ root: rootSel.value, profile: profSel.value }) });
+        msg.textContent = "Sparat: " + r.current.root + " · " + (o.profiles.filter(function (p) { return p.id === r.current.profile; })[0] || {}).name;
+      } catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
+      save.disabled = false;
+    });
+  }
+
   async function connectionsView(root) {
     root.classList.add("fd-narrow");
     document.title = "Anslutningar | Filmkväll";
@@ -869,6 +960,7 @@
       }
       btn.addEventListener("click", run);
       runners.push(run);
+      if ((svc.service === "radarr" || svc.service === "sonarr") && svc.configured) arrSettings(card, svc);
     });
     all.addEventListener("click", async function () {
       all.disabled = true;

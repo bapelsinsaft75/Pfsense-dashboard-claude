@@ -87,7 +87,15 @@ def _sections_value(sections):
     return json.dumps(keys)
 
 
-def create(admin_id, name, email, password, sections=None, is_admin=False):
+def _limit(v):
+    try:
+        return max(0, min(100, int(v)))
+    except (TypeError, ValueError):
+        return 3
+
+
+def create(admin_id, name, email, password, sections=None, is_admin=False, req_movies=False, req_tv=False,
+           req_week_limit=3):
     name, email = _validate(name, email, password)
     conn = db.connect()
     # Lösenordet som administratören sätter är tillfälligt: personen väljer ett eget vid första inloggningen
@@ -95,11 +103,14 @@ def create(admin_id, name, email, password, sections=None, is_admin=False):
                           created_by, verified_at, must_change_password) VALUES (?,?,?,'local',?,?,?,?,1)""",
                        (name, email, 1 if is_admin else 0, hash_password(password), _sections_value(sections),
                         admin_id, int(time.time())))
+    conn.execute("UPDATE users SET req_movies=?, req_tv=?, req_week_limit=? WHERE id=?",
+                 (1 if req_movies else 0, 1 if req_tv else 0, _limit(req_week_limit), cur.lastrowid))
     conn.commit()
     return cur.lastrowid
 
 
-def update(user_id, name=None, email=None, password=None, sections="keep", disabled=None, is_admin=None, acting_id=None):
+def update(user_id, name=None, email=None, password=None, sections="keep", disabled=None, is_admin=None, acting_id=None,
+           requests=None):
     conn = db.connect()
     row = conn.execute("SELECT * FROM users WHERE id=? AND auth='local'", (user_id,)).fetchone()
     if not row:
@@ -119,6 +130,10 @@ def update(user_id, name=None, email=None, password=None, sections="keep", disab
         raise AccountError("Du kan inte stänga av eller ta bort admin från ditt eget konto.")
     if is_admin is not None:
         conn.execute("UPDATE users SET is_admin=? WHERE id=?", (1 if is_admin else 0, user_id))
+    if requests is not None:      # {"movies": bool, "tv": bool, "per_week": int}
+        conn.execute("UPDATE users SET req_movies=?, req_tv=?, req_week_limit=? WHERE id=?",
+                     (1 if requests.get("movies") else 0, 1 if requests.get("tv") else 0,
+                      _limit(requests.get("per_week")), user_id))
     if disabled is not None:
         conn.execute("UPDATE users SET disabled=? WHERE id=?", (1 if disabled else 0, user_id))
         if disabled:
@@ -200,7 +215,10 @@ def list_users():
                     "created_at": r["created_at"], "last_login": r["last_login"],
                     "locked_until": locks.get((r["email"] or "").lower()) if local else None,
                     "must_change_password": bool(r["must_change_password"]) if local else False,
-                    "sessions": sessions.get(r["id"], 0)})
+                    "sessions": sessions.get(r["id"], 0),
+                    "requests": {"movies": bool(r["req_movies"]), "tv": bool(r["req_tv"]),
+                                 "per_week": r["req_week_limit"] if r["req_week_limit"] is not None else 3,
+                                 **quota(r)} if local else None})
     return out
 
 
@@ -265,3 +283,33 @@ def overlay(user_id, meta):
         meta["viewedLeafCount"] = conn.execute(
             f"SELECT COUNT(*) FROM user_progress WHERE user_id=? AND {col}=? AND watched=1", (user_id, rk)).fetchone()[0]
     return meta
+
+
+# ---------- Önskningar för e-postkonton (via Radarr/Sonarr) ----------
+
+WEEK = 7 * 24 * 3600
+
+
+def can_request(user_row, media):
+    """Får e-postkontot önska den här typen (movie/tv)? Administratörer får alltid."""
+    if not is_local(user_row):
+        return True
+    if user_row["is_admin"]:
+        return True
+    return bool(user_row["req_tv"] if media == "tv" else user_row["req_movies"])
+
+
+def quota(user_row):
+    """Veckokvot: {limit, used, left, next_free} (limit 0 = obegränsat, administratörer har ingen gräns)."""
+    limit = user_row["req_week_limit"] if user_row["req_week_limit"] is not None else 3
+    if user_row["is_admin"]:
+        limit = 0
+    rows = db.connect().execute(
+        "SELECT CAST(strftime('%s', created_at) AS INTEGER) t FROM requests WHERE user_id=? AND status != 'failed' "
+        "AND created_at >= datetime('now', '-7 days') ORDER BY created_at", (user_row["id"],)).fetchall()
+    used = len(rows)
+    if not limit:
+        return {"limit": 0, "used": used, "left": None, "next_free": None}
+    left = max(0, limit - used)
+    next_free = (rows[used - limit]["t"] + WEEK) if left == 0 and rows else None
+    return {"limit": limit, "used": used, "left": left, "next_free": next_free}
