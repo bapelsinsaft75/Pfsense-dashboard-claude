@@ -112,9 +112,11 @@ def create(admin_id, name, email, password, sections=None, is_admin=False, req_m
 def update(user_id, name=None, email=None, password=None, sections="keep", disabled=None, is_admin=None, acting_id=None,
            requests=None):
     conn = db.connect()
-    row = conn.execute("SELECT * FROM users WHERE id=? AND auth='local'", (user_id,)).fetchone()
+    row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     if not row:
         raise AccountError("Kontot finns inte.")
+    if not is_local(row):
+        return _update_plex(conn, row, is_admin, acting_id)
     name, email = _validate(name if name is not None else row["username"],
                             email if email is not None else row["email"], password, user_id, need_password=False)
     conn.execute("UPDATE users SET username=?, email=? WHERE id=?", (name, email, user_id))
@@ -138,6 +140,19 @@ def update(user_id, name=None, email=None, password=None, sections="keep", disab
         conn.execute("UPDATE users SET disabled=? WHERE id=?", (1 if disabled else 0, user_id))
         if disabled:
             conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (user_id,))
+    conn.commit()
+
+
+def _update_plex(conn, row, is_admin, acting_id):
+    """Plex-konton: bara admin-behörigheten kan ändras här (namn, e-post och bibliotek kommer från Plex)."""
+    if is_admin is None:
+        return
+    if row["plex_owner"] and not is_admin:
+        raise AccountError("Plex-serverns ägare är alltid administratör.")
+    if acting_id == row["id"] and not is_admin:
+        raise AccountError("Du kan inte ta bort admin från ditt eget konto.")
+    conn.execute("UPDATE users SET admin_granted=?, is_admin=? WHERE id=?",
+                 (1 if is_admin else 0, 1 if (is_admin or row["plex_owner"]) else 0, row["id"]))
     conn.commit()
 
 
@@ -211,6 +226,7 @@ def list_users():
             except ValueError:
                 secs = None
         out.append({"id": r["id"], "name": r["username"], "email": r["email"], "type": "local" if local else "plex",
+                    "plex_owner": bool(r["plex_owner"]) if not local else False,
                     "is_admin": bool(r["is_admin"]), "disabled": bool(r["disabled"]), "sections": secs,
                     "created_at": r["created_at"], "last_login": r["last_login"],
                     "locked_until": locks.get((r["email"] or "").lower()) if local else None,

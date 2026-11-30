@@ -103,21 +103,23 @@ async def login_with_token(user_token):
     if not server:
         raise PlexError("Ditt Plex-konto har inte tillgång till den här Plex-servern.")
 
-    is_admin = 1 if server.get("owned") else 0
+    owner = 1 if server.get("owned") else 0
     server_token = server.get("accessToken") or user_token
     conn = db.connect()
-    row = conn.execute("SELECT id FROM users WHERE plex_id=?", (u["id"],)).fetchone()
+    row = conn.execute("SELECT id, admin_granted FROM users WHERE plex_id=?", (u["id"],)).fetchone()
+    # Serverns ägare är alltid admin; andra Plex-konton kan göras till admin under Användare (admin_granted)
+    is_admin = 1 if owner or (row and row["admin_granted"]) else 0
     name = u.get("username") or u.get("title") or u.get("email") or f"plex{u['id']}"
     now = int(time.time())
     if row:
         conn.execute("""UPDATE users SET username=?, email=?, thumb=?, is_admin=?, plex_token=?, server_token=?,
-            last_login=CURRENT_TIMESTAMP, disabled=0, verified_at=? WHERE id=?""",
-                     (name, u.get("email"), u.get("thumb"), is_admin, user_token, server_token, now, row["id"]))
+            last_login=CURRENT_TIMESTAMP, disabled=0, verified_at=?, plex_owner=? WHERE id=?""",
+                     (name, u.get("email"), u.get("thumb"), is_admin, user_token, server_token, now, owner, row["id"]))
         uid = row["id"]
     else:
         cur = conn.execute("""INSERT INTO users(plex_id,username,email,thumb,is_admin,plex_token,server_token,last_login,
-            disabled,verified_at) VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP,0,?)""",
-                           (u["id"], name, u.get("email"), u.get("thumb"), is_admin, user_token, server_token, now))
+            disabled,verified_at,plex_owner) VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP,0,?,?)""",
+                           (u["id"], name, u.get("email"), u.get("thumb"), is_admin, user_token, server_token, now, owner))
         uid = cur.lastrowid
     conn.commit()
     return uid

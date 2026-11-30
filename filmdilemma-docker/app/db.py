@@ -263,7 +263,8 @@ MIGRATIONS = [("plex_items", "art", "TEXT"), ("plex_items", "imdb_id", "TEXT"), 
               ("refresh_tokens", "user_agent", "TEXT"),
               ("users", "req_movies", "INTEGER DEFAULT 0"), ("users", "req_tv", "INTEGER DEFAULT 0"),
               ("users", "req_week_limit", "INTEGER DEFAULT 3"),
-              ("requests", "backend", "TEXT"), ("requests", "arr_id", "INTEGER")]
+              ("requests", "backend", "TEXT"), ("requests", "arr_id", "INTEGER"),
+              ("users", "plex_owner", "INTEGER DEFAULT 0"), ("users", "admin_granted", "INTEGER DEFAULT 0")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000
@@ -276,6 +277,9 @@ def init():
         cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ctype}")
+    # Plex-konton som redan är admin utan att ha fått det tilldelat är serverns ägare (gällde före admin_granted)
+    conn.execute("""UPDATE users SET plex_owner=1 WHERE COALESCE(auth,'plex')='plex' AND is_admin=1
+                    AND COALESCE(admin_granted,0)=0 AND COALESCE(plex_owner,0)=0""")
     conn.commit()
 
 
