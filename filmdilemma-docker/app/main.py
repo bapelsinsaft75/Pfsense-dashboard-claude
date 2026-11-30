@@ -113,6 +113,20 @@ BRAND_REPLACEMENTS = [
      '{style:{color:s.JJ.plate},children:"Dilemma"})]',
      'children:"Filmkv\u00e4ll"'),
     ('"short_name": "Movies"', '"short_name": "Filmkväll"'),
+    # Get the app: bara iPhone (lägg till på hemskärmen); originalets Android-app på Google Play tas bort
+    ('const r="ios"===n?[(0,g.jsx)(y,{},"ios"),(0,g.jsx)(f,{},"android")]:[(0,g.jsx)(f,{},"android"),(0,g.jsx)(y,{},"ios")];',
+     'const r=[(0,g.jsx)(y,{},"ios")];'),
+    ("Get the Filmkväll app on Google Play, or add the web app to your iPhone home screen. Free. No ads.",
+     "Add Filmkväll to your iPhone home screen. Free. No ads."),
+    ("Get the Film Dilemma app on Google Play, or add the web app to your iPhone home screen. Free. No ads.",
+     "Add Filmkväll to your iPhone home screen. Free. No ads."),
+    ("The full Film Dilemma experience as an app. Free. No ads. On Google Play now, App Store coming soon.",
+     "Lägg Filmkväll på hemskärmen så öppnas den som en egen app."),
+    ("iPhone apps can only be installed from the App Store. The App Store release is in progress. Until then, "
+     "install the web app: it gets its own icon and runs full screen, just like a store app.",
+     "Installera Filmkväll som webbapp: den får en egen ikon på hemskärmen och öppnas i helskärm, precis som en vanlig app."),
+    # ... och bannern "Get the app for Android" som visas för Android-besökare
+    ('function br(e){let t=e.pathname;return!e.minimalChrome&&', 'function br(e){return!1;let t=e.pathname;return!e.minimalChrome&&'),
     ("Dilemma Solver: one film for tonight", "Vad ska jag se? Ett förslag för ikväll"),
     ("Dilemma solver", "Vad ska jag se?"),
     ("What are you in the mood for?", "Vad är du sugen på?"),

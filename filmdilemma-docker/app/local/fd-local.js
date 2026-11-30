@@ -554,7 +554,7 @@
   // Mobilmenyn (rutnät med rutor): Plex och Senaste finns inte i menyraden på mobil, så de läggs in här
   var CLOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
   var PLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>';
-  var MOBILE_HIDE = /^(get the app|chip in|tips:|sounds:|video tour|play & community)/i;
+  var MOBILE_HIDE = /^(chip in|tips:|sounds:|video tour|play & community)/i;
   function patchMobileMenu() {
     var profile = null;
     document.querySelectorAll('.grid > a[href="/profile"]').forEach(function (a) { if (!profile && visible(a)) profile = a; });
