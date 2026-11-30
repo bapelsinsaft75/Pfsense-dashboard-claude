@@ -1661,15 +1661,32 @@ _latest_cache = {}
 _IMG_PATH = re.compile(r"^/library/metadata/\d+/(thumb|art)(/\d+)?$")
 
 
+LATEST_GROUPS = {   # menyval under Senaste som visar det senaste i vissa bibliotek (matchas på namn)
+    "svenska-filmer": {"title": "Svenska filmer", "type": "movie", "match": r"svensk|swedish"},
+    "barnfilmer": {"title": "Barnfilmer", "type": "movie", "match": r"barn|kids|children"},
+    "barnserier": {"title": "Barnserier", "type": "show", "match": r"barn|kids|children"},
+}
+
+
 @route("/api/local/plex/latest", methods=("GET",))
 async def local_plex_latest(request):
-    """Senaste filmer (från innevarande år) eller senaste avsnitt från Plex, 30 st."""
+    """Senaste filmer (från innevarande år) eller senaste avsnitt från Plex, 30 st.
+    group=svenska-filmer/barnfilmer/barnserier: det senaste i bibliotek vars namn matchar (oavsett år)."""
     u, e = require_user(request)
     if e:
         return e
-    kind = "episodes" if request.query_params.get("kind") in ("episodes", "serier", "shows") else "movies"
-    year = int(request.query_params.get("year") or time.localtime().tm_year)
-    key = (u["id"], kind, year)
+    group = LATEST_GROUPS.get(request.query_params.get("group") or "")
+    keys = set(_user_section_keys(u))
+    if group:
+        kind = "episodes" if group["type"] == "show" else "movies"
+        year = None
+        rows = db.connect().execute("SELECT key, title, type FROM plex_sections").fetchall()
+        keys = {r["key"] for r in rows if r["key"] in keys and r["type"] == group["type"]
+                and re.search(group["match"], r["title"] or "", re.I)}
+    else:
+        kind = "episodes" if request.query_params.get("kind") in ("episodes", "serier", "shows") else "movies"
+        year = int(request.query_params.get("year") or time.localtime().tm_year)
+    key = (u["id"], kind, year, request.query_params.get("group") if group else None)
     hit = _latest_cache.get(key)
     if hit and time.time() - hit[0] < 120 and request.query_params.get("refresh") != "1":
         return ok(hit[1])
@@ -1677,7 +1694,7 @@ async def local_plex_latest(request):
     token = (conn.execute("SELECT server_token FROM users WHERE id=?", (u["id"],)).fetchone() or {})["server_token"] \
         or config.PLEX_TOKEN
     try:
-        items = await plex.latest(token, set(_user_section_keys(u)), kind, 30, year if kind == "movies" else None)
+        items = await plex.latest(token, keys, kind, 30, year if kind == "movies" else None) if keys else []
     except Exception as ex:  # noqa: BLE001
         log.warning("Senaste från Plex: %s", ex)
         return err("Kunde inte hämta från Plex.", 502)
@@ -1707,7 +1724,8 @@ async def local_plex_latest(request):
                         "poster_url": f"/api/local/plex/img?path={poster}" if poster else None,
                         "watched": (it.get("viewCount") or 0) > 0,
                         "plex_url": None if local_user else config.plex_web_url(rk)})
-    data = {"kind": kind, "year": year if kind == "movies" else None, "items": out}
+    data = {"kind": kind, "year": year if kind == "movies" else None, "items": out,
+            "group": group["title"] if group else None, "has_library": bool(keys)}
     _latest_cache[key] = (time.time(), data)
     return ok(data)
 

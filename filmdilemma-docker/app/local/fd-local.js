@@ -493,7 +493,10 @@
     latestLink.appendChild(el("span", { class: "fd-plex-caret", "aria-hidden": "true", text: "▾" }));
     var latestMenu = el("div", { class: "fd-plex-menu", role: "menu" }, [
       el("a", { href: "/senaste/filmer", role: "menuitem", text: "Senaste filmer" }),
-      el("a", { href: "/senaste/serier", role: "menuitem", text: "Senaste serier" })
+      el("a", { href: "/senaste/serier", role: "menuitem", text: "Senaste serier" }),
+      el("a", { href: "/senaste/svenska-filmer", role: "menuitem", text: "Svenska filmer" }),
+      el("a", { href: "/senaste/barnfilmer", role: "menuitem", text: "Barnfilmer" }),
+      el("a", { href: "/senaste/barnserier", role: "menuitem", text: "Barnserier" })
     ]);
     var lholder = el("span", { class: "fd-plex-nav" }, [latestLink, latestMenu]);
     var lopen = function () { lholder.classList.add("open"); latestLink.setAttribute("aria-expanded", "true"); };

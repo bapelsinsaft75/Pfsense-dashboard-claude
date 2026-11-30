@@ -341,15 +341,20 @@
   /* ---------- Senaste (från Plex) ---------- */
   async function latestView(root, kindParam) {
     root.classList.remove("fd-narrow");
-    var episodes = /^serier|^avsnitt|^shows/.test(kindParam || "");
+    var GROUPS = { "svenska-filmer": ["Svenska filmer", false], "barnfilmer": ["Barnfilmer", false], "barnserier": ["Barnserier", true] };
+    var group = GROUPS[kindParam] ? kindParam : null;
+    var episodes = group ? GROUPS[group][1] : /^serier|^avsnitt|^shows/.test(kindParam || "");
+    var title = group ? GROUPS[group][0] : (episodes ? "Senaste serier" : "Senaste filmer");
     var tabs = el("nav", "libtabs"); tabs.setAttribute("aria-label", "Senaste");
-    [["/senaste/filmer", "Senaste filmer", !episodes], ["/senaste/serier", "Senaste serier", episodes]].forEach(function (t) {
+    [["/senaste/filmer", "Senaste filmer", !group && !episodes], ["/senaste/serier", "Senaste serier", !group && episodes],
+     ["/senaste/svenska-filmer", "Svenska filmer", group === "svenska-filmer"], ["/senaste/barnfilmer", "Barnfilmer", group === "barnfilmer"],
+     ["/senaste/barnserier", "Barnserier", group === "barnserier"]].forEach(function (t) {
       var a = el("a", "tab" + (t[2] ? " active" : ""), t[1]); a.href = t[0];
       if (t[2]) a.setAttribute("aria-current", "page");
       tabs.appendChild(a);
     });
     var head = el("div", "req-head");
-    var h1 = el("h1", null, episodes ? "Senaste serier" : "Senaste filmer");
+    var h1 = el("h1", null, title);
     head.appendChild(h1);
     var syncbox = el("div", "syncbox");
     var syncinfo = el("span", "small"); syncinfo.setAttribute("role", "status"); syncinfo.setAttribute("aria-live", "polite");
@@ -361,7 +366,7 @@
     var grid = el("ul", "pgrid");
     var msg = el("p", "msg"); msg.setAttribute("role", "status");
     [tabs, head, lead, grid, msg].forEach(function (n) { root.appendChild(n); });
-    document.title = (episodes ? "Senaste serier" : "Senaste filmer") + " | Filmkväll";
+    document.title = title + " | Filmkväll";
 
     syncbtn.addEventListener("click", async function () {
       syncbtn.disabled = true;
@@ -377,12 +382,20 @@
     });
 
     async function load(fresh) {
-    var d = await api("/api/local/plex/latest?kind=" + (episodes ? "episodes" : "movies") + (fresh ? "&refresh=1" : ""));
+    var d = await api("/api/local/plex/latest?" + (group ? "group=" + group : "kind=" + (episodes ? "episodes" : "movies")) + (fresh ? "&refresh=1" : ""));
     grid.innerHTML = ""; msg.textContent = "";
-    lead.textContent = episodes
-      ? "De " + d.items.length + " senast tillagda avsnitten i din Plex."
-      : "De " + d.items.length + " senast tillagda filmerna från " + d.year + " i din Plex.";
-    if (!d.items.length) msg.textContent = episodes ? "Inga avsnitt hittades." : "Inga filmer från " + d.year + " hittades i Plex.";
+    if (group) {
+      lead.textContent = d.has_library
+        ? "De " + d.items.length + " senast tillagda " + (episodes ? "avsnitten" : "filmerna") + " i " + title.toLowerCase() + "."
+        : "";
+      if (!d.has_library) msg.textContent = "Hittade inget Plex-bibliotek för " + title.toLowerCase() + " som du har tillgång till.";
+      else if (!d.items.length) msg.textContent = "Inget tillagt än.";
+    } else {
+      lead.textContent = episodes
+        ? "De " + d.items.length + " senast tillagda avsnitten i din Plex."
+        : "De " + d.items.length + " senast tillagda filmerna från " + d.year + " i din Plex.";
+      if (!d.items.length) msg.textContent = episodes ? "Inga avsnitt hittades." : "Inga filmer från " + d.year + " hittades i Plex.";
+    }
     var frag = document.createDocumentFragment();
     d.items.forEach(function (it) {
       var lines = episodes
