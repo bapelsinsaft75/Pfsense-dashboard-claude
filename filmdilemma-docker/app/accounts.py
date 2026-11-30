@@ -144,16 +144,8 @@ def update(user_id, name=None, email=None, password=None, sections="keep", disab
 
 
 def _update_plex(conn, row, is_admin, acting_id):
-    """Plex-konton: bara admin-behörigheten kan ändras här (namn, e-post och bibliotek kommer från Plex)."""
-    if is_admin is None:
-        return
-    if row["plex_owner"] and not is_admin:
-        raise AccountError("Plex-serverns ägare är alltid administratör.")
-    if acting_id == row["id"] and not is_admin:
-        raise AccountError("Du kan inte ta bort admin från ditt eget konto.")
-    conn.execute("UPDATE users SET admin_granted=?, is_admin=? WHERE id=?",
-                 (1 if is_admin else 0, 1 if (is_admin or row["plex_owner"]) else 0, row["id"]))
-    conn.commit()
+    """Plex-konton redigeras inte här – deras behörigheter styrs i Plex och Seerr."""
+    raise AccountError("Plex-konton hanteras i Plex och Seerr.")
 
 
 def change_own_password(user_row, current, new):

@@ -280,6 +280,9 @@ def init():
     # Plex-konton som redan är admin utan att ha fått det tilldelat är serverns ägare (gällde före admin_granted)
     conn.execute("""UPDATE users SET plex_owner=1 WHERE COALESCE(auth,'plex')='plex' AND is_admin=1
                     AND COALESCE(admin_granted,0)=0 AND COALESCE(plex_owner,0)=0""")
+    # Plex-konton som tidigare gjorts till admin här: tillbaka till det Plex säger (bara ägaren är admin)
+    conn.execute("""UPDATE users SET is_admin=COALESCE(plex_owner,0), admin_granted=0
+                    WHERE COALESCE(auth,'plex')='plex' AND COALESCE(admin_granted,0)=1""")
     conn.commit()
 
 

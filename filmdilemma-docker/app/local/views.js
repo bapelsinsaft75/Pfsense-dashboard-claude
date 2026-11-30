@@ -783,44 +783,6 @@
           common.appendChild(lo);
         }
         if (common.childElementCount) li.appendChild(common);
-        if (u.type !== "local") {
-          var pacts = el("div", "adm-acts");
-          var pEdit = el("button", "btn small-btn primary", "Redigera"); pEdit.type = "button";
-          pEdit.addEventListener("click", function () {
-            var open = li.querySelector(".adm-edit");
-            if (open) { open.remove(); pEdit.textContent = "Redigera"; return; }
-            pEdit.textContent = "Stäng";
-            var box = el("div", "adm-edit");
-            box.appendChild(el("p", "small", "Namn, e-post och bibliotek kommer från Plex och ändras där. Önskningar går via Plex-watchlist och Seerr."));
-            var emsg = el("span", "msg"); emsg.setAttribute("role", "status");
-            if (u.plex_owner) {
-              box.appendChild(el("p", "small", "Det här är Plex-serverns ägare och är alltid administratör."));
-            } else if (u.id === data.me) {
-              box.appendChild(el("p", "small", "Du kan inte ta bort admin från ditt eget konto."));
-            } else {
-              var al = el("label", "adm-check adm-admin"); var chk = el("input"); chk.type = "checkbox"; chk.checked = !!u.is_admin;
-              al.appendChild(chk); al.appendChild(el("span", null, "Administratör: kan skapa, ändra och ta bort konton och ser alla bibliotek"));
-              box.appendChild(al);
-              var foot = el("div", "adm-foot");
-              var cancel = el("button", "btn small-btn", "Avbryt"); cancel.type = "button";
-              var save = el("button", "btn small-btn primary", "Spara"); save.type = "button";
-              var br = el("div", "adm-acts"); br.appendChild(cancel); br.appendChild(save);
-              foot.appendChild(emsg); foot.appendChild(br); box.appendChild(foot);
-              cancel.addEventListener("click", function () { box.remove(); pEdit.textContent = "Redigera"; });
-              save.addEventListener("click", async function () {
-                if (chk.checked && !u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
-                try {
-                  var d = await api("/api/local/admin/users/" + u.id, json("PATCH", { is_admin: chk.checked }));
-                  renderList(d.users);
-                  msg.className = "msg"; msg.textContent = "Ändringarna för " + u.name + " är sparade.";
-                } catch (err) { emsg.className = "msg error"; emsg.textContent = err.message; }
-              });
-            }
-            li.appendChild(box);
-          });
-          pacts.appendChild(pEdit);
-          li.appendChild(pacts);
-        }
         if (u.type === "local") {
           var acts = el("div", "adm-acts");
           var pw = el("button", "btn small-btn", "Nytt lösenord"); pw.type = "button";

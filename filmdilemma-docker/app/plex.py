@@ -106,9 +106,9 @@ async def login_with_token(user_token):
     owner = 1 if server.get("owned") else 0
     server_token = server.get("accessToken") or user_token
     conn = db.connect()
-    row = conn.execute("SELECT id, admin_granted FROM users WHERE plex_id=?", (u["id"],)).fetchone()
-    # Serverns ägare är alltid admin; andra Plex-konton kan göras till admin under Användare (admin_granted)
-    is_admin = 1 if owner or (row and row["admin_granted"]) else 0
+    row = conn.execute("SELECT id FROM users WHERE plex_id=?", (u["id"],)).fetchone()
+    # Plex-konton: bara serverns ägare är admin; övriga behörigheter styrs i Plex och Seerr
+    is_admin = owner
     name = u.get("username") or u.get("title") or u.get("email") or f"plex{u['id']}"
     now = int(time.time())
     if row:
