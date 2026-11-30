@@ -265,3 +265,20 @@
 .fd-local-root .adm-edit [hidden] { display: none !important; }
 .fd-local-root .adm-acts .btn { width: auto !important; }
 .fd-local-root .adm-note { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(255,200,0,.08); border: 1px solid rgba(255,200,0,.3); color: var(--text-2, #b3b0aa); }
+
+/* Anslutningar: grupper med två kort per rad */
+.fd-local-root .cx-group { margin-top: 22px; }
+.fd-local-root .cx-gtitle { margin: 0; font-family: 'Fraunces Display', Georgia, serif; font-weight: 600; font-size: 20px; }
+.fd-local-root .cx-gsub { margin: 2px 0 10px; }
+.fd-local-root .cx-group .cx-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 0; align-items: start; }
+.fd-local-root .cx-group .cx-card { display: flex; flex-direction: column; padding: 16px 18px; min-height: 132px; }
+.fd-local-root .cx-group .cx-top { flex-wrap: nowrap; justify-content: space-between; }
+.fd-local-root .cx-name h3 { margin: 0; font-family: 'Fraunces Display', Georgia, serif; font-weight: 600; font-size: 18px; }
+.fd-local-root .cx-group .cx-url { margin-top: 4px; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.fd-local-root .cx-foot { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 12px; }
+.fd-local-root .cx-group .cx-out { margin-top: 10px; padding-top: 10px; }
+.fd-local-root .cx-arr { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hairline, #2e2e36); }
+.fd-local-root .cx-arr > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--accent, #ffc800); }
+.fd-local-root .cx-arr[open] > summary { margin-bottom: 10px; }
+.fd-local-root .cx-arr .adm-grid { grid-template-columns: 1fr; }
+@media (max-width: 760px) { .fd-local-root .cx-group .cx-list { grid-template-columns: 1fr; } }

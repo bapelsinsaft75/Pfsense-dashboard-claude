@@ -890,11 +890,11 @@
   /* ---------- Anslutningar (bara administratören) ---------- */
   // Mapp (Root Folder) och kvalitetsprofil för önskningar från e-postkonton – hämtas från Radarr/Sonarr
   async function arrSettings(card, svc) {
-    var box = el("div", "cx-arr");
-    box.appendChild(el("h3", null, "Önskningar från e-postkonton"));
+    var box = el("details", "cx-arr");
+    box.appendChild(el("summary", null, "Mapp och kvalitetsprofil för önskningar"));
     var note = el("p", "small", "Hämtar mappar och profiler från " + svc.name + " …");
     box.appendChild(note);
-    card.appendChild(box);
+    card.insertBefore(box, card.querySelector(".cx-foot"));
     var o;
     try { o = await api("/api/local/admin/arr/" + svc.service); }
     catch (e) { note.className = "msg error"; note.textContent = e.message; return; }
@@ -936,30 +936,44 @@
     var all = el("button", "btn small-btn", "Testa alla"); all.type = "button";
     head.appendChild(all);
     root.appendChild(head);
-    root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr och qBittorrent med inställningarna i containern."));
-    var list = el("div", "cx-list");
-    root.appendChild(list);
+    root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr, Radarr, Sonarr och qBittorrent med inställningarna i containern."));
     var services = await api("/api/local/admin/connections");
     var runners = [];
+    // Grupper två och två: Plex + Seerr, Radarr + Sonarr, qBittorrent
+    var GROUPS = [["Plex och Seerr", "Bibliotek, inloggning och önskningar från Plex-konton", function (k) { return k === "plex" || k === "seerr"; }],
+                  ["Radarr och Sonarr", "Önskningar från e-postkonton – filmer via Radarr, serier via Sonarr", function (k) { return k === "radarr" || k === "sonarr"; }],
+                  ["qBittorrent", "Nedladdningsstatus på Requests (valfritt)", function (k) { return k.indexOf("qbittorrent") === 0; }]];
+    var grids = GROUPS.map(function (g) {
+      var sec = el("section", "cx-group");
+      sec.appendChild(el("h2", "cx-gtitle", g[0]));
+      sec.appendChild(el("p", "small cx-gsub", g[1]));
+      var grid = el("div", "cx-list"); sec.appendChild(grid); root.appendChild(sec);
+      return grid;
+    });
+    function gridFor(k) { for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i][2](k)) return grids[i]; return grids[grids.length - 1]; }
 
     services.forEach(function (svc) {
+      var list = gridFor(svc.service);
       var card = el("section", "cx-card");
       var top = el("div", "cx-top");
       var name = el("div", "cx-name");
-      name.appendChild(el("h2", null, svc.name + (svc.optional ? " (valfritt)" : "")));
-      name.appendChild(el("div", "small cx-url", svc.url || "Inte inställt"));
+      name.appendChild(el("h3", null, svc.name));
       top.appendChild(name);
       var badge = el("span", "cx-badge", svc.configured ? "Inte testad" : "Inte inställd");
       top.appendChild(badge);
+      card.appendChild(top);
+      card.appendChild(el("div", "small cx-url", svc.url || "Inte inställt"));
       var btn = el("button", "btn small-btn primary cx-btn", "Testa anslutning"); btn.type = "button";
       btn.disabled = !svc.configured;
-      top.appendChild(btn);
-      card.appendChild(top);
+      var cfoot = el("div", "cx-foot"); cfoot.appendChild(btn);
       var out = el("div", "cx-out"); out.setAttribute("role", "status"); out.setAttribute("aria-live", "polite");
       if (!svc.configured) {
-        out.appendChild(el("p", "small", "Fyll i " + svc.settings.join(", ") + " i containerns inställningar i Unraid och tryck Apply."));
+        var miss = (svc.missing && svc.missing.length) ? svc.missing : svc.settings;
+        out.appendChild(el("p", "small", "Containern saknar " + miss.join(" och ") + ". Fyll i " +
+          (miss.length > 1 ? "dem" : "den") + " i Unraid (fältets Key ska vara exakt det namnet) och tryck Apply."));
       }
       card.appendChild(out);
+      card.appendChild(cfoot);
       list.appendChild(card);
 
       async function run() {
