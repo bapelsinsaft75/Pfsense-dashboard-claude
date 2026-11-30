@@ -290,3 +290,6 @@
 .fd-local-root .cx-renform .btn { width: auto !important; }
 .fd-local-root .cx-renform { margin-top: 10px; }
 .fd-local-root .cx-renhint { flex-basis: 100%; }
+/* Mobilmenyn: Plex och senaste */
+#fd-mobile-plex { margin-bottom: 8px; }
+.fd-mobile-head { padding: 4px 2px 8px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--text-3, #8d8a85); }

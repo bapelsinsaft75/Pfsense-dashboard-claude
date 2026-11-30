@@ -108,7 +108,7 @@
     requestAnimationFrame(function () { cleanupQueued = false; cleanup(); });
   }
   new MutationObserver(function () {
-    patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); hideExtraLinks(); patchLogo(); addDilemmaScope();
+    patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileMenu(); hideExtraLinks(); patchLogo(); addDilemmaScope();
     addTvNav(); tvTexts(); addNavLink();
   })
     .observe(document.documentElement, { childList: true, subtree: true });
@@ -539,6 +539,58 @@
   var CONN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7H6a5 5 0 0 0 0 10h3"/><path d="M15 7h3a5 5 0 0 1 0 10h-3"/><path d="M8 12h8"/></svg>';
   var USERS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg>';
 
+  // Byt etikett men behåll ikonen: texten ligger direkt i länken (dator) eller i en <span> (mobil)
+  function setLabel(item, label) {
+    var done = false;
+    item.querySelectorAll("span, div").forEach(function (n) {
+      if (!done && !n.children.length && (n.textContent || "").trim()) { n.textContent = label; done = true; }
+    });
+    if (!done) {
+      Array.prototype.forEach.call(item.childNodes, function (n) { if (!done && n.nodeType === 3 && n.textContent.trim()) { n.textContent = label; done = true; } });
+    }
+    if (!done) item.appendChild(document.createTextNode(label));
+  }
+
+  // Mobilmenyn (rutnät med rutor): Plex och Senaste finns inte i menyraden på mobil, så de läggs in här
+  var CLOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+  var PLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>';
+  var MOBILE_HIDE = /^(get the app|chip in|tips:|sounds:|video tour|play & community)/i;
+  function patchMobileMenu() {
+    var profile = null;
+    document.querySelectorAll('.grid > a[href="/profile"]').forEach(function (a) { if (!profile && visible(a)) profile = a; });
+    if (!profile) return;
+    var grid = profile.parentElement, sheet = grid.parentElement;
+    if (!document.getElementById("fd-mobile-plex")) {
+      var wrap = document.createElement("div");
+      wrap.id = "fd-mobile-plex";
+      wrap.appendChild(el("div", { class: "fd-mobile-head", text: "Plex och senaste" }));
+      var g = document.createElement("div"); g.className = grid.className; wrap.appendChild(g);
+      [["/plex", "Plex-bibliotek", PLAY_ICON], ["/senaste/filmer", "Senaste filmer", CLOCK_ICON],
+       ["/senaste/serier", "Senaste serier", CLOCK_ICON], ["/senaste/svenska-filmer", "Svenska filmer", CLOCK_ICON],
+       ["/senaste/svenska-serier", "Svenska serier", CLOCK_ICON], ["/senaste/barnfilmer", "Barnfilmer", CLOCK_ICON],
+       ["/senaste/barnserier", "Barnserier", CLOCK_ICON]].forEach(function (t) {
+        var tile = profile.cloneNode(true);
+        tile.removeAttribute("id");
+        tile.setAttribute("href", t[0]);
+        var svg = tile.querySelector("svg");
+        if (svg) { var tmp = document.createElement("span"); tmp.innerHTML = t[2]; var ic = tmp.firstChild;
+                   ic.setAttribute("class", svg.getAttribute("class") || ""); svg.replaceWith(ic); }
+        setLabel(tile, t[1]);
+        tile.addEventListener("click", function (e) {
+          e.preventDefault(); e.stopPropagation();
+          inAppGo(t[0]);
+          var esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });
+          document.dispatchEvent(esc);
+        }, true);
+        g.appendChild(tile);
+      });
+      sheet.insertBefore(wrap, grid);
+    }
+    sheet.querySelectorAll("a, button").forEach(function (b) {
+      if (MOBILE_HIDE.test((b.textContent || "").trim().replace(/\s+/g, " "))) hide(b);
+    });
+  }
+
   function addMenuItem(profile, after, id, href, label, iconSvg) {
     var item = document.getElementById(id);
     if (item) return item;
@@ -553,9 +605,7 @@
       icon.setAttribute("class", svg.getAttribute("class") || "");
       svg.replaceWith(icon);
     }
-    // byt bara texten, behåll ikonen
-    Array.prototype.forEach.call(item.childNodes, function (n) { if (n.nodeType === 3 && n.textContent.trim()) n.textContent = label; });
-    if ((item.textContent || "").indexOf(label) === -1) item.appendChild(document.createTextNode(label));
+    setLabel(item, label);
     item.addEventListener("click", function (e) {
       e.preventDefault(); e.stopPropagation();
       document.body.click();   // stäng användarmenyn
