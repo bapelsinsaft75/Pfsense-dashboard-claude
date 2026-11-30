@@ -495,6 +495,7 @@
       el("a", { href: "/senaste/filmer", role: "menuitem", text: "Senaste filmer" }),
       el("a", { href: "/senaste/serier", role: "menuitem", text: "Senaste serier" }),
       el("a", { href: "/senaste/svenska-filmer", role: "menuitem", text: "Svenska filmer" }),
+      el("a", { href: "/senaste/svenska-serier", role: "menuitem", text: "Svenska serier" }),
       el("a", { href: "/senaste/barnfilmer", role: "menuitem", text: "Barnfilmer" }),
       el("a", { href: "/senaste/barnserier", role: "menuitem", text: "Barnserier" })
     ]);

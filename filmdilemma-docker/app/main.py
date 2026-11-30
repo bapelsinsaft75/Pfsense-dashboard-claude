@@ -1665,6 +1665,7 @@ LATEST_GROUPS = {   # menyval under Senaste som visar det senaste i vissa biblio
     "svenska-filmer": {"title": "Svenska filmer", "type": "movie", "match": r"svensk|swedish"},
     "barnfilmer": {"title": "Barnfilmer", "type": "movie", "match": r"barn|kids|children"},
     "barnserier": {"title": "Barnserier", "type": "show", "match": r"barn|kids|children"},
+    "svenska-serier": {"title": "Svenska serier", "type": "show", "match": r"svensk|swedish"},
 }
 
 

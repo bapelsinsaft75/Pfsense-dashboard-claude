@@ -341,13 +341,15 @@
   /* ---------- Senaste (från Plex) ---------- */
   async function latestView(root, kindParam) {
     root.classList.remove("fd-narrow");
-    var GROUPS = { "svenska-filmer": ["Svenska filmer", false], "barnfilmer": ["Barnfilmer", false], "barnserier": ["Barnserier", true] };
+    var GROUPS = { "svenska-filmer": ["Svenska filmer", false], "svenska-serier": ["Svenska serier", true],
+                   "barnfilmer": ["Barnfilmer", false], "barnserier": ["Barnserier", true] };
     var group = GROUPS[kindParam] ? kindParam : null;
     var episodes = group ? GROUPS[group][1] : /^serier|^avsnitt|^shows/.test(kindParam || "");
     var title = group ? GROUPS[group][0] : (episodes ? "Senaste serier" : "Senaste filmer");
     var tabs = el("nav", "libtabs"); tabs.setAttribute("aria-label", "Senaste");
     [["/senaste/filmer", "Senaste filmer", !group && !episodes], ["/senaste/serier", "Senaste serier", !group && episodes],
-     ["/senaste/svenska-filmer", "Svenska filmer", group === "svenska-filmer"], ["/senaste/barnfilmer", "Barnfilmer", group === "barnfilmer"],
+     ["/senaste/svenska-filmer", "Svenska filmer", group === "svenska-filmer"], ["/senaste/svenska-serier", "Svenska serier", group === "svenska-serier"],
+     ["/senaste/barnfilmer", "Barnfilmer", group === "barnfilmer"],
      ["/senaste/barnserier", "Barnserier", group === "barnserier"]].forEach(function (t) {
       var a = el("a", "tab" + (t[2] ? " active" : ""), t[1]); a.href = t[0];
       if (t[2]) a.setAttribute("aria-current", "page");
