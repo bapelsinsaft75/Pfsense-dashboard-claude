@@ -485,8 +485,8 @@ def test_routes_per_server_and_container(engine):
     s = engine.settings
     # mest specifika raden gäller, annars föräldern
     assert s.route("unraid_watch", "Tower|plex")["slack"] is True
-    assert s.route("unraid_watch", "Tower|immich") == {"banner": True, "slack": False, "emails": ["peter@exempel.se"]}
-    assert s.route("unraid_vm", "LillaNasen|Ubuntu") == {"banner": False, "slack": False, "emails": ["ida@exempel.se"]}
+    assert s.route("unraid_watch", "Tower|immich") == {"banner": True, "slack": False, "emails": ["peter@exempel.se"], "sms": []}
+    assert s.route("unraid_vm", "LillaNasen|Ubuntu") == {"banner": False, "slack": False, "emails": ["ida@exempel.se"], "sms": []}
     # en typ utan rader följer de äldre inställningarna
     assert s.route("gateway_down")["banner"] is True
     # larmen går till rätt mottagare
@@ -580,4 +580,33 @@ def test_unraid_problems_split(engine):
 def test_old_unraid_problem_choice_carries_over(engine):
     engine.settings.update({"routes": {"unraid_problem|Tower": {"banner": True, "slack": True, "emails": ["jag@exempel.se"]}}})
     for k in ("unraid_disk_error", "unraid_array", "unraid_disk_hot", "unraid_warn"):
-        assert engine.settings.route(k, "Tower") == {"banner": True, "slack": True, "emails": ["jag@exempel.se"]}
+        assert engine.settings.route(k, "Tower") == {"banner": True, "slack": True, "emails": ["jag@exempel.se"], "sms": []}
+
+
+def test_sms_numbers_and_alerts(engine, monkeypatch):
+    from app import sms as smsmod
+    assert smsmod.normalize_number("070-123 45 67") == "+46701234567"
+    assert smsmod.normalize_number("0046 70 1234567") == "+46701234567"
+    with pytest.raises(ValueError):
+        smsmod.normalize_number("12")
+    assert len(smsmod.short("x" * 300)) == 160
+    sent = []
+
+    class Resp:
+        status_code = 200
+        text = "{}"
+    monkeypatch.setattr(smsmod.httpx, "post", lambda url, data, auth, timeout: sent.append((url, data, auth)) or Resp())
+    s = engine.sms
+    s.user, s.password = "u123", "secret"
+    monkeypatch.setattr(s, "send_background", lambda text, to: s.send(text, to))
+    engine.settings.update({"sms_recipients": [{"number": "0701234567", "name": "Peter"}],
+                            "routes": {"vpn_down": {"banner": True, "slack": False, "emails": [], "sms": ["070 123 45 67"]}}})
+    assert engine.settings.get("sms_recipients") == [{"number": "+46701234567", "name": "Peter"}]
+    engine.alerts.raise_("ovpn:A", "critical", "vpn_down", "VPN-anslutningen A är nere", "nere")
+    assert sent[-1][0] == smsmod.API and sent[-1][1]["to"] == "+46701234567"
+    assert sent[-1][1]["message"].startswith("KRITISKT: VPN-anslutningen A är nere (") and sent[-1][2] == ("u123", "secret")
+    engine.alerts.resolve("ovpn:A", "uppe")
+    assert sent[-1][1]["message"].startswith("LÖST: VPN-anslutningen A är nere")
+    n = len(sent)
+    engine.alerts.raise_("gw:B", "critical", "gateway_down", "Gatewayen B är nere", "nere")
+    assert len(sent) == n  # inget SMS valt för gateway_down

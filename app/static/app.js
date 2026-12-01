@@ -582,8 +582,53 @@ $("s-recips").addEventListener("click", async (e) => {
 /* ── larmtabellen: banner, Slack och en kolumn per e-postadress ── */
 function mtxCols() {
   return [{ id: "banner", label: "Banner" }, { id: "slack", label: "Slack" },
-    ...recips.map((r) => ({ id: r.rid, label: r.name || (r.email ? r.email.split("@")[0] : "ny adress"), title: r.email || "Ny adress, fyll i under Aviseringar", mail: true }))];
+    ...recips.map((r) => ({ id: r.rid, label: r.name || (r.email ? r.email.split("@")[0] : "ny adress"), title: r.email || "Ny adress, fyll i under Aviseringar", mail: true })),
+    ...smsRecips.map((r) => ({ id: r.rid, label: "📱 " + (r.name || (r.number ? "…" + r.number.slice(-4) : "nytt nr")), title: `SMS till ${r.number || "nytt nummer, fyll i under Aviseringar"}`, mail: true }))];
 }
+/* ── SMS-mottagare (46elks) ── */
+let smsRecips = [], smsConfigured = false;
+function syncSms() {
+  $("s-smsrecips").querySelectorAll(".recip").forEach((row) => {
+    const r = smsRecips.find((x) => x.rid === row.dataset.rid);
+    if (r) { r.number = row.querySelector(".r-num").value.trim(); r.name = row.querySelector(".r-name").value.trim(); }
+  });
+}
+function renderSmsRecips() {
+  $("s-smsrecips").innerHTML = smsRecips.length ? smsRecips.map((r) => `<div class="recip" data-rid="${r.rid}">
+      <div class="rtop"><input type="tel" class="r-num" value="${esc(r.number)}" placeholder="070-123 45 67" aria-label="Telefonnummer">
+        <input type="text" class="r-name" value="${esc(r.name || "")}" placeholder="Namn (valfritt)" aria-label="Namn">
+        <button type="button" class="btn" data-stest="${r.rid}" ${smsConfigured ? "" : "disabled"}>Testa</button>
+        <button type="button" class="btn" data-sdel="${r.rid}" aria-label="Ta bort nummer">Ta bort</button></div></div>`).join("")
+    : '<p class="muted">Inga telefonnummer. Lägg till ett för att få larm som SMS.</p>';
+}
+$("s-add-sms").addEventListener("click", () => {
+  syncSms();
+  const rid = "s" + nextRid++;
+  smsRecips.push({ rid, number: "", name: "" });
+  for (const row of mtxRows) if (row.critical) for (const k of [row.key, ...row.children.map((c) => c.key)]) mtxState[k].emails.add(rid);
+  renderSmsRecips();
+  const rows = $("s-smsrecips").querySelectorAll(".r-num"); rows[rows.length - 1].focus();
+});
+$("s-smsrecips").addEventListener("click", async (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  syncSms();
+  if (b.dataset.sdel) {
+    smsRecips = smsRecips.filter((r) => r.rid !== b.dataset.sdel);
+    for (const st of Object.values(mtxState)) st.emails.delete(b.dataset.sdel);
+    renderSmsRecips(); return;
+  }
+  if (b.dataset.stest) {
+    const to = (smsRecips.find((r) => r.rid === b.dataset.stest) || {}).number;
+    if (!to) return;
+    $("s-msg").textContent = `Skickar test-SMS till ${to} …`; $("s-msg").className = "formmsg";
+    try {
+      const r = await fetch("api/test-sms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail || r.status);
+      $("s-msg").textContent = `Test-SMS skickat till ${j.to}.`; $("s-msg").className = "formmsg ok";
+    } catch (err) { $("s-msg").textContent = err.message; $("s-msg").className = "formmsg err"; }
+  }
+});
 const mtxGet = (key, col) => { const st = mtxState[key]; return col === "banner" || col === "slack" ? st[col] : st.emails.has(col); };
 function mtxSet(key, col, on) {
   const st = mtxState[key];
@@ -675,16 +720,18 @@ $("s-mtx").addEventListener("click", async (e) => {
 function showTab(tab) {
   document.querySelectorAll(".stabs [data-tab]").forEach((x) => x.setAttribute("aria-selected", x.dataset.tab === tab));
   document.querySelectorAll(".spane").forEach((p) => { p.hidden = p.dataset.pane !== tab; });
-  if (tab === "alerts") { syncRecips(); renderMatrix(); }
+  if (tab === "alerts") { syncRecips(); syncSms(); renderMatrix(); }
 }
 function readRoutes() {
-  syncRecips();
+  syncRecips(); syncSms();
   const mail = Object.fromEntries(recips.filter((r) => r.email).map((r) => [r.rid, r.email]));
+  const tel = Object.fromEntries(smsRecips.filter((r) => r.number).map((r) => [r.rid, r.number]));
   const routes = {}, alertKindsOut = {}, channels = {};
   for (const row of mtxRows) {
     for (const k of [row, ...row.children]) {
       const st = mtxState[k.key];
-      routes[k.key] = { banner: st.banner, slack: st.slack, emails: [...st.emails].map((rid) => mail[rid]).filter(Boolean) };
+      routes[k.key] = { banner: st.banner, slack: st.slack, emails: [...st.emails].map((rid) => mail[rid]).filter(Boolean),
+        sms: [...st.emails].map((rid) => tel[rid]).filter(Boolean) };
     }
     const all = [row, ...row.children].map((k) => routes[k.key]);
     alertKindsOut[row.kind] = all.some((x) => x.banner);
@@ -692,7 +739,8 @@ function readRoutes() {
   }
   const recipients = recips.filter((r) => r.email || r.name).map((r) => ({ email: r.email, name: r.name,
     kinds: mtxRows.filter((row) => [row, ...row.children].some((k) => mtxState[k.key].emails.has(r.rid))).map((row) => row.kind), servers: null }));
-  return { routes, alert_kinds: alertKindsOut, channels, recipients };
+  const sms_recipients = smsRecips.filter((r) => r.number || r.name).map((r) => ({ number: r.number, name: r.name }));
+  return { routes, alert_kinds: alertKindsOut, channels, recipients, sms_recipients };
 }
 async function openSettings() {
   const dlg = $("settings");
@@ -714,13 +762,19 @@ async function openSettings() {
     serverList = [...(j.servers?.plex || []).map((n) => ({ name: n, type: "Plex" })), ...(j.servers?.unraid || []).map((n) => ({ name: n, type: "Unraid" })), ...(j.servers?.pihole || []).map((n) => ({ name: n, type: "Pi-hole" }))];
     recips = (st.recipients ? st.recipients.map((r) => ({ email: r.email, name: r.name || "" })) : j.email.to.map((email) => ({ email, name: "" })))
       .map((r) => ({ ...r, rid: newRid() }));
+    smsConfigured = !!(j.sms && j.sms.enabled);
+    smsRecips = (st.sms_recipients || []).map((r) => ({ ...r, rid: "s" + nextRid++ }));
     const ridOf = Object.fromEntries(recips.map((r) => [r.email.toLowerCase(), r.rid]));
+    smsRecips.forEach((r) => { ridOf["tel:" + r.number] = r.rid; });
     mtxRows = j.matrix || [];
     mtxState = {};
     for (const row of mtxRows) for (const k of [row, ...row.children]) {
-      mtxState[k.key] = { banner: !!k.route.banner, slack: !!k.route.slack, emails: new Set((k.route.emails || []).map((e) => ridOf[e.toLowerCase()]).filter(Boolean)) };
+      mtxState[k.key] = { banner: !!k.route.banner, slack: !!k.route.slack, emails: new Set([...(k.route.emails || []).map((e) => ridOf[e.toLowerCase()]), ...(k.route.sms || []).map((n) => ridOf["tel:" + n])].filter(Boolean)) };
     }
     renderRecips();
+    renderSmsRecips();
+    $("s-smsinfo").innerHTML = smsConfigured ? `SMS skickas via <b>46elks</b> med avsändaren <b>${esc(j.sms.from)}</b>.${j.sms.dry_run ? " <b>Testläge</b> (SMS_DRY_RUN): inga SMS skickas på riktigt." : ""}`
+      : "SMS är inte konfigurerat. Fyll i ELKS_API_USER och ELKS_API_PASSWORD (från 46elks.se → Konto) i Unraid-mallen. Numren lägger du till här.";
     renderMatrix();
     $("s-slack").innerHTML = j.slack.enabled ? "Larm skickas till Slack via webhooken i Unraid-mallen."
       : "Slack är inte konfigurerat. Fyll i SLACK_WEBHOOK_URL i Unraid-mallen.";
@@ -745,6 +799,7 @@ $("settings-form").addEventListener("submit", async (e) => {
     quiet_allow_critical: $("s-qcrit").checked,
     channels: rt.channels,
     recipients: rt.recipients,
+    sms_recipients: rt.sms_recipients,
     routes: rt.routes,
   };
   try {
@@ -774,7 +829,7 @@ $("alerts").addEventListener("click", async (e) => {
 
 /* ── rendering ── */
 function renderStatus(d) {
-  const names = { pfsense: "pfSense", vpn: "VPN", unifi: "UniFi", netflow: "NetFlow", syslog: "Syslog", geoip: "GeoIP", email: "E-post", slack: "Slack" };
+  const names = { pfsense: "pfSense", vpn: "VPN", unifi: "UniFi", netflow: "NetFlow", syslog: "Syslog", geoip: "GeoIP", email: "E-post", slack: "Slack", sms: "SMS" };
   const chips = [], problems = [];
   for (const [k, baseLabel] of Object.entries(names)) {
     const s = d.status[k] || {};
@@ -782,8 +837,8 @@ function renderStatus(d) {
     if (k === "vpn" && !s.enabled && !(d.status.pfsense || {}).ok) continue;
     const enabled = k === "geoip" ? true : s.enabled;
     let cls = "off", title = "Inte konfigurerat";
-    if (k === "slack" && !enabled) continue;
-    if ((k === "email" || k === "slack") && enabled && !s.ok && !s.error) { cls = "ok"; title = "Konfigurerat"; }
+    if ((k === "slack" || k === "sms") && !enabled) continue;
+    if ((k === "email" || k === "slack" || k === "sms") && enabled && !s.ok && !s.error) { cls = "ok"; title = "Konfigurerat"; }
     else if (enabled && s.ok) { cls = "ok"; title = (s.detail ? s.detail + " · " : "") + (s.last ? `Senast ${clock(s.last)}` : "OK"); }
     else if (k === "vpn" && !enabled) { cls = "off"; title = "Ingen OpenVPN-klient hittad i pfSense"; }
     else if (enabled && s.error) { cls = "err"; title = s.error; if (k !== "vpn") problems.push([label, s.error]); }

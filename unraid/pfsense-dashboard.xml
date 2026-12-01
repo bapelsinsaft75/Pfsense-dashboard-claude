@@ -37,6 +37,9 @@
   <Config Name="E-post: avsändare" Target="MAIL_FROM" Default="" Mode="" Description="Tomt = samma som SMTP-användare." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 
   <Config Name="Slack: webhook-adress" Target="SLACK_WEBHOOK_URL" Default="" Mode="" Description="Incoming Webhook från Slack, börjar med https://hooks.slack.com/services/..." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="SMS: 46elks API-användare" Target="ELKS_API_USER" Default="" Mode="" Description="Från 46elks.se → Konto (börjar med u). Lämna tomt om du inte vill ha SMS." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="SMS: 46elks API-lösenord" Target="ELKS_API_PASSWORD" Default="" Mode="" Description="Från 46elks.se → Konto." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="SMS: avsändare" Target="SMS_FROM" Default="Natverket" Mode="" Description="Högst 11 tecken a–z och 0–9 (utan å, ä, ö), eller ett telefonnummer i formatet +46…" Type="Variable" Display="advanced" Required="false" Mask="false">Natverket</Config>
   <Config Name="Dashboardens adress" Target="PUBLIC_URL" Default="http://192.168.2.30:8080" Mode="" Description="Används för länkar i Slack och e-post." Type="Variable" Display="advanced" Required="false" Mask="false">http://192.168.2.30:8080</Config>
 
   <Config Name="Unraid 1: adress" Target="UNRAID_URL" Default="" Mode="" Description="T.ex. http://192.168.2.10. Kräver Settings → Docker → Host access to custom networks." Type="Variable" Display="always" Required="false" Mask="false"></Config>

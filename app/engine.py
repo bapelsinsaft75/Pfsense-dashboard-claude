@@ -14,6 +14,7 @@ from .config import Config, is_public
 from .geoip import GeoIP
 from .history import RECENT_SLOT, History
 from .pihole import PiHole
+from .sms import Sms
 from .unraid import problems as unraid_problems
 from .mailer import Mailer
 from .netflow import Flow, FlowParser
@@ -90,7 +91,8 @@ class Engine:
                              for i, p in enumerate(cfg.plex_servers)]
         self.pihole = (PiHole(cfg.pihole_name, cfg.pihole_url, cfg.pihole_password, cfg.pihole_verify_ssl)
                        if cfg.pihole_url else None)
-        self.alerts = Alerts(self.history, self.mailer, self.settings, self.slack)
+        self.sms = Sms(cfg)
+        self.alerts = Alerts(self.history, self.mailer, self.settings, self.slack, self.sms)
         self.gateways: dict[str, dict] = {}
         self.gw_hist: dict[str, deque] = {}  # gateway -> (tid, fördröjning ms, jitter ms, förlust %, wan ned, wan upp)
         self.pf_system: dict = {}
@@ -139,6 +141,7 @@ class Engine:
             "geoip": self.geo.status,
             "email": self.mailer.status,
             "slack": self.slack.status,
+            "sms": self.sms.status,
         }
         self.raw: dict[str, list] = {}
 

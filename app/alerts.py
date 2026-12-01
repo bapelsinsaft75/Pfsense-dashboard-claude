@@ -74,14 +74,33 @@ def _when(ts: float) -> str:
 
 
 class Alerts:
-    def __init__(self, history: History, mailer: Mailer, settings: Settings, slack: Slack | None = None) -> None:
+    def __init__(self, history: History, mailer: Mailer, settings: Settings, slack: Slack | None = None,
+                 sms=None) -> None:
         self.h = history
         self.mailer = mailer
         self.slack = slack
+        self.sms = sms
+        self._last_sms: dict[str, float] = {}
+        self._sms_sent: dict[str, list[str]] = {}  # larmnyckel → nummer som fick SMS (för ”Löst”)
         self.settings = settings
         self._last_mail: dict[str, float] = {}
         self._last_slack: dict[str, float] = {}
         self.quiet_queue: list[tuple] = []  # (händelse, nivå, titel, text, tid, typ)
+
+    def sms_for(self, kind: str, source: str | None = None) -> list[str]:
+        if not self.sms or not self.sms.configured:
+            return []
+        return list(self.settings.route(kind, source).get("sms") or [])
+
+    def _send_sms(self, key: str, text: str, to: list[str], force: bool = False) -> bool:
+        if not to:
+            return False
+        now = time.time()
+        if not force and now - self._last_sms.get(key, 0) < MAIL_COOLDOWN:
+            return False
+        self._last_sms[key] = now
+        self.sms.send_background(text, to)
+        return True
 
     def recipients_for(self, kind: str, level: str, source: str | None = None) -> list[str]:
         """Vilka e-postadresser som ska få ett larm av den här typen (och från den här servern)."""
@@ -103,7 +122,7 @@ class Alerts:
             return False
         items, self.quiet_queue = self.quiet_queue, []
         route = self.settings.route("quiet_digest")
-        if not (route["banner"] or route["slack"] or route["emails"]):
+        if not (route["banner"] or route["slack"] or route["emails"] or route.get("sms")):
             return False
         ids = [i[8] for i in items if len(i) > 8 and i[8]]
         if not ids:
@@ -141,6 +160,17 @@ class Alerts:
                 self.slack.send_background("resolved" if not d["still"] else "warning", d["subject"],
                                            "\n".join([d["head"], *("• " + x for x in d["lines"][:25]), d["status"], f"_{d['footer']}_"]),
                                            _when(now))
+                sent = True
+        if route.get("sms") and self.sms and self.sms.configured:
+            for number in route["sms"]:
+                subset = [r for r in rows if number in self.sms_for(r["kind"], r["source"])]
+                if not subset:
+                    continue
+                d = digest_text(subset, now, qs, qe)
+                n = len(d["lines"])
+                end = "Allt är uppe nu." if not d["still"] else "Fortfarande nere: " + ", ".join(d["still"])
+                period = d["head"].replace(" hände följande:", "")
+                self.sms.send_background(f"Tysta tiden: {n} {'händelse' if n == 1 else 'händelser'} {period[0].lower() + period[1:]}. {end}", [number])
                 sent = True
         if route["banner"]:
             d = digest_text(rows, now, qs, qe)
@@ -188,7 +218,7 @@ class Alerts:
         """Skapa ett larm, eller uppdatera det om samma larm redan är aktivt. Avstängda larmtyper ignoreras."""
         route = self.settings.route(kind, source)
         banner = route["banner"]
-        if not (banner or route["slack"] or route["emails"]):
+        if not (banner or route["slack"] or route["emails"] or route.get("sms")):
             return None  # helt avstängd larmtyp
         now = now or time.time()
         with self.h.lock:
@@ -209,11 +239,14 @@ class Alerts:
                 self.h.db.commit()
         log.info("Larm (%s): %s – %s", level, title, message)
         to = self.recipients_for(kind, level, source)
+        sms_to = self.sms_for(kind, source)
         if self._quiet_blocks(level):
             # sparas till sammanfattningen när den tysta tiden är slut
             self.quiet_queue.append(("raised", level, title, message, now, kind, source, key, alert_id))
-            if to or self._should_slack(kind, level, source):
+            if to or sms_to or self._should_slack(kind, level, source):
                 return alert_id
+        if sms_to and self._send_sms(key, f"{LEVEL_LABEL.get(level, level).upper()}: {title} ({_hm(now)})", sms_to):
+            self._sms_sent[key] = sms_to
         if to:
             body = f"{LEVEL_LABEL.get(level, level)}: {title}\n\n{message}\n\nTid: {_when(now)}\n"
             if self.slack and self.slack.dashboard_url:
@@ -250,6 +283,9 @@ class Alerts:
                 self._post_slack(key + ":resolved", "resolved", f"Löst: {title}",
                                  f"{message or 'Problemet är inte längre aktivt.'} Varade i cirka {mins} minuter.",
                                  f"{_when(created)} – {_when(now)}", force=True)
+            sms_to = self._sms_sent.pop(key, None)
+            if sms_to and level == "critical" and not self._quiet_blocks(level):
+                self._send_sms(key + ":resolved", f"LÖST: {title} (efter {mins} min, {_hm(now)})", sms_to, force=True)
             if emailed and level == "critical":
                 body = (f"Löst: {title}\n\n{message or 'Problemet är inte längre aktivt.'}\n\n"
                         f"Varade i cirka {mins} minuter ({_when(created)} – {_when(now)}).\n")

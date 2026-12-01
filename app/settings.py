@@ -5,6 +5,7 @@ Värden från miljövariabler används som standard; det som sparas från webbsi
 from __future__ import annotations
 
 import copy
+from .sms import normalize_number
 import datetime as dt
 import json
 import logging
@@ -98,6 +99,8 @@ SCHEMA = {
     "routes": ("routes", None, None),
     # sparade profiler: namn, utseende och val på sidan
     "profiles": ("profiles", None, None),
+    # SMS-mottagare (46elks): [{"number": "+4670…", "name": "Peter"}]
+    "sms_recipients": ("sms_recipients", None, None),
 }
 
 
@@ -128,6 +131,7 @@ class Settings:
             "channels": {},
             "routes": {},
             "profiles": [],
+            "sms_recipients": [],
         }
         self.mail_to: list[str] = [a.strip() for a in (cfg.mail_to or "").split(",") if a.strip()]
         self.path = os.path.join(cfg.data_dir, "settings.json") if persist else None
@@ -176,7 +180,9 @@ class Settings:
             for n in range(len(parts), -1, -1):
                 key = ROUTE_SEP.join([k, *parts[:n]])
                 if key in routes:
-                    return copy.deepcopy(routes[key])
+                    r = copy.deepcopy(routes[key])
+                    r.setdefault("sms", [])
+                    return r
         own = kind in (self.saved.get("alert_kinds") or {}) or kind in (self.saved.get("channels") or {})
         return self._legacy_route(kind if own or kind not in KIND_ALIAS else KIND_ALIAS[kind], parts[0] if parts else None)
 
@@ -186,7 +192,7 @@ class Settings:
             on = bool(self.get("quiet_digest"))
             rec = self.get("recipients")
             emails = [r["email"] for r in rec] if rec is not None else list(self.mail_to)
-            return {"banner": False, "slack": on, "emails": emails if on else []}
+            return {"banner": False, "slack": on, "emails": emails if on else [], "sms": []}
         if kind == "unraid_problem":  # den gamla, sammanslagna typen
             saved_ch = (self.saved.get("channels") or {}).get(kind)
             on = (self.saved.get("alert_kinds") or {}).get(kind, False)
@@ -194,7 +200,7 @@ class Settings:
             rec = self.get("recipients")
             emails = ([r["email"] for r in rec if kind in r.get("kinds", []) and (server is None or r.get("servers") is None or server in r["servers"])]
                       if rec is not None else (list(self.mail_to) if on else [])) if ch.get("email") else []
-            return {"banner": bool(on), "slack": bool(ch.get("slack")), "emails": emails}
+            return {"banner": bool(on), "slack": bool(ch.get("slack")), "emails": emails, "sms": []}
         ch = self.get("channels").get(kind) or {"email": True, "slack": bool(self.get("slack_warnings"))}
         emails: list[str] = []
         if ch.get("email", True):
@@ -205,7 +211,7 @@ class Settings:
             else:
                 emails = [r["email"] for r in rec if kind in r["kinds"]
                           and (server is None or r.get("servers") is None or server in r["servers"])]
-        return {"banner": self.kind_enabled(kind), "slack": bool(ch.get("slack", True)), "emails": emails}
+        return {"banner": self.kind_enabled(kind), "slack": bool(ch.get("slack", True)), "emails": emails, "sms": []}
 
     def kind_enabled(self, kind: str) -> bool:
         return bool(self.get("alert_kinds").get(kind, True))
@@ -319,8 +325,14 @@ class Settings:
                         if k.split(ROUTE_SEP)[0] not in VALID_KINDS or not isinstance(v, dict):
                             continue
                         emails = [str(e).strip() for e in (v.get("emails") or []) if EMAIL_RE.fullmatch(str(e).strip())]
+                        sms = []
+                        for n in v.get("sms") or []:
+                            try:
+                                sms.append(normalize_number(n))
+                            except ValueError:
+                                continue
                         val[k] = {"banner": bool(v.get("banner")), "slack": bool(v.get("slack")),
-                                  "emails": sorted(set(emails), key=str.lower)}
+                                  "emails": sorted(set(emails), key=str.lower), "sms": sorted(set(sms))}
                 elif typ == "profiles":
                     if not isinstance(raw, list) or len(raw) > 30:
                         raise ValueError("Högst 30 profiler.")
@@ -338,6 +350,16 @@ class Settings:
                                  if k in PROFILE_KEYS and v is not None}
                         val.append({"id": pid, "name": name, "layout": layout, "prefs": prefs,
                                     "updated": int(pr.get("updated") or 0)})
+                elif typ == "sms_recipients":
+                    if not isinstance(raw, list) or len(raw) > 20:
+                        raise ValueError("Högst 20 telefonnummer.")
+                    val, seen = [], set()
+                    for r in raw:
+                        num = normalize_number((r or {}).get("number", ""))
+                        if num in seen:
+                            raise ValueError(f"{num} finns redan")
+                        seen.add(num)
+                        val.append({"number": num, "name": str((r or {}).get("name") or "").strip()[:40]})
                 elif typ == "watch":
                     if not isinstance(raw, dict):
                         raise ValueError

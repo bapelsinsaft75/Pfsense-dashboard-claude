@@ -544,6 +544,7 @@ async def get_settings():
     return {"settings": engine.settings.all(), "email": {"enabled": engine.mailer.configured, "to": engine.mailer.to,
                                                          "host": engine.mailer.host},
             "slack": {"enabled": engine.slack.enabled},
+            "sms": {"enabled": engine.sms.configured, "from": engine.sms.sender, "dry_run": engine.sms.dry_run},
             "servers": {"plex": [p.name for p in engine.plex_servers],
                         "pihole": [engine.pihole.name] if engine.pihole else [],
                         "unraid": [u.status.get("name") or u.url for u in engine.unraids]},
@@ -562,6 +563,21 @@ async def put_settings(values: dict = Body(...)):
         await asyncio.to_thread(engine.history.flush)
         await asyncio.to_thread(engine.history.compact, result["retention_days"])
     return {"settings": result}
+
+
+@app.post("/api/test-sms")
+async def test_sms(body: dict = Body(...)):
+    engine: Engine = app.state.engine
+    from .sms import normalize_number
+    try:
+        to = normalize_number(body.get("to") or "")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    try:
+        await asyncio.to_thread(engine.sms.send, "Test från nätverksdashboarden: SMS-larmen fungerar.", [to])
+    except RuntimeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"ok": True, "to": to}
 
 
 @app.post("/api/test-email")

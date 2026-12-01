@@ -238,7 +238,7 @@
     <div class="spane" data-pane="notify" hidden>
       <fieldset>
         <legend>Tysta tider</legend>
-        <label class="check"><input type="checkbox" id="s-quiet"> Skicka inga mejl eller Slack-meddelanden under tysta tider</label>
+        <label class="check"><input type="checkbox" id="s-quiet"> Skicka inga mejl, SMS eller Slack-meddelanden under tysta tider</label>
         <div class="inline"><span>Från</span><span class="tpick" id="s-qstart"></span><span>till</span><span class="tpick" id="s-qend"></span><span class="muted">(svensk tid)</span></div>
         <div class="days" id="s-qdays" role="group" aria-label="Veckodagar"></div>
         <p class="hint">Tiden gäller från startdagen, så 22:00–07:00 på fredag gäller natten mot lördag. Larmen syns fortfarande i bannern och under Händelser.</p>
@@ -251,6 +251,13 @@
         <p class="hint">Vilka larm varje adress får väljer du under Larm, där varje adress har en egen kolumn.</p>
         <div class="recips" id="s-recips"></div>
         <div class="actions"><button type="button" class="btn" id="s-add-recip">+ Lägg till mottagare</button></div>
+      </fieldset>
+      <fieldset>
+        <legend>SMS via 46elks</legend>
+        <div class="mailbox" id="s-smsinfo"></div>
+        <p class="hint">Vilka larm varje nummer får väljer du under Larm, där varje nummer har en egen kolumn (📱). SMS:en är korta, t.ex. ”KRITISKT: Tower svarar inte (03:12)” och ”LÖST: … ”, och följer tysta tider som e-post och Slack.</p>
+        <div class="recips" id="s-smsrecips"></div>
+        <div class="actions"><button type="button" class="btn" id="s-add-sms">+ Lägg till telefonnummer</button></div>
       </fieldset>
       <fieldset>
         <legend>Slack</legend>

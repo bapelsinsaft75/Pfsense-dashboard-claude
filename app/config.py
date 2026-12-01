@@ -119,6 +119,11 @@ class Config:
         self.smtp_token = env("SMTP_TOKEN", "") or ""
         self.mail_from = env("MAIL_FROM", "") or ""
         self.mail_to = env("MAIL_TO", "") or ""
+        # SMS via 46elks: API-användare och lösenord från 46elks.se → Konto
+        self.elks_user = env("ELKS_API_USER", "") or ""
+        self.elks_password = env("ELKS_API_PASSWORD", "") or ""
+        self.sms_from = env("SMS_FROM", "Natverket") or "Natverket"
+        self.sms_dry_run = env_bool("SMS_DRY_RUN", False)
         self.mail_subject_prefix = env("MAIL_SUBJECT_PREFIX", "[Nätverket hemma]") or ""
 
         # Slack (Incoming Webhook)
