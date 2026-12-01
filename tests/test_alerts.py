@@ -610,3 +610,32 @@ def test_sms_numbers_and_alerts(engine, monkeypatch):
     n = len(sent)
     engine.alerts.raise_("gw:B", "critical", "gateway_down", "Gatewayen B är nere", "nere")
     assert len(sent) == n  # inget SMS valt för gateway_down
+
+
+def test_sms_via_own_service(monkeypatch, tmp_path):
+    from app import sms as smsmod
+    from app.config import Config
+    monkeypatch.setenv("SMS_URL", "http://192.168.2.20:8080/")
+    monkeypatch.setenv("SMS_TOKEN", "tok")
+    s = smsmod.Sms(Config())
+    assert s.configured and s.backend == "service" and s.sender == ""
+    calls = []
+
+    class Resp:
+        def __init__(self, code, body):
+            self.status_code, self._b, self.text = code, body, str(body)
+
+        def json(self):
+            return self._b
+    replies = [Resp(200, {"results": [{"to": "+46701234567", "ok": True}]}),
+               Resp(207, {"results": [{"to": "+46701234567", "ok": True}, {"to": "+46731112233", "ok": False, "error": "fel nummer"}]}),
+               Resp(401, {"error": "Ogiltig API-token"})]
+    monkeypatch.setattr(smsmod.httpx, "post", lambda url, json, headers, timeout: calls.append((url, json, headers)) or replies.pop(0))
+    s.send("KRITISKT: Tower svarar inte (03:12)", ["+46701234567"])
+    assert calls[0][0] == "http://192.168.2.20:8080/api/send"
+    assert calls[0][1] == {"to": ["+46701234567"], "message": "KRITISKT: Tower svarar inte (03:12)"}
+    assert calls[0][2] == {"Authorization": "Bearer tok"} and s.status["ok"]
+    with pytest.raises(RuntimeError, match="fel nummer"):
+        s.send("x", ["+46701234567", "+46731112233"])
+    with pytest.raises(RuntimeError, match="SMS_TOKEN"):
+        s.send("x", ["+46701234567"])

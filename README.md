@@ -145,9 +145,14 @@ Fungerar även med andra SMTP-tjänster: ändra `SMTP_HOST` och `SMTP_PORT`.
 Kritiska larm skickas alltid, och ett nytt meddelande när de är lösta. Varningar skickas också som standard;
 det stängs av under *Inställningar*. Webhook-adressen fungerar som ett lösenord: den som har den kan skriva i kanalen.
 
-## 4b. SMS via 46elks (valfritt)
+## 4b. SMS (valfritt)
 
-Skapa ett konto på [46elks.se](https://46elks.se) och fyll i `ELKS_API_USER` och `ELKS_API_PASSWORD` (finns under
+**Via din egen SMS-tjänst** (sms-tjanst): fyll i `SMS_URL` (t.ex. `http://192.168.2.x:8080`) och `SMS_TOKEN`
+(samma som `API_TOKEN` i tjänstens `.env`). Larmen skickas då med `POST /api/send`, syns i tjänstens historik
+och följer dess avsändarlista, dagsgräns och testläge (`DRY_RUN`). `SMS_FROM` väljer avsändare ur tjänstens
+lista – tomt ger tjänstens standardavsändare.
+
+**Direkt via 46elks**: skapa ett konto på [46elks.se](https://46elks.se) och fyll i `ELKS_API_USER` och `ELKS_API_PASSWORD` (finns under
 *Konto*) i Unraid-mallen. Lägg sedan till telefonnummer under *Inställningar → Aviseringar → SMS via 46elks* och
 välj i larmtabellen (*Larm*) vilka larm varje nummer ska få – varje nummer har en egen kolumn (📱). SMS:en är
 korta, t.ex. ”KRITISKT: Tower svarar inte (03:12)” och ”LÖST: Tower svarar inte (efter 7 min, 03:19)”, och följer
@@ -240,7 +245,8 @@ slå på *Settings → Docker → Host access to custom networks* (Docker måste
 | `UNRAID2_URL`, `UNRAID2_API_KEY`, `UNRAID2_NAME` | `http://192.168.2.11`, …, `Tower` | Nästa Unraid-server (upp till `UNRAID4_...`) |
 | `PLEX1_NAME`, `PLEX1_URL`, `PLEX1_TOKEN` | `Peters Plex`, `http://192.168.2.56:32400` | Plex-server 1 (upp till `PLEX4_...`) |
 | `PLEX_VERIFY_SSL` | `false` | `false` för Plex egna certifikat |
-| `ELKS_API_USER`, `ELKS_API_PASSWORD`, `SMS_FROM` | –, –, `Natverket` | SMS-larm via 46elks |
+| `SMS_URL`, `SMS_TOKEN` | –, – | SMS-larm via din SMS-tjänst (går före 46elks-nycklarna) |
+| `ELKS_API_USER`, `ELKS_API_PASSWORD`, `SMS_FROM` | –, –, – | SMS-larm direkt via 46elks; avsändare (standard `Natverket`) |
 | `WAN_DOWN_MBIT`, `WAN_UP_MBIT` | `0`, `0` | Internetlinjens hastighet för Överblick (0 = okänd) |
 | `PIHOLE_URL`, `PIHOLE_PASSWORD`, `PIHOLE_NAME` | –, –, `Pi-hole` | Pi-hole v6 och dess app-lösenord |
 | `PIHOLE_VERIFY_SSL`, `PIHOLE_POLL_SECONDS` | `false`, `10` | Certifikatkontroll och hur ofta Pi-hole läses av |

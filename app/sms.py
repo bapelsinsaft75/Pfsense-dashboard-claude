@@ -1,4 +1,9 @@
-"""SMS via 46elks (https://46elks.se): POST https://api.46elks.com/a1/sms med API-användare och lösenord."""
+"""SMS-larm. Två sätt:
+
+* via en egen SMS-tjänst (sms-tjanst): POST {SMS_URL}/api/send med Authorization: Bearer {SMS_TOKEN}.
+  Tjänsten skickar via 46elks, sparar historik och har egen avsändarlista och dagsgräns.
+* direkt till 46elks (https://46elks.se): POST https://api.46elks.com/a1/sms med API-användare och lösenord.
+"""
 from __future__ import annotations
 
 import logging
@@ -35,25 +40,78 @@ def short(text: str, limit: int = 160) -> str:
 
 class Sms:
     def __init__(self, cfg: Config) -> None:
+        self.url = cfg.sms_url
+        self.token = cfg.sms_token
         self.user = cfg.elks_user
         self.password = cfg.elks_password
-        # avsändare: högst 11 tecken a–z/0–9, eller ett telefonnummer
-        sender = re.sub(r"[^A-Za-z0-9]", "", cfg.sms_from or "") if not str(cfg.sms_from or "").startswith("+") else cfg.sms_from
-        self.sender = (sender or "Natverket")[:11] if not str(sender).startswith("+") else sender
+        self.via_service = bool(self.url and self.token)
+        raw = (cfg.sms_from or "").strip()
+        if self.via_service:
+            # tjänsten har en egen lista över avsändare; tomt = dess standardavsändare
+            self.sender = raw
+        else:
+            # 46elks: högst 11 tecken a–z/0–9, eller ett telefonnummer
+            self.sender = raw if raw.startswith("+") else (re.sub(r"[^A-Za-z0-9]", "", raw) or "Natverket")[:11]
         self.dry_run = cfg.sms_dry_run
         self.status = {"enabled": self.configured, "ok": False, "error": None, "last": None}
         self._lock = threading.Lock()
 
     @property
     def configured(self) -> bool:
-        return bool(self.user and self.password)
+        return self.via_service or bool(self.user and self.password)
+
+    @property
+    def backend(self) -> str:
+        return "service" if self.via_service else "46elks" if self.configured else "none"
+
+    def health(self) -> dict:
+        """För inställningssidan: svarar SMS-tjänsten, och är den i testläge?"""
+        if not self.via_service:
+            return {"ok": self.configured, "dry_run": self.dry_run}
+        try:
+            r = httpx.get(f"{self.url}/health", timeout=4)
+            j = r.json() if r.status_code < 400 else {}
+            return {"ok": r.status_code < 400, "dry_run": bool(j.get("dry_run")),
+                    "error": None if r.status_code < 400 else f"svarade {r.status_code}"}
+        except (httpx.HTTPError, ValueError) as exc:
+            return {"ok": False, "dry_run": None, "error": f"svarar inte ({exc.__class__.__name__})"}
+
+    def _send_service(self, msg: str, to: list[str]) -> None:
+        body = {"to": to, "message": msg}
+        if self.sender:
+            body["from"] = self.sender
+        try:
+            r = httpx.post(f"{self.url}/api/send", json=body, headers={"Authorization": f"Bearer {self.token}"}, timeout=30)
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Kan inte nå SMS-tjänsten på {self.url} ({exc.__class__.__name__}).") from exc
+        try:
+            j = r.json()
+        except ValueError:
+            j = {}
+        if r.status_code == 401:
+            raise RuntimeError("SMS-tjänsten nekade åtkomst – kontrollera SMS_TOKEN (API_TOKEN i SMS-tjänstens .env).")
+        if r.status_code == 207:
+            bad = [f"{x.get('to')}: {x.get('error')}" for x in j.get("results", []) if not x.get("ok")]
+            raise RuntimeError("Några SMS gick inte iväg: " + "; ".join(bad))
+        if r.status_code >= 400:
+            raise RuntimeError(f"SMS-tjänsten svarade {r.status_code}: {j.get('error') or r.text[:150]}")
 
     def send(self, text: str, to: list[str]) -> None:
         if not self.configured:
-            raise RuntimeError("SMS är inte konfigurerat (ELKS_API_USER och ELKS_API_PASSWORD krävs).")
+            raise RuntimeError("SMS är inte konfigurerat (SMS_URL och SMS_TOKEN, eller ELKS_API_USER och ELKS_API_PASSWORD).")
         if not to:
             raise RuntimeError("Det finns inget telefonnummer. Lägg till ett under Inställningar → Aviseringar.")
         msg = short(text)
+        if self.via_service:
+            with self._lock:
+                try:
+                    self._send_service(msg, to)
+                except RuntimeError as exc:
+                    self.status.update(ok=False, error=str(exc))
+                    raise
+            self.status.update(ok=True, error=None, last=time.time())
+            log.info("Skickade SMS via SMS-tjänsten till %d nummer: %s", len(to), msg)
+            return
         errors = []
         with self._lock:
             for number in to:

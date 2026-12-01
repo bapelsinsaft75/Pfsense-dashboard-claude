@@ -122,7 +122,10 @@ class Config:
         # SMS via 46elks: API-användare och lösenord från 46elks.se → Konto
         self.elks_user = env("ELKS_API_USER", "") or ""
         self.elks_password = env("ELKS_API_PASSWORD", "") or ""
-        self.sms_from = env("SMS_FROM", "Natverket") or "Natverket"
+        self.sms_from = env("SMS_FROM", "") or ""
+        # eller via en egen SMS-tjänst (sms-tjanst): adress och API_TOKEN – då behövs inga 46elks-nycklar här
+        self.sms_url = (env("SMS_URL", "") or "").rstrip("/")
+        self.sms_token = env("SMS_TOKEN", "") or ""
         self.sms_dry_run = env_bool("SMS_DRY_RUN", False)
         self.mail_subject_prefix = env("MAIL_SUBJECT_PREFIX", "[Nätverket hemma]") or ""
 

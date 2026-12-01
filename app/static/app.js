@@ -773,8 +773,14 @@ async function openSettings() {
     }
     renderRecips();
     renderSmsRecips();
-    $("s-smsinfo").innerHTML = smsConfigured ? `SMS skickas via <b>46elks</b> med avsändaren <b>${esc(j.sms.from)}</b>.${j.sms.dry_run ? " <b>Testläge</b> (SMS_DRY_RUN): inga SMS skickas på riktigt." : ""}`
-      : "SMS är inte konfigurerat. Fyll i ELKS_API_USER och ELKS_API_PASSWORD (från 46elks.se → Konto) i Unraid-mallen. Numren lägger du till här.";
+    const sh = (j.sms && j.sms.health) || {};
+    $("s-smsinfo").innerHTML = !smsConfigured
+      ? "SMS är inte konfigurerat. Fyll i SMS_URL och SMS_TOKEN (din SMS-tjänst) – eller ELKS_API_USER och ELKS_API_PASSWORD för att skicka direkt via 46elks – i Unraid-mallen. Numren lägger du till här."
+      : j.sms.backend === "service"
+        ? `SMS skickas via <b>din SMS-tjänst</b> (${esc(j.sms.url)}) med ${j.sms.from ? `avsändaren <b>${esc(j.sms.from)}</b>` : "tjänstens <b>standardavsändare</b>"}. `
+          + (sh.ok ? `Tjänsten svarar${sh.dry_run ? " – <b>testläge</b> (DRY_RUN=true i tjänsten): inga SMS skickas på riktigt." : "."}` : `<b style="color:var(--err)">Tjänsten ${esc(sh.error || "svarar inte")}.</b>`)
+          + " Utskicken syns i tjänstens historik."
+        : `SMS skickas direkt via <b>46elks</b> med avsändaren <b>${esc(j.sms.from)}</b>.${j.sms.dry_run ? " <b>Testläge</b> (SMS_DRY_RUN): inga SMS skickas på riktigt." : ""}`;
     renderMatrix();
     $("s-slack").innerHTML = j.slack.enabled ? "Larm skickas till Slack via webhooken i Unraid-mallen."
       : "Slack är inte konfigurerat. Fyll i SLACK_WEBHOOK_URL i Unraid-mallen.";
