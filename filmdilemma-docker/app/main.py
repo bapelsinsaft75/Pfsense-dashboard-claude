@@ -101,6 +101,10 @@ def merged_params(request, body=None):
 # ------------------------------------------------------------------ frontend
 
 BRAND_REPLACEMENTS = [
+    # Laddningsskärmen på film-/seriesidan: serier (id över TV_OFFSET) får "Loading tv-show details..."
+    ('{message:(0,H.t)("Loading movie details...")}',
+     '{message:(+((window.location.pathname.match(/\\/movies\\/(\\d+)/)||[])[1]||0)>1e9'
+     '?"Loading tv-show details...":(0,H.t)("Loading movie details..."))}'),
     # Sökrutan i sidhuvudet (dator och mobil) söker både filmer och serier
     ('placeholder:(0,je.t)("Search movies..."),className:"w-full py-2.5', 'placeholder:"Search movie or tv-show...",className:"w-full py-2.5'),
     ('placeholder:(0,je.t)("Search movies..."),className:"w-full py-3', 'placeholder:"Search movie or tv-show...",className:"w-full py-3'),
