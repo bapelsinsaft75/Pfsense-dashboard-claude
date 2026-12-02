@@ -433,11 +433,29 @@
 
     var scope = new URLSearchParams(location.search).get("scope");
 
+    var visa = new URLSearchParams(location.search).get("visa");   // pagaende | klara
+    var filterNav = el("nav", "libtabs rq-filter"); filterNav.setAttribute("aria-label", "Filtrera");
+    root.insertBefore(filterNav, note);
+
     function render(data) {
       list.innerHTML = "";
       note.textContent = data.note || "";
-      empty.hidden = data.items.length > 0;
-      data.items.forEach(function (it) {
+      filterNav.innerHTML = "";
+      [["", "Alla", data.items.length],
+       ["pagaende", "Pågående", data.items.filter(function (i) { return !i.done && !i.failed; }).length],
+       ["klara", "Klara", data.items.filter(function (i) { return i.done; }).length]].forEach(function (o) {
+        var t = el("a", "tab" + ((visa || "") === o[0] ? " active" : ""), o[1] + " " + o[2]);
+        var q = new URLSearchParams(location.search); if (o[0]) q.set("visa", o[0]); else q.delete("visa");
+        t.href = "/requests" + (q.toString() ? "?" + q.toString() : "");
+        t.addEventListener("click", function (e) { e.preventDefault(); visa = o[0] || null; history.replaceState({}, "", t.href); render(data); });
+        filterNav.appendChild(t);
+      });
+      var items = data.items.filter(function (i) {
+        return visa === "klara" ? i.done : visa === "pagaende" ? (!i.done && !i.failed) : true;
+      });
+      empty.hidden = items.length > 0;
+      if (!items.length && data.items.length) { empty.hidden = false; empty.textContent = visa === "klara" ? "Inga klara önskningar än." : "Inget pågår just nu."; }
+      items.forEach(function (it) {
         var li = el("li", "rq-item");
         var img = el("img", "rq-poster");
         img.src = it.poster_url || "/favicon.svg?v=4"; img.alt = ""; img.loading = "lazy";
@@ -490,7 +508,7 @@
         scopeNav.innerHTML = "";
         [["all", "Alla"], ["mine", "Mina"]].forEach(function (o) {
           var t = el("a", "tab" + (o[0] === data.scope ? " active" : ""), o[1]);
-          t.href = "/requests?scope=" + o[0];
+          t.href = "/requests?scope=" + o[0] + (visa ? "&visa=" + visa : "");
           if (o[0] === data.scope) t.setAttribute("aria-current", "page");
           scopeNav.appendChild(t);
         });

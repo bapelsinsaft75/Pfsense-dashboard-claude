@@ -531,6 +531,10 @@ async def build(user_row, scope="mine"):
             "deletable": bool(user_row["is_admin"]) or (r["user_id"] == user_row["id"] and
                                                          (r["backend"] not in ("radarr", "sonarr") or r["status"] == "failed")),
         })
+    for it in items:
+        st = it.get("stages") or []
+        it["failed"] = any(s.get("state") == "failed" for s in st)
+        it["done"] = bool(st) and not it["failed"] and st[-1].get("state") == "done"
     items.sort(key=lambda i: str(i.get("created_at") or ""), reverse=True)
     data = {"items": items, "note": note, "backend": config.request_backend(),
             "flow": "arr" if accounts.is_local(user_row) and not user_row["is_admin"] else "plex",

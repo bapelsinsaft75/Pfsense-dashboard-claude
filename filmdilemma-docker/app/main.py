@@ -1031,9 +1031,46 @@ async def movies_title_search(request):
 @route("/api/v1/movies/random", methods=("GET",))
 @route("/api/v1/movies/random/", methods=("GET",))
 async def movies_random(request):
-    row = db.connect().execute(
-        "SELECT * FROM movies WHERE vote_count >= 300 ORDER BY RANDOM() LIMIT 1").fetchone()
-    return ok(movie_card(row, UserState(uid(request))) if row else {})
+    """Slumpad film (eller serie med media=tv). Följer inställningarna i Random movie: betyg, år, genrer, uteslutna."""
+    q = request.query_params
+    media = "tv" if q.get("media") == "tv" else "movie"
+    try:
+        limit = max(1, min(20, int(q.get("limit") or 1)))
+    except ValueError:
+        limit = 1
+    where = ["COALESCE(media_type,'movie')=?", "vote_count >= ?", "poster_path IS NOT NULL"]
+    args = [media, 150 if media == "tv" else 300]
+
+    def num(name):
+        try:
+            return float(q.get(name)) if q.get(name) not in (None, "") else None
+        except ValueError:
+            return None
+    if num("min_rating") is not None:
+        where.append("vote_average >= ?"); args.append(num("min_rating"))
+    if num("max_rating") is not None and num("max_rating") < 10:
+        where.append("vote_average <= ?"); args.append(num("max_rating"))
+    if num("year_min") is not None:
+        where.append("year >= ?"); args.append(int(num("year_min")))
+    if num("year_max") is not None:
+        where.append("year <= ?"); args.append(int(num("year_max")))
+    genres = [g.strip() for g in (q.get("genres") or "").split(",") if g.strip()]
+    if genres:
+        where.append("(" + " OR ".join("genres LIKE ?" for _ in genres) + ")")
+        args += [f'%"{g}"%' for g in genres]
+    for g in [g.strip() for g in (q.get("exclude_genres") or "").split(",") if g.strip()]:
+        where.append("genres NOT LIKE ?"); args.append(f'%"{g}"%')
+    ex = [int(x) for x in (q.get("exclude_ids") or "").split(",") if x.strip().isdigit()][:500]
+    if ex:
+        where.append("id NOT IN (%s)" % ",".join("?" * len(ex))); args += ex
+    conn = db.connect()
+    sql = f"SELECT * FROM movies WHERE {' AND '.join(where)} ORDER BY RANDOM() LIMIT ?"
+    rows = conn.execute(sql, args + [limit]).fetchall()
+    if not rows and (genres or ex):        # för snäva filter: släpp genrerna, behåll typen
+        rows = conn.execute("SELECT * FROM movies WHERE COALESCE(media_type,'movie')=? AND vote_count >= 100 "
+                            "ORDER BY RANDOM() LIMIT ?", (media, limit)).fetchall()
+    st = UserState(uid(request))
+    return ok([movie_card(r, st) for r in rows])
 
 
 @route("/api/v1/trending/widget-movies", methods=("GET",))
@@ -1649,6 +1686,32 @@ async def local_requests_view(request):
     return ok(await requests_view.build(u, request.query_params.get("scope", "mine")))
 
 
+@route("/api/local/requests/summary", methods=("GET",))
+async def local_requests_summary(request):
+    """Till menyn Requests: pågående (de tre senaste), antal och – för admin – antal för alla användare."""
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        mine = await requests_view.build(u, "mine")
+    except Exception as ex:  # noqa: BLE001
+        log.info("Requests-sammanfattning: %s", ex)
+        return ok({"pending": [], "pending_count": 0, "mine": 0, "done": 0, "all": None, "is_admin": bool(u["is_admin"])})
+    items = mine["items"]
+    pending = [i for i in items if not i.get("done") and not i.get("failed")]
+    all_count = None
+    if u["is_admin"]:
+        try:
+            all_count = len((await requests_view.build(u, "all"))["items"])
+        except Exception:  # noqa: BLE001
+            all_count = None
+    return ok({"pending": [{"title": i["title"], "year": i.get("year"), "summary": i.get("summary"),
+                            "progress": i.get("progress"), "url": i.get("url"), "media_type": i.get("media_type")}
+                           for i in pending[:3]],
+               "pending_count": len(pending), "mine": len(items), "done": sum(1 for i in items if i.get("done")),
+               "all": all_count, "is_admin": bool(u["is_admin"])})
+
+
 @route("/api/local/requests/{rid:int}", methods=("DELETE",))
 async def local_request_delete(request):
     u, e = require_user(request)
@@ -1687,6 +1750,26 @@ async def local_plex_sections(request):
     rows = db.connect().execute("SELECT * FROM plex_sections ORDER BY rowid").fetchall()
     return ok([{"key": r["key"], "title": r["title"], "type": r["type"], "count": r["item_count"]}
                for r in rows if r["key"] in keys])
+
+
+@route("/api/local/plex/new", methods=("GET",))
+async def local_plex_new(request):
+    """Antal titlar som lagts till i användarens bibliotek sedan 'since' (unix-tid), för "Senaste" i Plex-menyn."""
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        since = int(request.query_params.get("since") or 0)
+    except ValueError:
+        since = 0
+    if since <= 0:
+        since = int(time.time()) - 7 * 86400
+    keys = _user_section_keys(u)
+    if not keys:
+        return ok({"count": 0, "since": since})
+    n = db.connect().execute("SELECT COUNT(*) FROM plex_items WHERE added_at > ? AND section_key IN (%s)"
+                             % ",".join("?" * len(keys)), [since, *keys]).fetchone()[0]
+    return ok({"count": n, "since": since})
 
 
 @route("/api/local/plex/sections/{key}/items", methods=("GET",))

@@ -109,7 +109,7 @@
   }
   new MutationObserver(function () {
     patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileMenu(); hideExtraLinks(); patchLogo(); addDilemmaScope();
-    addTvNav(); tvTexts(); addNavLink();
+    addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen();
   })
     .observe(document.documentElement, { childList: true, subtree: true });
 
@@ -430,22 +430,153 @@
     }).catch(function () { sectionsLoading = false; });
   }
 
+  var LATEST = [["/senaste/filmer", "Senaste filmer"], ["/senaste/serier", "Senaste serier"],
+                ["/senaste/svenska-filmer", "Svenska filmer"], ["/senaste/svenska-serier", "Svenska serier"],
+                ["/senaste/barnfilmer", "Barnfilmer"], ["/senaste/barnserier", "Barnserier"]];
+  var plexNew = null;
+
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* privat läge */ } }
+
+  function loadPlexNew() {
+    var since = parseInt(lsGet("fd_latest_seen") || "0", 10) || 0;
+    api("/api/local/plex/new?since=" + since).then(function (r) {
+      if (r.ok) { plexNew = r.data.count; fillPlexMenu(); }
+    }).catch(function () {});
+  }
+  // Öppnar man Senaste räknas allt som setts: "nya" nollställs
+  function markLatestSeen() {
+    if (/^\/senaste(\/|$)/.test(location.pathname)) {
+      var now = Math.floor(Date.now() / 1000);
+      if (now - (parseInt(lsGet("fd_latest_seen") || "0", 10) || 0) > 60) { lsSet("fd_latest_seen", String(now)); plexNew = 0; fillPlexMenu(); }
+    }
+  }
+
   function fillPlexMenu() {
     var menu = document.getElementById("fd-plex-menu");
     if (!menu) return;
     menu.innerHTML = "";
+    var lib = el("div", { class: "fd-mega-col" }, [el("div", { class: "fd-mega-h", text: "Bibliotek" })]);
     if (!plexSections) {
-      menu.appendChild(el("span", { class: "fd-plex-empty", text: "Laddar …" }));
-      return;
+      lib.appendChild(el("span", { class: "fd-plex-empty", text: "Laddar …" }));
+    } else {
+      plexSections.forEach(function (s) {
+        lib.appendChild(el("a", { href: "/plex/" + encodeURIComponent(s.key), role: "menuitem" },
+          [el("span", { text: s.title }), el("span", { class: "fd-plex-count", text: String(s.count || 0) })]));
+      });
+      if (!plexSections.length) lib.appendChild(el("span", { class: "fd-plex-empty", text: "Inga bibliotek än" }));
+      lib.appendChild(el("a", { href: "/plex", role: "menuitem", class: "fd-plex-all fd-mega-all", text: "Alla bibliotek" }));
     }
-    plexSections.forEach(function (s) {
-      var a = el("a", { href: "/plex/" + encodeURIComponent(s.key), role: "menuitem" },
-        [el("span", { text: s.title }), el("span", { class: "fd-plex-count", text: String(s.count || 0) })]);
-      menu.appendChild(a);
+    var lh = el("div", { class: "fd-mega-h", text: "Senaste" });
+    if (plexNew) lh.appendChild(el("span", { class: "fd-new-badge", text: plexNew + (plexNew === 1 ? " ny" : " nya") }));
+    var lat = el("div", { class: "fd-mega-col" }, [lh]);
+    LATEST.forEach(function (t) { lat.appendChild(el("a", { href: t[0], role: "menuitem", text: t[1] })); });
+    menu.appendChild(el("div", { class: "fd-mega" }, [lib, lat]));
+  }
+
+  /* ---------- Requests i menyn: pågående (med nedladdningsstatus) och antal ---------- */
+  var reqSummary = null, reqLoadedAt = 0;
+  function loadRequests(force) {
+    if (!force && Date.now() - reqLoadedAt < 30000) return;
+    reqLoadedAt = Date.now();
+    api("/api/local/requests/summary").then(function (r) {
+      if (r.ok) { reqSummary = r.data; fillReqMenu(); }
+    }).catch(function () {});
+  }
+  function fillReqMenu() {
+    var badge = document.getElementById("fd-req-badge");
+    var menu = document.getElementById("fd-req-menu");
+    var d = reqSummary;
+    if (badge) { badge.textContent = d && d.pending_count ? String(d.pending_count) : ""; badge.hidden = !(d && d.pending_count); }
+    if (!menu) return;
+    menu.innerHTML = "";
+    if (!d) { menu.appendChild(el("span", { class: "fd-plex-empty", text: "Laddar …" })); return; }
+    if (d.pending.length) {
+      menu.appendChild(el("div", { class: "fd-mega-h", text: "Pågående" }));
+      d.pending.forEach(function (p) {
+        var pct = p.progress != null ? Math.round(p.progress) : null;
+        var st = pct != null ? "dl" : (/godk|väntar/i.test(p.summary || "") ? "wait" : "busy");
+        var pill = pct != null ? pct + " %" : (st === "wait" ? "Väntar" : "Pågår");
+        menu.appendChild(el("a", { href: p.url || "/requests", role: "menuitem", class: "fd-req-row" }, [
+          el("span", { class: "fd-req-txt" }, [el("span", { class: "fd-req-title", text: p.title + (p.year ? " (" + p.year + ")" : "") }),
+                                               el("span", { class: "fd-req-sub", text: p.summary || "" })]),
+          el("span", { class: "fd-req-pill fd-req-" + st, text: pill })]));
+      });
+      if (d.pending_count > d.pending.length) {
+        menu.appendChild(el("a", { href: "/requests?visa=pagaende&scope=mine", role: "menuitem", class: "fd-req-more",
+                                   text: "+ " + (d.pending_count - d.pending.length) + " till pågående" }));
+      }
+      menu.appendChild(el("div", { class: "fd-mega-sep" }));
+    }
+    menu.appendChild(el("a", { href: "/requests?scope=mine", role: "menuitem" },
+      [el("span", { text: "Mina requests" }), el("span", { class: "fd-plex-count", text: String(d.mine) })]));
+    menu.appendChild(el("a", { href: "/requests?scope=mine&visa=klara", role: "menuitem" },
+      [el("span", { text: "Klara – finns i Plex" }), el("span", { class: "fd-plex-count", text: String(d.done) })]));
+    var wish = el("a", { href: "#", role: "menuitem", text: "Önska film eller serie …" });
+    wish.addEventListener("click", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var h = wish.closest(".fd-plex-nav"); if (h) h.classList.remove("open");
+      openSearch();
+    }, true);
+    menu.appendChild(wish);
+    if (d.is_admin && d.all != null) {
+      menu.appendChild(el("div", { class: "fd-mega-sep" }));
+      menu.appendChild(el("a", { href: "/requests?scope=all", role: "menuitem" },
+        [el("span", { text: "Alla användares requests" }), el("span", { class: "fd-plex-count", text: String(d.all) })]));
+    }
+  }
+  // Sökrutan i sidhuvudet (förstoringsglaset)
+  function openSearch() {
+    var b = null;
+    document.querySelectorAll("header button, header a").forEach(function (x) {
+      if (!b && visible(x) && /search|sök/i.test((x.getAttribute("aria-label") || "") + " " + (x.getAttribute("title") || ""))) b = x;
     });
-    if (!plexSections.length) menu.appendChild(el("span", { class: "fd-plex-empty", text: "Inga bibliotek än" }));
-    menu.appendChild(el("a", { href: "/plex", role: "menuitem", class: "fd-plex-all", text: "Alla bibliotek" }));
-    menu.appendChild(el("a", { href: "/requests", role: "menuitem", text: "Requests" }));
+    if (b) b.click(); else inAppGo("/movies");
+  }
+
+  /* ---------- Randomizer: slumpad film, tv-serie eller lista ---------- */
+  function recent(kind, id) {
+    var k = "fd_rnd_" + kind, list = [];
+    try { list = JSON.parse(lsGet(k) || "[]"); } catch (e) { list = []; }
+    if (id != null) { list.unshift(id); list = list.slice(0, 40); lsSet(k, JSON.stringify(list)); }
+    return list;
+  }
+  var rndBusy = false;
+  async function randomGo(kind) {
+    if (rndBusy) return;
+    rndBusy = true;
+    document.documentElement.classList.add("fd-rnd-busy");
+    try {
+      if (kind === "list") {
+        var r = await api("/api/v1/lists/random/?limit=1&exclude_ids=" + recent("list").join(","));
+        var l = r.ok && Array.isArray(r.data) && r.data[0];
+        if (!l) { inAppGo("/lists"); return; }
+        recent("list", l.id);
+        var ps = lsGet("movies_page_size") || "24";
+        location.href = "/movies?list_id=" + l.id + "&year_min=1930&year_max=2030&min_rating=1&max_rating=10&sort_by=popularity&sort_order=desc&page=1&page_size=" + ps;
+        return;
+      }
+      var res = await api("/api/v1/movies/random/?limit=1&media=" + kind + "&exclude_ids=" + recent(kind).join(","));
+      var m = res.ok && Array.isArray(res.data) && res.data[0];
+      if (!m) { inAppGo(kind === "tv" ? "/tv-shows" : "/movies"); return; }
+      recent(kind, m.id);
+      location.href = "/movies/" + m.id;
+    } finally {
+      rndBusy = false;
+      document.documentElement.classList.remove("fd-rnd-busy");
+    }
+  }
+  // Originalets knappar Random movie och Random list ersätts av Randomizer
+  setInterval(function () { if (token() && !document.hidden) loadRequests(true); }, 60000);
+  function hideRandomButtons() {
+    document.querySelectorAll("header button, header a, header ~ * button").forEach(function (b) {
+      if (b.closest(".fd-plex-nav")) return;
+      var t = ((b.textContent || "") + "|" + (b.getAttribute("aria-label") || "")).trim();
+      if (/^(Random movie|Random list|Random settings)\b|Random movie settings/i.test(t)) {
+        var item = b.closest("[data-fit-item]") || b;
+        if (item.style.display !== "none") item.style.display = "none";
+      }
+    });
   }
 
   function inAppGo(href) {
@@ -487,46 +618,61 @@
       return li;
     }
 
-    // Plex med rullgardin
-    var plexLink = makeNavItem(lists, "fd-nav-plex", "/plex", "Plex");
-    plexLink.setAttribute("aria-haspopup", "true");
-    plexLink.setAttribute("aria-expanded", "false");
-    plexLink.appendChild(el("span", { class: "fd-plex-caret", "aria-hidden": "true", text: "▾" }));
-    var holder = el("span", { class: "fd-plex-nav" }, [plexLink, el("div", { id: "fd-plex-menu", class: "fd-plex-menu", role: "menu" })]);
-    var open = function () { holder.classList.add("open"); plexLink.setAttribute("aria-expanded", "true"); loadSections(); };
-    var close = function () { holder.classList.remove("open"); plexLink.setAttribute("aria-expanded", "false"); };
-    holder.addEventListener("mouseenter", open);
-    holder.addEventListener("mouseleave", close);
-    plexLink.addEventListener("focus", open);
-    holder.addEventListener("focusout", function (e) { if (!holder.contains(e.relatedTarget)) close(); });
-    holder.addEventListener("keydown", function (e) { if (e.key === "Escape") { close(); plexLink.focus(); } });
-
+    function dropdown(id, href, text, menuEl, onOpen, extra) {
+      var link = makeNavItem(lists, id, href, text);
+      if (extra) link.appendChild(extra);
+      link.setAttribute("aria-haspopup", "true");
+      link.setAttribute("aria-expanded", "false");
+      link.appendChild(el("span", { class: "fd-plex-caret", "aria-hidden": "true", text: "▾" }));
+      var h = el("span", { class: "fd-plex-nav" }, [link, menuEl]);
+      var open = function () { h.classList.add("open"); link.setAttribute("aria-expanded", "true"); if (onOpen) onOpen(); };
+      var close = function () { h.classList.remove("open"); link.setAttribute("aria-expanded", "false"); };
+      h.addEventListener("mouseenter", open);
+      h.addEventListener("mouseleave", close);
+      link.addEventListener("focus", open);
+      h.addEventListener("focusout", function (e) { if (!h.contains(e.relatedTarget)) close(); });
+      h.addEventListener("keydown", function (e) { if (e.key === "Escape") { close(); link.focus(); } });
+      return h;
+    }
     var parent = container.parentElement;
-    parent.insertBefore(wrap(holder), container.nextSibling);
+    var after = container;
+    function place(h) {
+      var w = wrap(h);
+      parent.insertBefore(w, after.nextSibling);
+      after = w;
+      return h;
+    }
+
+    // Requests (alla som kan önska, och admin)
+    var u = me();
+    if (u.auth_provider !== "local" || u.is_admin || u.can_request_movies || u.can_request_tv) {
+      var badge = el("span", { id: "fd-req-badge", class: "fd-req-badge", hidden: "" });
+      place(dropdown("fd-nav-requests", "/requests", "Requests",
+        el("div", { id: "fd-req-menu", class: "fd-plex-menu fd-req-menu", role: "menu" }),
+        function () { loadRequests(); }, badge));
+      fillReqMenu();
+      loadRequests(true);
+    }
+
+    // Plex: Bibliotek och Senaste i två kolumner
+    var holder = place(dropdown("fd-nav-plex", "/plex", "Plex",
+      el("div", { id: "fd-plex-menu", class: "fd-plex-menu fd-mega-menu", role: "menu" }),
+      function () { loadSections(); loadPlexNew(); }));
     holder.id = "fd-nav-wishes";   // markerar att menyn redan är tillagd
 
-    // Senaste med rullgardin: senaste filmer och senaste serier från Plex
-    var latestLink = makeNavItem(lists, "fd-nav-latest", "/senaste/filmer", "Senaste");
-    latestLink.setAttribute("aria-haspopup", "true");
-    latestLink.setAttribute("aria-expanded", "false");
-    latestLink.appendChild(el("span", { class: "fd-plex-caret", "aria-hidden": "true", text: "▾" }));
-    var latestMenu = el("div", { class: "fd-plex-menu", role: "menu" }, [
-      el("a", { href: "/senaste/filmer", role: "menuitem", text: "Senaste filmer" }),
-      el("a", { href: "/senaste/serier", role: "menuitem", text: "Senaste serier" }),
-      el("a", { href: "/senaste/svenska-filmer", role: "menuitem", text: "Svenska filmer" }),
-      el("a", { href: "/senaste/svenska-serier", role: "menuitem", text: "Svenska serier" }),
-      el("a", { href: "/senaste/barnfilmer", role: "menuitem", text: "Barnfilmer" }),
-      el("a", { href: "/senaste/barnserier", role: "menuitem", text: "Barnserier" })
-    ]);
-    var lholder = el("span", { class: "fd-plex-nav" }, [latestLink, latestMenu]);
-    var lopen = function () { lholder.classList.add("open"); latestLink.setAttribute("aria-expanded", "true"); };
-    var lclose = function () { lholder.classList.remove("open"); latestLink.setAttribute("aria-expanded", "false"); };
-    lholder.addEventListener("mouseenter", lopen);
-    lholder.addEventListener("mouseleave", lclose);
-    latestLink.addEventListener("focus", lopen);
-    lholder.addEventListener("focusout", function (e) { if (!lholder.contains(e.relatedTarget)) lclose(); });
-    lholder.addEventListener("keydown", function (e) { if (e.key === "Escape") { lclose(); latestLink.focus(); } });
-    parent.insertBefore(wrap(lholder), holder.parentElement === parent ? holder.nextSibling : holder.parentElement.nextSibling);
+    // Randomizer
+    var rmenu = el("div", { class: "fd-plex-menu", role: "menu" });
+    [["movie", "Random film"], ["tv", "Random tv-serie"], ["list", "Random lista"]].forEach(function (t) {
+      var a = el("a", { href: "#", role: "menuitem", "data-rnd": t[0], text: t[1] });
+      a.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        var h = a.closest(".fd-plex-nav"); if (h) h.classList.remove("open");
+        randomGo(t[0]);
+      }, true);
+      rmenu.appendChild(a);
+    });
+    place(dropdown("fd-nav-random", "#", "Randomizer", rmenu));
+    hideRandomButtons();
 
     // "Famous Fans" bygger på Film Dilemmas egen data och är tom här – dölj den för att få plats
     links.forEach(function (a) {
@@ -537,6 +683,7 @@
     });
     fillPlexMenu();
     loadSections();
+    loadPlexNew();
   }
 
   /* ---------- Användarmenyn: "Requests" under Profile, bort med det som inte rör TMDB/Plex ---------- */
@@ -585,12 +732,17 @@
     if (!document.getElementById("fd-mobile-plex")) {
       var wrap = document.createElement("div");
       wrap.id = "fd-mobile-plex";
-      wrap.appendChild(el("div", { class: "fd-mobile-head", text: "Plex och senaste" }));
+      wrap.appendChild(el("div", { class: "fd-mobile-head", text: "Requests, slump, Plex och senaste" }));
       var g = document.createElement("div"); g.className = grid.className; wrap.appendChild(g);
-      [["/plex", "Plex-bibliotek", PLAY_ICON], ["/senaste/filmer", "Senaste filmer", CLOCK_ICON],
+      var mu = me();
+      var tiles = [];
+      if (mu.auth_provider !== "local" || mu.is_admin || mu.can_request_movies || mu.can_request_tv) tiles.push(["/requests", "Requests", REQ_ICON]);
+      tiles.push(["#random-movie", "Random film", PLAY_ICON], ["#random-tv", "Random tv-serie", PLAY_ICON],
+                 ["#random-list", "Random lista", PLAY_ICON]);
+      tiles.concat([["/plex", "Plex-bibliotek", PLAY_ICON], ["/senaste/filmer", "Senaste filmer", CLOCK_ICON],
        ["/senaste/serier", "Senaste serier", CLOCK_ICON], ["/senaste/svenska-filmer", "Svenska filmer", CLOCK_ICON],
        ["/senaste/svenska-serier", "Svenska serier", CLOCK_ICON], ["/senaste/barnfilmer", "Barnfilmer", CLOCK_ICON],
-       ["/senaste/barnserier", "Barnserier", CLOCK_ICON]].forEach(function (t) {
+       ["/senaste/barnserier", "Barnserier", CLOCK_ICON]]).forEach(function (t) {
         var tile = profile.cloneNode(true);
         tile.removeAttribute("id");
         tile.setAttribute("href", t[0]);
@@ -600,7 +752,7 @@
         setLabel(tile, t[1]);
         tile.addEventListener("click", function (e) {
           e.preventDefault(); e.stopPropagation();
-          inAppGo(t[0]);
+          if (t[0].indexOf("#random-") === 0) randomGo(t[0].slice(8)); else inAppGo(t[0]);
           var esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });
           document.dispatchEvent(esc);
         }, true);
@@ -648,9 +800,6 @@
     last = addMenuItem(profile, last, "fd-menu-account", "/konto", "Konto och säkerhet", LOCK_ICON);
     // E-postkonton kan inte önska (Seerr och watchlist kräver ett Plex-konto)
     // (en admin med e-postkonto ser ändå allas önskningar)
-    if (u.auth_provider !== "local" || u.is_admin || u.can_request_movies || u.can_request_tv) {
-      last = addMenuItem(profile, last, "fd-menu-requests", "/requests", "Requests", REQ_ICON);
-    }
     // Adminsidorna går bara att använda hemifrån (ADMIN_NETWORKS) – visa dem bara där
     if (u.is_admin && u.admin_here !== false) {
       last = addMenuItem(profile, last, "fd-menu-users", "/anvandare", "Användare", USERS_ICON);
@@ -708,7 +857,7 @@
       var a = document.getElementById(d[0]);
       if (a) a.classList.toggle("fd-nav-active", p.indexOf(d[1]) === 0);
     });
-    [["fd-nav-plex", /^\/plex(\/|$)/], ["fd-nav-latest", /^\/senaste(\/|$)/]].forEach(function (d) {
+    [["fd-nav-plex", /^\/(plex|senaste)(\/|$)/], ["fd-nav-requests", /^\/requests(\/|$)/]].forEach(function (d) {
       var a = document.getElementById(d[0]);
       if (a) a.classList.toggle("fd-nav-active", d[1].test(p));
     });
