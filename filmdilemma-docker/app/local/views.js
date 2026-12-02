@@ -1028,13 +1028,14 @@
     var all = el("button", "btn small-btn", "Testa alla"); all.type = "button";
     head.appendChild(all);
     root.appendChild(head);
-    root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr, Radarr, Sonarr och qBittorrent med inställningarna i containern."));
+    root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr, Radarr, Sonarr, qBittorrent, TheTVDB och IMDb med inställningarna i containern."));
     var services = await api("/api/local/admin/connections");
     var runners = [];
     // Grupper två och två: Plex + Seerr, Radarr + Sonarr, qBittorrent
     var GROUPS = [["Plex och Seerr", "Bibliotek, inloggning och önskningar från Plex-konton", function (k) { return k === "plex" || k === "seerr"; }],
                   ["Radarr och Sonarr", "Önskningar från e-postkonton – filmer via Radarr, serier via Sonarr", function (k) { return k === "radarr" || k === "sonarr"; }],
-                  ["qBittorrent", "Nedladdningsstatus på Requests (valfritt)", function (k) { return k.indexOf("qbittorrent") === 0; }]];
+                  ["qBittorrent", "Nedladdningsstatus på Requests (valfritt)", function (k) { return k.indexOf("qbittorrent") === 0; }],
+                  ["TheTVDB och IMDb", "Fler förslag i Vad ska jag se? – serier från TheTVDB, betyg och topplistor från IMDb (valfritt)", function (k) { return k === "tvdb" || k === "imdb"; }]];
     var grids = GROUPS.map(function (g) {
       var sec = el("section", "cx-group");
       sec.appendChild(el("h2", "cx-gtitle", g[0]));
@@ -1087,7 +1088,9 @@
       btn.disabled = !svc.configured;
       var cfoot = el("div", "cx-foot"); cfoot.appendChild(btn);
       var out = el("div", "cx-out"); out.setAttribute("role", "status"); out.setAttribute("aria-live", "polite");
-      if (!svc.configured) {
+      if (!svc.configured && svc.off_note) {
+        out.appendChild(el("p", "small", svc.off_note));
+      } else if (!svc.configured) {
         var miss = (svc.missing && svc.missing.length) ? svc.missing : svc.settings;
         out.appendChild(el("p", "small", "Containern saknar " + miss.join(" och ") + ". Fyll i " +
           (miss.length > 1 ? "dem" : "den") + " i Unraid (fältets Key ska vara exakt det namnet) och tryck Apply."));

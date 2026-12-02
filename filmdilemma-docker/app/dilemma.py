@@ -8,7 +8,12 @@ Cookien fd_dilemma_scope väljer var den letar:
 """
 import random
 
-from . import db, imdb, tmdb_import
+import json
+import logging
+
+from . import db, imdb, tmdb_import, tvdb
+
+log = logging.getLogger("dilemma")
 from .serializers import UserState, movie_card
 
 # Känsla -> (genrer där minst en ska finnas, genrer som inte får finnas, nyckelord som ger extra poäng)
@@ -362,20 +367,77 @@ async def imdb_candidates(params, user_id, n, media="movie"):
     return out
 
 
-async def catalog_candidates(params, user_id, n, media="movie"):
-    """TMDB och IMDb tillsammans: varannan från vardera, utan dubbletter."""
-    ids, total = await tmdb_candidates(params, user_id, n, media)
+async def tvdb_candidates(params, user_id, n):
+    """Serier från TheTVDB (filter på land, språk, genre och poäng), översatta till TMDB och importerade."""
+    if not tvdb.configured() or not tmdb_import.configured() or params.get("anchor"):
+        return []
+    ids = await tvdb.series_candidates(params, n)
+    if not ids:
+        return []
+    conn = db.connect()
+    skip = {r[0] for r in conn.execute("SELECT tmdb_id FROM plex_library")}
+    if user_id:
+        skip |= {r[0] for r in conn.execute("SELECT movie_id FROM watched WHERE user_id=?", (user_id,))}
+    skip |= {int(x) for x in str(params.get("exclude") or "").split(",") if x.strip().isdigit()}
+    feeling = params.get("feeling") or "surprise"
+    avoid = set(FEELINGS_TV[feeling][1]) if feeling in FEELINGS_TV else set()
+    avoid |= set(NEVER)
+    out = []
+    t = tmdb_import.Tmdb()
     try:
-        extra = await imdb_candidates(params, user_id, n, media)
-    except Exception:  # noqa: BLE001 – IMDb är ett tillägg, TMDB räcker om något går fel
-        extra = []
-    out, a, b = [], list(ids), [i for i in extra if i not in ids]
-    while (a or b) and len(out) < n:
-        if a and (not b or random.random() < 0.5):
-            out.append(a.pop(0))
-        else:
-            out.append(b.pop(0))
-    return out, total + len(extra)
+        for tv_id in ids[:n * 3]:
+            if len(out) >= n:
+                break
+            tid, m = await tmdb_import.find_by_external(t, "tvdb", tv_id)
+            if not tid or m != "tv":
+                continue
+            mid = db.TV_OFFSET + tid
+            if mid in skip:
+                continue
+            if not conn.execute("SELECT 1 FROM movies WHERE id=?", (mid,)).fetchone():
+                await tmdb_import.import_tv_ids(t, [tid], conn)
+                conn.commit()
+            row = conn.execute("SELECT genres FROM movies WHERE id=?", (mid,)).fetchone()
+            if not row:
+                continue
+            try:
+                gs = set(json.loads(row["genres"] or "[]"))
+            except ValueError:
+                gs = set()
+            if gs & avoid:
+                continue
+            conn.execute("UPDATE movies SET tvdb_id=? WHERE id=? AND tvdb_id IS NULL", (tv_id, mid))
+            out.append(mid)
+        conn.commit()
+    finally:
+        await t.close()
+    return out
+
+
+async def catalog_candidates(params, user_id, n, media="movie"):
+    """TMDB, IMDb och (för serier) TheTVDB tillsammans: slumpvis blandade, utan dubbletter."""
+    ids, total = await tmdb_candidates(params, user_id, n, media)
+    lists = [list(ids)]
+    sources = [imdb_candidates(params, user_id, n, media)]
+    if media == "tv":
+        sources.append(tvdb_candidates(params, user_id, n))
+    for src in sources:
+        try:
+            extra = await src
+        except Exception as ex:  # noqa: BLE001 – tilläggskällor: TMDB räcker om något går fel
+            log.info("Förslagskälla misslyckades: %s", ex)
+            extra = []
+        lists.append(extra)
+        total += len(extra)
+    out = []
+    lists = [x for x in lists if x]
+    while lists and len(out) < n:
+        lst = random.choice(lists)
+        i = lst.pop(0)
+        if i not in out:
+            out.append(i)
+        lists = [x for x in lists if x]
+    return out, total
 
 
 async def finalists_any(params, user_id, scope, media="movie"):

@@ -245,7 +245,70 @@ async def test_arr(kind):
     return r
 
 
+async def test_tvdb():
+    from . import tvdb
+    r = _result("tvdb", tvdb.API, tvdb.configured())
+    if not r["configured"]:
+        r["message"] = "TheTVDB är inte inställt (TVDB_API_KEY, och TVDB_PIN för prenumerationsnycklar). Valfritt: ger fler serieförslag."
+        return r
+    try:
+        ms, n_genres, name = await tvdb.test()
+    except tvdb.TvdbError as ex:
+        r["message"] = str(ex)
+        r["hint"] = "Kontrollera TVDB_API_KEY (och TVDB_PIN) under thetvdb.com → Dashboard → Account → API Keys."
+        return r
+    except httpx.HTTPError as ex:
+        r["message"], r["hint"] = _explain(ex, tvdb.API)
+        return r
+    r["ms"] = ms
+    r["details"] += [f"{n_genres} genrer", f"Testserie: {name}" if name else "Inloggning ok"]
+    if tvdb.PIN:
+        r["details"].append("Med PIN (prenumeration)")
+    r["ok"] = True
+    r["message"] = "Anslutningen till TheTVDB fungerar. Serieförslag hämtas även därifrån."
+    return r
+
+
+async def test_imdb():
+    from . import imdb
+    st = imdb.status()
+    r = _result("imdb", imdb.BASE, st["enabled"])
+    if not st["enabled"]:
+        r["message"] = "IMDb-data är avstängt (IMDB=off)."
+        return r
+    t0 = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True) as c:
+            h = await c.head(f"{imdb.BASE}/title.ratings.tsv.gz")
+        r["ms"] = round((time.monotonic() - t0) * 1000)
+        reach = h.status_code == 200
+    except httpx.HTTPError as ex:
+        reach = False
+        r["hint"] = _explain(ex, imdb.BASE)[0]
+    fmt = lambda ts: time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else "aldrig"
+    r["details"] += [f"{st['titles']:,} titlar (minst {st['min_votes']} röster)".replace(",", " "),
+                     f"Titlar hämtade: {fmt(st['full_at'])}", f"Betyg uppdaterade: {fmt(st['ratings_at'])}"]
+    if st["running"]:
+        r["details"].append(f"Hämtar just nu: {st['step']}")
+    if st["error"]:
+        r["details"].append(f"Senaste fel: {st['error']}")
+    if not reach:
+        r["message"] = "datasets.imdbws.com nås inte från containern."
+        return r
+    if not st["titles"]:
+        r["ok"] = True
+        r["message"] = "IMDb nås. Datafilerna hämtas" + (" just nu." if st["running"] else " inom en timme efter start.")
+        return r
+    r["ok"] = True
+    r["message"] = "IMDb-data finns och uppdateras automatiskt."
+    return r
+
+
 def get_test(service):
+    if service == "tvdb":
+        return test_tvdb
+    if service == "imdb":
+        return test_imdb
     if service == "plex":
         return test_plex
     if service == "seerr":

@@ -23,7 +23,7 @@ from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, Plain
 from starlette.middleware import Middleware
 from starlette.routing import Route
 
-from . import accounts, arr, auth, config, conncheck, db, imdb, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
+from . import accounts, arr, auth, config, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -433,7 +433,7 @@ async def admin_users(request):
     return ok({"id": uid, "users": accounts.list_users()})
 
 
-_DEFAULT_NAMES = {"plex": "Plex", "seerr": "Seerr", "radarr": "Radarr", "sonarr": "Sonarr"}
+_DEFAULT_NAMES = {"plex": "Plex", "seerr": "Seerr", "radarr": "Radarr", "sonarr": "Sonarr", "tvdb": "TheTVDB", "imdb": "IMDb-data"}
 
 
 def _missing(*names):
@@ -451,6 +451,11 @@ async def admin_connections(request):
                 "configured": bool(config.PLEX_URL and config.PLEX_TOKEN), "settings": ["PLEX_URL", "PLEX_TOKEN"]},
                {"service": "seerr", "name": "Seerr", "url": config.SEERR_URL or None,
                 "configured": bool(config.SEERR_URL and config.SEERR_API_KEY), "settings": ["SEERR_URL", "SEERR_API_KEY"]},
+               {"service": "tvdb", "name": "TheTVDB", "url": tvdb.API, "configured": tvdb.configured(),
+                "optional": True, "settings": ["TVDB_API_KEY", "TVDB_PIN"]},
+               {"service": "imdb", "name": "IMDb-data", "url": imdb.BASE, "configured": imdb.ENABLED,
+                "optional": True, "settings": ["IMDB"],
+                "off_note": "Avstängt med IMDB=off. Ta bort raden eller sätt IMDB=on i Unraid och tryck Apply."},
                {"service": "radarr", "name": "Radarr", "url": config.RADARR_URL or None,
                 "configured": arr.configured("radarr"), "optional": True,
                 "settings": ["RADARR_URL", "RADARR_API_KEY"]},
@@ -462,7 +467,9 @@ async def admin_connections(request):
                     "optional": True, "settings": [f"{q['env']}_URL", f"{q['env']}_USERNAME", f"{q['env']}_PASSWORD"]}
                    for q in config.QBITTORRENTS])
     for row in rows:
-        need = row["settings"][:1] if row["service"].startswith("qbittorrent") else row["settings"][:2]
+        need = row["settings"][:1] if row["service"].startswith(("qbittorrent", "tvdb")) else row["settings"][:2]
+        if row["service"] == "imdb":
+            need = []
         row["missing"] = _missing(*need)
         row["default_name"] = row.get("default_name") or _DEFAULT_NAMES.get(row["service"], row["name"])
         row["name"] = (db.get_meta(f"{row['service']}_name") or "").strip() or row["default_name"]
@@ -477,7 +484,7 @@ async def admin_connection_name(request):
     if e:
         return e
     service = request.path_params["service"]
-    if service not in ("plex", "seerr", "radarr", "sonarr") and not any(q["id"] == service for q in config.QBITTORRENTS):
+    if service not in ("plex", "seerr", "radarr", "sonarr", "tvdb", "imdb") and not any(q["id"] == service for q in config.QBITTORRENTS):
         return err("Okänd anslutning.", 404)
     name = " ".join(str((await body_json(request)).get("name") or "").split())[:40]
     db.set_meta(f"{service}_name", name)
@@ -1462,6 +1469,7 @@ async def local_config(request):
         "import_progress": db.get_meta("import_progress"),
         "movie_count": db.connect().execute("SELECT COUNT(*) FROM movies").fetchone()[0],
         "plex_library_count": db.connect().execute("SELECT COUNT(*) FROM plex_library").fetchone()[0],
+        "tvdb": tvdb.configured(),
     })
 
 

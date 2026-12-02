@@ -50,4 +50,6 @@
   <Config Name="SONARR_QUALITY_PROFILE" Target="SONARR_QUALITY_PROFILE" Default="" Mode="" Description="Sonarr-kvalitetsprofil, namn eller id (tom = första profilen)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="IMDb-data" Target="IMDB" Default="on" Mode="" Description="on = hämta IMDb:s datafiler (betyg och förslag i Vad ska jag se?), off = av" Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
   <Config Name="IMDb: minsta antal röster" Target="IMDB_MIN_VOTES" Default="1000" Mode="" Description="Titlar med färre röster på IMDb sparas inte" Type="Variable" Display="advanced" Required="false" Mask="false">1000</Config>
+  <Config Name="TheTVDB API-nyckel" Target="TVDB_API_KEY" Default="" Mode="" Description="Valfritt: serieförslag från TheTVDB (thetvdb.com → Dashboard → Account → API Keys)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="TheTVDB PIN" Target="TVDB_PIN" Default="" Mode="" Description="Prenumerantens PIN (thetvdb.com → Dashboard → Account → Subscription). Krävs för personliga nycklar" Type="Variable" Display="always" Required="false" Mask="true"></Config>
 </Container>

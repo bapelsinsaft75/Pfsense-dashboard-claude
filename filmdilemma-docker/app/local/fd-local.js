@@ -129,7 +129,8 @@
     var group = el("div", { id: id, class: "fd-scope", role: "radiogroup", "aria-label": "Var ska den leta?" });
     group.appendChild(el("span", { class: "fd-scope-label", text: "Sök bland" }));
     SCOPES.forEach(function (o) {
-      var b = el("button", { type: "button", role: "radio", class: "fd-scope-opt", "aria-checked": String(o[0] === current), text: o[1] });
+      var label = o[0] === "tmdb" && cfg && cfg.tvdb ? "Bara TMDB/IMDb/TVDB" : o[1];
+      var b = el("button", { type: "button", role: "radio", class: "fd-scope-opt", "aria-checked": String(o[0] === current), text: label });
       if (o[0] === "plex" && cfg && !cfg.plex_library_count) { b.disabled = true; b.title = "Plex-biblioteket är inte synkat än"; }
       b.addEventListener("click", function () {
         setScope(o[0]);
