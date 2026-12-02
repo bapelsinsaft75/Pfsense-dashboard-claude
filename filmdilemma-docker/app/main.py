@@ -1720,21 +1720,115 @@ async def local_requests_summary(request):
                "all": all_count, "is_admin": bool(u["is_admin"])})
 
 
+async def _cancel_download(movie_row, others):
+    """Stoppar nedladdningen i Radarr/Sonarr om titeln inte redan finns i Plex och ingen annan väntar på den."""
+    if others:
+        return "Nedladdningen fortsätter – någon annan har också önskat titeln."
+    if db.connect().execute("SELECT 1 FROM plex_library WHERE tmdb_id=?", (movie_row["id"],)).fetchone():
+        return None     # redan i Plex: rör inget
+    try:
+        kind, arr_id = await arr.find_id(movie_row)
+        return await arr.cancel(kind, arr_id) if arr_id else None
+    except (arr.ArrError, httpx.HTTPError, ValueError) as ex:
+        log.info("Kunde inte stoppa nedladdningen: %s", ex)
+        return f"Kunde inte stoppa nedladdningen: {ex}"
+
+
+async def _delete_request(u, key):
+    """Tar bort en önskan. key = local-<id> eller seerr-<id>. Returnerar (ok, text)."""
+    conn = db.connect()
+    notes = []
+    if key.startswith("local-") and key[6:].isdigit():
+        r = conn.execute("SELECT * FROM requests WHERE id=?", (int(key[6:]),)).fetchone()
+        if not r:
+            return False, "Önskan finns inte."
+        if not u["is_admin"] and r["user_id"] != u["id"]:
+            return False, "Du kan bara ta bort dina egna önskningar."
+        movie = _movie_row(r["movie_id"])
+        owner = conn.execute("SELECT * FROM users WHERE id=?", (r["user_id"],)).fetchone()
+        others = conn.execute("SELECT COUNT(*) FROM requests WHERE movie_id=? AND id!=? AND status!='failed'",
+                              (r["movie_id"], r["id"])).fetchone()[0]
+        if movie and r["status"] != "failed":
+            if r["backend"] in ("radarr", "sonarr") or (config.request_backend() != "seerr" and r["status"] == "sent"):
+                n = await _cancel_download(movie, others)
+                if n:
+                    notes.append(n)
+            if r["status"] == "watchlist" or config.REQUEST_MODE == "watchlist":
+                try:
+                    if await plex.remove_from_watchlist(owner, movie):
+                        notes.append("Borttagen från Plex-watchlist")
+                except Exception as ex:  # noqa: BLE001
+                    log.info("Watchlist: %s", ex)
+        if r["backend"] in ("radarr", "sonarr") and r["status"] != "failed" and owner and accounts.is_local(owner) \
+                and not owner["is_admin"]:
+            # Veckogränsen: en borttagen önskan räknas ändå (annars kan man önska, ta bort och önska igen)
+            conn.execute("INSERT INTO removed_requests(user_id, created_at) VALUES(?,?)", (r["user_id"], r["created_at"]))
+        conn.execute("DELETE FROM requests WHERE id=?", (r["id"],))
+        conn.commit()
+        return True, " · ".join(notes) or "Önskan borttagen"
+    if key.startswith("seerr-") and key[6:].isdigit():
+        if config.request_backend() != "seerr":
+            return False, "Seerr är inte inställt."
+        q, all_q = await requests_view.seerr_request(u, key[6:])
+        if not q:
+            return False, "Önskan finns inte i Seerr."
+        if not u["is_admin"] and not q.get("_mine"):
+            return False, "Du kan bara ta bort dina egna önskningar."
+        media = q.get("media") or {}
+        mtype = "tv" if (q.get("type") or media.get("mediaType")) == "tv" else "movie"
+        lid = (db.TV_OFFSET if mtype == "tv" else 0) + int(media.get("tmdbId") or 0)
+        async with plex._lan_client() as c:
+            r = await c.delete(f"{config.SEERR_URL}/api/v1/request/{key[6:]}", headers=plex._seerr_headers())
+        if r.status_code not in (200, 204, 404):
+            return False, f"Seerr svarade {r.status_code} när önskan skulle tas bort."
+        # Den som önskade: ta bort från Plex-watchlist (annars skapar Seerr önskan igen) och lokala spår
+        who = q.get("requestedBy") or {}
+        owner = conn.execute("SELECT * FROM users WHERE plex_id=?", (who.get("plexId"),)).fetchone() \
+            if who.get("plexId") else None
+        movie = _movie_row(lid)
+        if movie:
+            others = [x for x in all_q or [] if str(x.get("id")) != key[6:]
+                      and ((x.get("media") or {}).get("tmdbId")) == media.get("tmdbId")
+                      and (x.get("type") or (x.get("media") or {}).get("mediaType")) == q.get("type")]
+            if media.get("status") in (2, 3) and q.get("status") == 2:   # godkänd och på väg
+                n = await _cancel_download(movie, others)
+                if n:
+                    notes.append(n)
+            if owner:
+                try:
+                    if await plex.remove_from_watchlist(owner, movie):
+                        notes.append("Borttagen från Plex-watchlist")
+                except Exception as ex:  # noqa: BLE001
+                    log.info("Watchlist: %s", ex)
+        if owner:
+            conn.execute("DELETE FROM requests WHERE user_id=? AND movie_id=?", (owner["id"], lid))
+            conn.commit()
+        return True, " · ".join(["Borttagen i Seerr", *notes])
+    return False, "Okänd önskan."
+
+
+@route("/api/local/requests/item/{key}", methods=("DELETE",))
+async def local_request_delete_item(request):
+    """Ta bort en önskan: användare sina egna, administratören vilken som helst."""
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        good, text = await _delete_request(u, request.path_params["key"])
+    except httpx.HTTPError as ex:
+        good, text = False, f"Kunde inte nå tjänsten: {ex}"
+    requests_view.invalidate()
+    return ok({"ok": True, "detail": text}) if good else err(text, 400)
+
+
 @route("/api/local/requests/{rid:int}", methods=("DELETE",))
 async def local_request_delete(request):
     u, e = require_user(request)
     if e:
         return e
-    conn = db.connect()
-    if u["is_admin"]:
-        conn.execute("DELETE FROM requests WHERE id=?", (request.path_params["rid"],))
-    else:
-        conn.execute("""DELETE FROM requests WHERE id=? AND user_id=?
-                        AND (COALESCE(backend,'') NOT IN ('radarr','sonarr') OR status='failed')""",
-                     (request.path_params["rid"], u["id"]))
+    good, text = await _delete_request(u, f"local-{request.path_params['rid']}")
     requests_view.invalidate()
-    conn.commit()
-    return ok()
+    return ok({"ok": True, "detail": text}) if good else err(text, 400)
 
 
 def _user_section_keys(u):

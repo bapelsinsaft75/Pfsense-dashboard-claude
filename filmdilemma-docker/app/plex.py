@@ -592,6 +592,24 @@ async def add_to_watchlist(user_row, movie_row):
         return "failed", f"Plex svarade {last} när titeln skulle läggas på watchlist."
 
 
+async def remove_from_watchlist(user_row, movie_row):
+    """Tar bort titeln från användarens Plex-watchlist (annars kan Seerr skapa önskan igen). True om det gick."""
+    token = user_row["plex_token"] if user_row and "plex_token" in user_row.keys() else None
+    if not token:
+        return False
+    is_tv = (movie_row["media_type"] or "movie") == "tv"
+    tmdb_id = movie_row["id"] - db.TV_OFFSET if is_tv else movie_row["id"]
+    async with _client() as c:
+        rk = await _discover_match(c, token, movie_row["title"], movie_row["year"], tmdb_id, is_tv)
+        if not rk:
+            return False
+        for base in (config.PLEX_DISCOVER_URL, config.PLEX_METADATA_URL):
+            r = await c.put(f"{base}/actions/removeFromWatchlist", params={"ratingKey": rk}, headers=_headers(token))
+            if r.status_code in (200, 204):
+                return True
+    return False
+
+
 # ---------- Seerr (seerr.dev, även Overseerr/Jellyseerr) ----------
 
 SEERR_REQUEST_STATUS = {1: "pending", 2: "sent", 3: "declined", 4: "failed", 5: "available"}

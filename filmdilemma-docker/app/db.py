@@ -184,6 +184,10 @@ CREATE TABLE IF NOT EXISTS requests (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, movie_id)
 );
+CREATE TABLE IF NOT EXISTS removed_requests (   -- borttagna önskningar från e-postkonton (räknas mot veckogränsen)
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tmdb_find (
     ext_key TEXT PRIMARY KEY,     -- t.ex. imdb:tt0133093 eller tvdb:81189
     tmdb_id INTEGER,

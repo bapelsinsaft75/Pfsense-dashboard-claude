@@ -313,8 +313,10 @@ def quota(user_row):
     if user_row["is_admin"]:
         limit = 0
     rows = db.connect().execute(
-        "SELECT CAST(strftime('%s', created_at) AS INTEGER) t FROM requests WHERE user_id=? AND status != 'failed' "
-        "AND created_at >= datetime('now', '-7 days') ORDER BY created_at", (user_row["id"],)).fetchall()
+        "SELECT t FROM (SELECT CAST(strftime('%s', created_at) AS INTEGER) t, created_at FROM requests WHERE user_id=? "
+        "AND status != 'failed' UNION ALL SELECT CAST(strftime('%s', created_at) AS INTEGER) t, created_at "
+        "FROM removed_requests WHERE user_id=?) WHERE created_at >= datetime('now', '-7 days') ORDER BY t",
+        (user_row["id"], user_row["id"])).fetchall()
     used = len(rows)
     if not limit:
         return {"limit": 0, "used": used, "left": None, "next_free": None}

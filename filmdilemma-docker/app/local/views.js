@@ -489,9 +489,25 @@
         var foot = el("div", "rq-foot");
         foot.appendChild(el("span", "rq-summary", it.summary));
         if (it.seerr_url) { var a = el("a", "rq-link", "Öppna i Seerr"); a.href = it.seerr_url; a.target = "_blank"; a.rel = "noopener"; foot.appendChild(a); }
-        if (it.source === "local" && (it.deletable != null ? it.deletable : (it.mine || data.is_admin))) {
-          var del = el("button", "btn small-btn", "Ta bort"); del.type = "button";
-          del.addEventListener("click", async function () { await api("/api/local/requests/" + it.local_id, { method: "DELETE" }); load(); });
+        if (it.deletable) {
+          var del = el("button", "btn small-btn rq-del", "Ta bort"); del.type = "button";
+          del.addEventListener("click", async function () {
+            var other = data.scope === "all" && !it.mine && it.requested_by ? " (önskad av " + it.requested_by + ")" : "";
+            var msg = "Ta bort önskan om " + it.title + other + "?\n\n" +
+              (it.done ? "Titeln finns redan i Plex och ligger kvar där – bara önskan tas bort."
+                       : "Pågår sökning eller nedladdning stoppas den, och titeln tas bort från Plex-watchlist.") +
+              (data.flow === "arr" && !data.is_admin ? "\n\nÖnskan räknas ändå mot din veckogräns." : "");
+            if (!confirm(msg)) return;
+            del.disabled = true; del.textContent = "Tar bort …";
+            try {
+              var r = await api("/api/local/requests/item/" + encodeURIComponent(it.id), { method: "DELETE" });
+              note.textContent = it.title + ": " + (r.detail || "borttagen");
+            } catch (e) {
+              del.disabled = false; del.textContent = "Ta bort";
+              alert(e.message); return;
+            }
+            load(true);
+          });
           foot.appendChild(del);
         }
         body.appendChild(foot);
@@ -500,8 +516,9 @@
       });
     }
 
-    async function load() {
-      note.textContent = "Hämtar status …";
+    async function load(keepNote) {
+      var kept = keepNote ? note.textContent : "";
+      if (!keepNote) note.textContent = "Hämtar status …";
       var data = await api("/api/local/requests/view?scope=" + encodeURIComponent(scope || "all"));
       if (data.is_admin) {
         scopeNav.hidden = false;
@@ -521,6 +538,7 @@
         empty.innerHTML = "Du har inga önskningar än. Öppna en film eller serie som inte finns i Plex och tryck på <b>Request movie</b> eller <b>Request show</b>.";
       }
       render(data);
+      if (kept) note.textContent = kept + (data.note ? " · " + data.note : "");
     }
     reload.addEventListener("click", function () { load().catch(function () {}); });
     await load();

@@ -486,6 +486,7 @@ async def build(user_row, scope="mine"):
                 "created_at": q.get("createdAt"), "stages": stages, "summary": summary, "progress": pct,
                 "download": dl,
                 "seasons": len(q.get("seasons") or []) or None, "mine": q.get("_mine", False),
+                "deletable": bool(user_row["is_admin"]) or bool(q.get("_mine")), "movie_id": lid,
             })
         # Lokala önskningar som Seerr inte (ännu) har: misslyckade och sådana som ligger på Plex-watchlist
         local_where = "((r.seerr_id IS NULL AND r.status IN ('failed','watchlist')) OR r.backend IN ('radarr','sonarr'))"
@@ -527,9 +528,7 @@ async def build(user_row, scope="mine"):
             "url": f"/movies/{r['movie_id']}", "seerr_url": None, "requested_by": r["username"],
             "created_at": r["created_at"], "stages": stages, "summary": summary, "progress": pct,
             "mine": r["user_id"] == user_row["id"], "via": arr.NAMES.get(r["backend"]),
-            # Önskningar som gått till Radarr/Sonarr räknas mot veckogränsen: bara admin tar bort dem (utom misslyckade)
-            "deletable": bool(user_row["is_admin"]) or (r["user_id"] == user_row["id"] and
-                                                         (r["backend"] not in ("radarr", "sonarr") or r["status"] == "failed")),
+            "deletable": bool(user_row["is_admin"]) or r["user_id"] == user_row["id"], "movie_id": r["movie_id"],
         })
     for it in items:
         st = it.get("stages") or []
@@ -545,3 +544,16 @@ async def build(user_row, scope="mine"):
 
 def invalidate():
     _cache.clear()
+
+
+async def seerr_request(user_row, seerr_id):
+    """En Seerr-önskan (ur listan med allas önskningar), med _mine satt för user_row. None om den inte finns."""
+    results, _ = await _seerr_list(user_row, True)
+    sid = None
+    async with plex._lan_client() as c:
+        sid = await plex.seerr_user_id(c, user_row)
+    for q in results or []:
+        if str(q.get("id")) == str(seerr_id):
+            q["_mine"] = bool(sid) and (q.get("requestedBy") or {}).get("id") == sid
+            return q, results
+    return None, results

@@ -164,6 +164,51 @@ async def add(movie_row):
         raise ArrError(f"{name} svarade {r.status_code}: {r.text[:200]}")
 
 
+# ---------- Ta bort (avbryt en önskan som inte är klar) ----------
+
+async def find_id(movie_row):
+    """Radarr-/Sonarr-id för en titel (via TMDB- resp. TVDB-id), eller (kind, None)."""
+    is_tv = (movie_row["media_type"] or "movie") == "tv"
+    kind = "sonarr" if is_tv else "radarr"
+    if not configured(kind):
+        return kind, None
+    tmdb_id = movie_row["id"] - db.TV_OFFSET if is_tv else movie_row["id"]
+    async with plex._lan_client() as c:
+        if kind == "radarr":
+            found = await _get(c, kind, "/api/v3/movie", tmdbId=tmdb_id)
+            found = [m for m in found or [] if m.get("tmdbId") == tmdb_id]
+        else:
+            tvdb = await _tvdb_id(tmdb_id)
+            found = [m for m in (await _get(c, kind, "/api/v3/series", tvdbId=tvdb) if tvdb else []) or []
+                     if m.get("tvdbId") == tvdb]
+    return kind, (found[0]["id"] if found else None)
+
+
+async def cancel(kind, arr_id):
+    """Stoppar nedladdningen (tar bort ur kön och nedladdningsklienten) och tar bort titeln ur Radarr/Sonarr.
+    Filer som redan finns raderas aldrig. Returnerar en text om vad som gjordes."""
+    if not configured(kind) or not arr_id:
+        return None
+    base, h = cfg(kind)["url"], _h(kind)
+    removed = 0
+    async with plex._lan_client() as c:
+        qp = {"movieId": arr_id} if kind == "radarr" else {"seriesId": arr_id}
+        q = await c.get(f"{base}/api/v3/queue/details", params=qp, headers=h)
+        for d in (q.json() if q.status_code == 200 else []) or []:
+            if d.get("id") is None:
+                continue
+            r = await c.delete(f"{base}/api/v3/queue/{d['id']}",
+                               params={"removeFromClient": "true", "blocklist": "false"}, headers=h)
+            removed += r.status_code in (200, 204)
+        path = "movie" if kind == "radarr" else "series"
+        r = await c.delete(f"{base}/api/v3/{path}/{arr_id}",
+                           params={"deleteFiles": "false", "addImportExclusion": "false"}, headers=h)
+        if r.status_code not in (200, 204, 404):
+            raise ArrError(f"{NAMES[kind]} svarade {r.status_code} när titeln skulle tas bort.")
+    _cache.pop((kind, arr_id), None)
+    return f"Borttagen ur {NAMES[kind]}" + (f", {removed} nedladdning{'ar' if removed != 1 else ''} stoppad{'e' if removed != 1 else ''}" if removed else "")
+
+
 # ---------- Status ----------
 
 _cache = {}   # (kind, arr_id) -> (tid, data)
