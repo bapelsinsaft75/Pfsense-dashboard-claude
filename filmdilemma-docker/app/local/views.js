@@ -631,6 +631,17 @@
       root.appendChild(el("p", "small", "Lösenord och tvåstegsverifiering för Plex-konton hanteras hos Plex (plex.tv)."));
     }
 
+    if (data.admin_access) {
+      var aa = data.admin_access, ac = el("div", "adm-card");
+      ac.appendChild(el("h2", null, "Åtkomst till adminsidorna"));
+      ac.appendChild(el("p", null, "Servern ser din adress som " + aa.ip + " – adminsidorna är " +
+        (aa.allowed ? "tillåtna härifrån." : "spärrade härifrån.")));
+      ac.appendChild(el("p", "small", "Tillåtna nät (ADMIN_NETWORKS): " + aa.networks.join(", ")));
+      if (!aa.allowed) ac.appendChild(el("p", "small", "Lägg till nätet ovan i ADMIN_NETWORKS i containerns inställningar. " +
+        (aa.behind_proxy ? "" : "Om sidan nås via HAProxy måste TRUSTED_PROXIES vara satt till pfSense-adressen.")));
+      root.appendChild(ac);
+    }
+
     var sh = el("div", "req-head"); sh.appendChild(el("h2", "adm-h2", "Inloggade enheter"));
     var others = el("button", "btn small-btn", "Logga ut alla andra"); others.type = "button";
     sh.appendChild(others); root.appendChild(sh);

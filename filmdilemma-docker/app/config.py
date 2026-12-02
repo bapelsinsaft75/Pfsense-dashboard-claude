@@ -59,7 +59,7 @@ TRUSTED_PROXIES = ",".join(x.strip() for x in env("TRUSTED_PROXIES").split(",") 
 # Adminsidorna (Användare, Anslutningar) går bara att använda från dessa nät. Standard: hemmanät (privata
 # adresser). "any" = varifrån som helst. Bakom HAProxy måste TRUSTED_PROXIES vara satt, annars ser alla
 # besökare ut att komma från pfSense (ett privat nät).
-ADMIN_NETWORKS = env("ADMIN_NETWORKS", "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,127.0.0.0/8,::1/128,fc00::/7")
+ADMIN_NETWORKS = env("ADMIN_NETWORKS", "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,127.0.0.0/8,::1/128,fc00::/7")
 
 # Content-Security-Policy: "enforce" (standard), "report" (bara varna i webbläsarens konsol) eller "off"
 CSP_MODE = (env("CSP_MODE", "enforce") or "enforce").lower()

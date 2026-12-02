@@ -408,6 +408,14 @@ def admin_here(request):
     return any(ip in n for n in _ADMIN_NETS)
 
 
+def _admin_access(request):
+    """För adminen: vilken adress servern ser och om adminsidorna får användas därifrån."""
+    raw = config.ADMIN_NETWORKS.strip()
+    return {"ip": _client_ip(request), "allowed": admin_here(request),
+            "networks": ["any"] if raw.lower() in ("any", "*", "all") else [str(n) for n in (_admin_nets() or [])],
+            "behind_proxy": bool(config.TRUSTED_PROXIES)}
+
+
 def _require_admin(request):
     u, e = require_user(request)
     if e:
@@ -415,7 +423,8 @@ def _require_admin(request):
     if not u["is_admin"]:
         return None, err("Bara administratören kan göra det här.", 403)
     if not admin_here(request):
-        return None, err("Användare och Anslutningar kan bara användas hemifrån (ADMIN_NETWORKS).", 403)
+        return None, err("Användare och Anslutningar kan bara användas hemifrån (ADMIN_NETWORKS). "
+                         "Servern ser din adress som %s." % _client_ip(request), 403)
     return u, None
 
 
@@ -587,6 +596,7 @@ async def account_get(request):
            for x in security.events(10, user_id=u["id"])]
     return ok({"user": auth.user_json(u), "can_change_password": accounts.is_local(u),
                "min_password": security.MIN_PASSWORD,
+               "admin_access": _admin_access(request) if u["is_admin"] else None,
                "sessions": [_session_json(r, cur) for r in auth.list_sessions(u["id"])], "events": evs})
 
 
