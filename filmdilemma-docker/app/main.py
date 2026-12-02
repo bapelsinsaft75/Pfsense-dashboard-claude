@@ -113,6 +113,8 @@ BRAND_REPLACEMENTS = [
      '{style:{color:s.JJ.plate},children:"Dilemma"})]',
      'children:"Filmkv\u00e4ll"'),
     ('"short_name": "Movies"', '"short_name": "Filmkväll"'),
+    # Sökmotorer ska inte lista sidan (allt utom inloggningen är privat)
+    ('<meta name="robots" content="index, follow"/>', '<meta name="robots" content="noindex, nofollow"/>'),
     # Get the app: bara iPhone (lägg till på hemskärmen); originalets Android-app på Google Play tas bort
     ('const r="ios"===n?[(0,g.jsx)(y,{},"ios"),(0,g.jsx)(f,{},"android")]:[(0,g.jsx)(f,{},"android"),(0,g.jsx)(y,{},"ios")];',
      'const r=[(0,g.jsx)(y,{},"ios")];'),
@@ -363,12 +365,49 @@ async def login_email(request):
     return resp
 
 
+def _admin_nets():
+    import ipaddress
+    raw = config.ADMIN_NETWORKS.strip().lower()
+    if raw in ("any", "*", "all"):
+        return None
+    nets = []
+    for part in raw.split(","):
+        try:
+            nets.append(ipaddress.ip_network(part.strip(), strict=False))
+        except ValueError:
+            if part.strip():
+                log.warning("ADMIN_NETWORKS: ogiltigt nät %r", part)
+    return nets
+
+
+_ADMIN_NETS = None
+
+
+def admin_here(request):
+    """Får administratörsfunktionerna användas härifrån (besökarens IP i ADMIN_NETWORKS)?"""
+    import ipaddress
+    global _ADMIN_NETS
+    if _ADMIN_NETS is None:
+        _ADMIN_NETS = _admin_nets() or []
+        if config.ADMIN_NETWORKS.strip().lower() in ("any", "*", "all"):
+            _ADMIN_NETS = ["any"]
+    if _ADMIN_NETS == ["any"]:
+        return True
+    try:
+        ip = ipaddress.ip_address(_client_ip(request))
+    except ValueError:
+        return False
+    return any(ip in n for n in _ADMIN_NETS)
+
+
 def _require_admin(request):
     u, e = require_user(request)
     if e:
         return None, e
     if not u["is_admin"]:
         return None, err("Bara administratören kan göra det här.", 403)
+    if not admin_here(request):
+        return None, err("Användare och Anslutningar kan bara användas hemifrån (ADMIN_NETWORKS).", 403)
     return u, None
 
 
@@ -597,6 +636,12 @@ async def admin_user_unlock(request):
     if row and row["email"]:
         security.clear_failures(row["email"])
     return ok({"users": accounts.list_users()})
+
+
+@route("/robots.txt", methods=("GET",))
+async def robots_txt(request):
+    """Be alla sökmotorer att låta bli hela sidan."""
+    return PlainTextResponse("User-agent: *\nDisallow: /\n", headers={"Cache-Control": "public, max-age=3600"})
 
 
 @route("/healthz", methods=("GET", "HEAD", "OPTIONS"))
@@ -1346,6 +1391,7 @@ async def local_config(request):
         "request_mode": config.REQUEST_MODE,
         "require_login": config.REQUIRE_LOGIN,
         "user": auth.user_json(u) if u else None,
+        "admin_here": bool(u and u["is_admin"] and admin_here(request)),
         "import_status": db.get_meta("import_status"),
         "import_progress": db.get_meta("import_progress"),
         "movie_count": db.connect().execute("SELECT COUNT(*) FROM movies").fetchone()[0],
@@ -2074,6 +2120,51 @@ def is_public(path):
     return path in PUBLIC_EXACT or path.startswith(PUBLIC_PREFIX)
 
 
+_CSP = None
+
+
+def _inline_script_hashes(path):
+    """SHA-256 för sidans inbäddade <script> (utan src), så att just de – och inga andra – får köras."""
+    import base64
+    import hashlib
+    try:
+        html = open(path, encoding="utf-8").read()
+    except OSError:
+        return set()
+    out = set()
+    for m in re.finditer(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S | re.I):
+        digest = hashlib.sha256(m.group(1).encode("utf-8")).digest()
+        out.add("'sha256-" + base64.b64encode(digest).decode() + "'")
+    return out
+
+
+def content_security_policy():
+    """Regler för vad webbläsaren får ladda och köra (räknas ut en gång efter att sidan förberetts)."""
+    global _CSP
+    if config.CSP_MODE == "off":
+        return None
+    if _CSP is None:
+        hashes = _inline_script_hashes(os.path.join(WEB, "index.html")) | \
+            _inline_script_hashes(os.path.join(LOCAL, "plex-login.html"))
+        _CSP = "; ".join([
+            "default-src 'self'",
+            "script-src 'self' " + " ".join(sorted(hashes)),
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data: blob: https:",
+            "media-src 'self' blob:",
+            "connect-src 'self'",
+            "font-src 'self' data:",
+            "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+            "worker-src 'self' blob:",
+            "manifest-src 'self'",
+            "object-src 'none'",
+            "base-uri 'self'",
+            "form-action 'self'",
+            "frame-ancestors 'self'",
+        ])
+    return _CSP
+
+
 PASSWORD_CHANGE_PATHS = {"/api/local/account", "/api/local/account/password", "/api/v1/auth/logout",
                          "/api/v1/auth/refresh", "/api/local/session", "/api/local/config"}
 
@@ -2096,8 +2187,13 @@ class SecurityMiddleware:
             if message["type"] == "http.response.start":
                 headers = message.setdefault("headers", [])
                 extra = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"same-origin"),
-                         (b"x-frame-options", b"SAMEORIGIN"),
+                         (b"x-frame-options", b"SAMEORIGIN"), (b"x-robots-tag", b"noindex, nofollow"),
                          (b"permissions-policy", b"camera=(), microphone=(), geolocation=()")]
+                csp = content_security_policy()
+                if csp:
+                    name = b"content-security-policy-report-only" if config.CSP_MODE == "report" \
+                        else b"content-security-policy"
+                    extra.append((name, csp.encode()))
                 if https:
                     extra.append((b"strict-transport-security", b"max-age=31536000"))
                 headers.extend(extra)

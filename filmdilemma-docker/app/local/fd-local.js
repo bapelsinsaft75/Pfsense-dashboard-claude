@@ -531,7 +531,10 @@
   (async function refreshMe() {
     try {
       var r = await api("/api/local/config");
-      if (r.ok && r.data && r.data.user) localStorage.setItem("user", JSON.stringify(r.data.user));
+      if (r.ok && r.data && r.data.user) {
+        var usr = r.data.user; usr.admin_here = !!r.data.admin_here;
+        localStorage.setItem("user", JSON.stringify(usr));
+      }
     } catch (e) {}
   })();
 
@@ -629,7 +632,8 @@
     if (u.auth_provider !== "local" || u.is_admin || u.can_request_movies || u.can_request_tv) {
       last = addMenuItem(profile, last, "fd-menu-requests", "/requests", "Requests", REQ_ICON);
     }
-    if (u.is_admin) {
+    // Adminsidorna går bara att använda hemifrån (ADMIN_NETWORKS) – visa dem bara där
+    if (u.is_admin && u.admin_here !== false) {
       last = addMenuItem(profile, last, "fd-menu-users", "/anvandare", "Användare", USERS_ICON);
       addMenuItem(profile, last, "fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON);
     }

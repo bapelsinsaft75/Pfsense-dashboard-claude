@@ -55,6 +55,14 @@ QBITTORRENTS = _qbit_instances()
 # Betrodda proxyer (t.ex. pfSense med HAProxy): IP-adresser/nät, kommaseparerade. Bara härifrån räknas
 # X-Forwarded-For och X-Forwarded-Proto. Tomt = sidan nås direkt, inga proxyuppgifter godtas.
 TRUSTED_PROXIES = ",".join(x.strip() for x in env("TRUSTED_PROXIES").split(",") if x.strip())
+
+# Adminsidorna (Användare, Anslutningar) går bara att använda från dessa nät. Standard: hemmanät (privata
+# adresser). "any" = varifrån som helst. Bakom HAProxy måste TRUSTED_PROXIES vara satt, annars ser alla
+# besökare ut att komma från pfSense (ett privat nät).
+ADMIN_NETWORKS = env("ADMIN_NETWORKS", "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,127.0.0.0/8,::1/128,fc00::/7")
+
+# Content-Security-Policy: "enforce" (standard), "report" (bara varna i webbläsarens konsol) eller "off"
+CSP_MODE = (env("CSP_MODE", "enforce") or "enforce").lower()
 OMDB_API_KEY = env("OMDB_API_KEY")
 # Hur "Request movie/show" fungerar:
 #   watchlist (standard) – lägg titeln på den inloggades Plex-watchlist; Seerr:s "Plex Watchlist Sync" önskar den
