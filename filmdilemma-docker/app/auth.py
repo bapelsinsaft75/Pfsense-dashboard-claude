@@ -142,6 +142,7 @@ def revoke_all(user_id, keep_sid=None):
 
 # ---------- Sessionscookie (läses av servern, även för bilder och sidladdningar) ----------
 SESSION_COOKIE = "fd_sess"
+SEEN = {}       # sessions-id -> (senaste anrop, sökväg) – i minnet, för "Aktiva just nu"
 SESSION_TTL = REFRESH_TTL
 
 
@@ -193,14 +194,30 @@ def user_from_request(request):
             user = _active_user(uid)
             if user:
                 request.state.sid = sid
+                _seen(request, sid)
                 return user
     uid, sid = verify_session(request.cookies.get(SESSION_COOKIE))
     if uid and session_alive(uid, sid):
         user = _active_user(uid)
         if user:
             request.state.sid = sid
+            _seen(request, sid)
             return user
     return None
+
+
+def _seen(request, sid):
+    """Senaste aktivitet och vilken sida användaren är på (sidladdning, eller Referer för API-anrop)."""
+    path = request.url.path
+    page = None
+    if "text/html" in request.headers.get("accept", ""):
+        page = path
+    elif path.startswith("/api/"):
+        ref = request.headers.get("referer") or ""
+        if "://" in ref:
+            page = "/" + ref.split("://", 1)[1].partition("/")[2].split("?")[0].split("#")[0]
+    old = SEEN.get(sid)
+    SEEN[sid] = (int(time.time()), page or (old[1] if old else None))
 
 
 def current_sid(request):

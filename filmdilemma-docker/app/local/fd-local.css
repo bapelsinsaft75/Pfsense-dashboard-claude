@@ -300,3 +300,24 @@ a.fd-ext-tmdb { color: #01b4e4; border-color: rgba(1,180,228,.55); }
 a.fd-ext-imdb { color: #f5c518; border-color: rgba(245,197,24,.55); }
 a.fd-ext-tvdb { color: #6cd491; border-color: rgba(108,212,145,.55); }
 a.fd-ext-link:hover { background: rgba(255,255,255,.08); }
+
+/* Aktiva och inloggade (admin) */
+.fd-local-root .on-sum { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--text-2, #b3b0aa); margin-top: 28px; }
+.fd-local-root .on-sum span { display: inline-flex; align-items: center; gap: 6px; }
+.fd-local-root .on-sep { color: var(--text-3, #8d8a85); }
+.fd-local-root .on-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #55555f; }
+.fd-local-root .on-dot.on-live { background: #3ecf6e; box-shadow: 0 0 0 3px rgba(62,207,110,.18); }
+.fd-local-root .sec-table tr.is-live td { color: var(--text-1, #f3f1ec); }
+.fd-local-root .on-playing { display: grid; gap: 10px; margin: 6px 0 14px; }
+.fd-local-root .on-play { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 12px;
+  background: rgba(255,200,0,.06); border: 1px solid rgba(255,200,0,.25); }
+.fd-local-root .on-play-ico { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 50%;
+  background: #ffc800; color: #111; font-size: 12px; }
+.fd-local-root .on-play-txt { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.fd-local-root .on-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; margin-top: 4px; }
+.fd-local-root .on-bar i { display: block; height: 100%; background: #ffc800; }
+.fd-local-root .btn-sm { padding: 4px 10px !important; font-size: 12px !important; min-height: 0 !important; width: auto !important; }
+@media (max-width: 700px) { .fd-local-root .on-sum { margin-top: 8px; } }
+.fd-local-root .on-name { display: block; color: var(--text-1, #f3f1ec); }
+.fd-local-root .on-tag { display: block; font-size: 11px; color: var(--text-3, #8d8a85); margin-top: 1px; }
+.fd-local-root .on-more { margin-top: 10px; }

@@ -617,6 +617,72 @@ async def admin_logins(request):
                for x in security.events(150, failed_only=failed)])
 
 
+ACTIVE_WINDOW = 5 * 60   # "aktiv just nu" = anrop de senaste 5 minuterna
+
+
+def _page_title(path):
+    """Titeln för en film- eller seriesida (/movies/603-the-matrix eller /movies/1000000047)."""
+    m = re.match(r"^/(?:ka/)?movies/(\d+)", path or "")
+    if not m:
+        return None
+    r = db.connect().execute("SELECT title, year FROM movies WHERE id=?", (int(m.group(1)),)).fetchone()
+    return (r["title"] + (f" ({r['year']})" if r["year"] else "")) if r else None
+
+
+def _online():
+    """Alla inloggade enheter (giltiga sessioner) med användare, senaste aktivitet och vad som spelas."""
+    now = int(time.time())
+    conn = db.connect()
+    rows = conn.execute("""SELECT r.sid, r.user_id, MIN(r.created_at) created_at, MAX(r.last_used) last_used, r.ip, r.user_agent,
+               u.username, u.email, u.auth, u.is_admin
+        FROM refresh_tokens r JOIN users u ON u.id=r.user_id
+        WHERE r.expires>=? AND COALESCE(r.last_used,0)>=? AND r.sid IS NOT NULL
+        GROUP BY r.sid""", (now, now - auth.IDLE_TTL)).fetchall()
+    playing = {}
+    for p in player.now_playing():
+        playing.setdefault(p["user_id"], []).append(p)
+    out = []
+    for r in rows:
+        seen, path = auth.SEEN.get(r["sid"], (None, None))
+        last = max(seen or 0, r["last_used"] or 0)
+        out.append({"sid": r["sid"], "user_id": r["user_id"], "name": r["username"] or r["email"],
+                    "auth": r["auth"] or "plex", "is_admin": bool(r["is_admin"]), "ip": r["ip"],
+                    "device": security.device(r["user_agent"]), "created_at": r["created_at"], "last_seen": last,
+                    "page": path if path and path not in ("/plex-login",) else None,
+                    "page_title": _page_title(path),
+                    "active": last >= now - ACTIVE_WINDOW})
+    out.sort(key=lambda x: -x["last_seen"])
+    active_users = {x["user_id"] for x in out if x["active"]} | set(playing)
+    return {"sessions": out, "playing": [dict(p, name=next((x["name"] for x in out if x["user_id"] == uid), None)
+                                              or (conn.execute("SELECT username FROM users WHERE id=?", (uid,)).fetchone() or [None])[0])
+                                         for uid, ps in playing.items() for p in ps],
+            "active_users": len(active_users), "logged_in_users": len({x["user_id"] for x in out}),
+            "active_window": ACTIVE_WINDOW}
+
+
+@route("/api/local/admin/online", methods=("GET",))
+async def admin_online(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    return ok(dict(_online(), current_sid=auth.current_sid(request)))
+
+
+@route("/api/local/admin/sessions/{sid}", methods=("DELETE",))
+async def admin_session_delete(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    sid = request.path_params["sid"]
+    if sid == auth.current_sid(request):
+        return err("Det är din egen session. Logga ut via menyn i stället.", 400)
+    conn = db.connect()
+    conn.execute("DELETE FROM refresh_tokens WHERE sid=?", (sid,))
+    conn.commit()
+    auth.SEEN.pop(sid, None)
+    return ok(dict(_online(), current_sid=auth.current_sid(request)))
+
+
 @route("/api/local/admin/users/{uid:int}/logout", methods=("POST",))
 async def admin_user_logout(request):
     u, e = _require_admin(request)

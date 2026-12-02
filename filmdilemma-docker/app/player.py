@@ -207,6 +207,7 @@ async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, 
         s, e = meta.get("parentIndex"), meta.get("index")
         code = f"S{int(s):02d}E{int(e):02d} · " if s is not None and e is not None else ""
         title = f"{meta.get('grandparentTitle')} – {code}{meta.get('title')}"
+    SESSIONS[sid].update(title=title, year=meta.get("year"), pos=offset, started=time.time())
     return {
         "session": sid,
         "url": f"/api/local/play/s/{sid}/start.m3u8",
@@ -219,6 +220,15 @@ async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, 
         "audio": audios,
         "plex_url": None if local else config.plex_web_url(rk),
     }
+
+
+def now_playing():
+    """Pågående uppspelningar (för administratörens översikt). Räknas som avbruten efter 3 min utan anrop."""
+    _cleanup()
+    now = time.time()
+    return [{"user_id": v["user_id"], "title": v.get("title"), "year": v.get("year"), "state": v.get("state"),
+             "pos": v.get("pos") or 0, "duration": v.get("duration") or 0, "started": int(v.get("started") or 0)}
+            for v in SESSIONS.values() if now - v["touched"] < 180]
 
 
 def get_session(sid, user_id):
@@ -252,6 +262,7 @@ async def restore_selection(session):
 
 async def timeline(session, sid, state, time_ms):
     """Rapporterar uppspelningsläget till Plex (fortsätt där du slutade, sedd-markering)."""
+    session["state"], session["pos"] = state, time_ms
     if session.get("local"):
         # E-postkonto: historiken sparas här, inte på serverkontot i Plex
         if state in ("paused", "stopped") or time.time() - session.get("last_report", 0) > 25:

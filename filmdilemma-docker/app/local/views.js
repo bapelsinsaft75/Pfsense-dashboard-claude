@@ -885,6 +885,83 @@
     }
     renderList(data.users);
 
+    // Aktiva och inloggade användare
+    var oh = el("div", "req-head"); oh.appendChild(el("h2", "adm-h2", "Aktiva och inloggade"));
+    var oSum = el("span", "on-sum"); oh.appendChild(oSum); root.appendChild(oh);
+    root.appendChild(el("p", "small", "Aktiv = har använt sidan de senaste 5 minuterna. Inloggad = har en giltig inloggning (upphör efter 14 dagar utan användning). Uppdateras var 30:e sekund."));
+    var playBox = el("div", "on-playing"); root.appendChild(playBox);
+    var onBox = el("div"); root.appendChild(onBox);
+    var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
+      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Requests"], [/^\/(konto|account)/, "Konto"],
+      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
+    function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
+    function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
+    var showAll = false;
+    function renderOnline(d) {
+      oSum.innerHTML = "";
+      [["on-dot on-live", d.active_users + (d.active_users === 1 ? " aktiv nu" : " aktiva nu")],
+       [null, d.logged_in_users + (d.logged_in_users === 1 ? " inloggad användare" : " inloggade användare")],
+       [null, d.sessions.length + (d.sessions.length === 1 ? " enhet" : " enheter")]].forEach(function (x, i) {
+        if (i) oSum.appendChild(el("span", "on-sep", "·"));
+        var sp = el("span", null, x[1]); if (x[0]) sp.prepend(el("i", x[0])); oSum.appendChild(sp);
+      });
+      playBox.innerHTML = "";
+      d.playing.forEach(function (p) {
+        var c = el("div", "on-play");
+        c.appendChild(el("span", "on-play-ico", p.state === "paused" ? "❚❚" : "▶"));
+        var t = el("div", "on-play-txt");
+        t.appendChild(el("strong", null, (p.name || "Okänd") + " tittar på " + (p.title || "något") + (p.year ? " (" + p.year + ")" : "")));
+        t.appendChild(el("span", "small", (p.state === "paused" ? "Pausad" : "Spelar") + " · " + clock(p.pos) +
+          (p.duration ? " av " + clock(p.duration) : "")));
+        if (p.duration) { var bar = el("div", "on-bar"); var f = el("i"); f.style.width = Math.min(100, p.pos / p.duration * 100) + "%"; bar.appendChild(f); t.appendChild(bar); }
+        c.appendChild(t); playBox.appendChild(c);
+      });
+      onBox.innerHTML = "";
+      if (!d.sessions.length) { onBox.appendChild(el("p", "small", "Ingen är inloggad.")); return; }
+      var tbl = el("table", "sec-table"), hr = el("tr");
+      ["", "Användare", "Enhet", "IP-adress", "Senast aktiv", "Sida", "Inloggad", ""].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+      var th = el("thead"); th.appendChild(hr); tbl.appendChild(th);
+      var tb = el("tbody");
+      var dayAgo = Date.now() / 1000 - 86400;
+      var shown = showAll ? d.sessions : d.sessions.filter(function (x) { return x.active || x.last_seen >= dayAgo || x.sid === d.current_sid; });
+      shown.forEach(function (x) {
+        var tr = el("tr", x.active ? "is-live" : "");
+        var dot = el("td"); dot.appendChild(el("i", "on-dot" + (x.active ? " on-live" : ""))); dot.title = x.active ? "Aktiv nu" : "Inloggad, inte aktiv"; tr.appendChild(dot);
+        var who = el("td"); who.appendChild(el("span", "on-name", (x.name || "–") + (x.sid === d.current_sid ? " (du)" : "")));
+        who.appendChild(el("span", "on-tag", (x.auth === "local" ? "E-post" : "Plex") + (x.is_admin ? " · admin" : "")));
+        tr.appendChild(who);
+        tr.appendChild(el("td", null, x.device || ""));
+        tr.appendChild(el("td", null, x.ip || ""));
+        tr.appendChild(el("td", null, x.active ? "Aktiv nu" : ago(x.last_seen)));
+        var pg = el("td", null, x.page_title || pageName(x.page)); if (x.page_title) pg.title = x.page; tr.appendChild(pg);
+        tr.appendChild(el("td", null, ago(x.created_at)));
+        var act = el("td");
+        if (x.sid !== d.current_sid) {
+          var b = el("button", "btn btn-sm", "Logga ut");
+          b.addEventListener("click", async function () {
+            if (!confirm("Logga ut " + (x.name || "användaren") + " på " + (x.device || "den här enheten") + "?")) return;
+            b.disabled = true;
+            try { renderOnline(await api("/api/local/admin/sessions/" + encodeURIComponent(x.sid), { method: "DELETE" })); }
+            catch (e) { b.disabled = false; alert(e.message); }
+          });
+          act.appendChild(b);
+        }
+        tr.appendChild(act);
+        tb.appendChild(tr);
+      });
+      tbl.appendChild(tb);
+      var wrap = el("div", "sec-scroll"); wrap.appendChild(tbl); onBox.appendChild(wrap);
+      var hidden = d.sessions.length - shown.length;
+      if (hidden > 0 || showAll) {
+        var more = el("button", "btn btn-sm on-more", showAll ? "Visa bara senaste dygnet" : "Visa alla " + d.sessions.length + " enheter (" + hidden + " inte använda senaste dygnet)");
+        more.addEventListener("click", function () { showAll = !showAll; renderOnline(d); });
+        onBox.appendChild(more);
+      }
+    }
+    async function loadOnline() { try { renderOnline(await api("/api/local/admin/online")); } catch (e) { /* tyst */ } }
+    await loadOnline();
+    var onTimer = setInterval(function () { if (!root.isConnected) { clearInterval(onTimer); return; } loadOnline(); }, 30000);
+
     // Inloggningslogg
     var lh = el("div", "req-head"); lh.appendChild(el("h2", "adm-h2", "Inloggningar"));
     var onlyBad = el("label", "adm-check"); var ob = el("input"); ob.type = "checkbox";
