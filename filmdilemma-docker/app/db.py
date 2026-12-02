@@ -281,7 +281,8 @@ MIGRATIONS = [("plex_items", "art", "TEXT"), ("plex_items", "imdb_id", "TEXT"), 
               ("users", "req_movies", "INTEGER DEFAULT 0"), ("users", "req_tv", "INTEGER DEFAULT 0"),
               ("users", "req_week_limit", "INTEGER DEFAULT 3"),
               ("requests", "backend", "TEXT"), ("movies", "tvdb_id", "INTEGER"), ("requests", "arr_id", "INTEGER"),
-              ("users", "plex_owner", "INTEGER DEFAULT 0"), ("users", "admin_granted", "INTEGER DEFAULT 0")]
+              ("users", "plex_owner", "INTEGER DEFAULT 0"), ("users", "admin_granted", "INTEGER DEFAULT 0"),
+              ("users", "site_perms", "INTEGER DEFAULT 0")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000
@@ -297,9 +298,9 @@ def init():
     # Plex-konton som redan är admin utan att ha fått det tilldelat är serverns ägare (gällde före admin_granted)
     conn.execute("""UPDATE users SET plex_owner=1 WHERE COALESCE(auth,'plex')='plex' AND is_admin=1
                     AND COALESCE(admin_granted,0)=0 AND COALESCE(plex_owner,0)=0""")
-    # Plex-konton som tidigare gjorts till admin här: tillbaka till det Plex säger (bara ägaren är admin)
-    conn.execute("""UPDATE users SET is_admin=COALESCE(plex_owner,0), admin_granted=0
-                    WHERE COALESCE(auth,'plex')='plex' AND COALESCE(admin_granted,0)=1""")
+    # Plex-konton: admin = serverns ägare eller den som administratören gjort till admin här (admin_granted)
+    conn.execute("""UPDATE users SET is_admin=1 WHERE COALESCE(auth,'plex')='plex'
+                    AND (COALESCE(plex_owner,0)=1 OR COALESCE(admin_granted,0)=1) AND is_admin=0""")
     conn.commit()
 
 

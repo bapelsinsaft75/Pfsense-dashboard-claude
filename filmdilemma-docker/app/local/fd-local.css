@@ -262,6 +262,9 @@
 .fd-local-root .adm-edit .adm-admin { display: flex; margin-top: 14px; }
 .fd-local-root .adm-edit .adm-foot .btn { width: auto !important; margin: 0; }
 .fd-local-root .adm-edit .adm-foot .msg { margin: 0; }
+.fd-local-root .adm-import .adm-foot { margin-top: 10px; }
+.fd-local-root .adm-import .adm-foot .btn { width: auto !important; padding: 0 22px; margin: 0 0 0 auto; }
+.fd-local-root .adm-import .adm-foot .msg { margin: 0; }
 .fd-local-root .adm-edit [hidden] { display: none !important; }
 .fd-local-root .adm-acts .btn { width: auto !important; }
 .fd-local-root .adm-note { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(255,200,0,.08); border: 1px solid rgba(255,200,0,.3); color: var(--text-2, #b3b0aa); }

@@ -645,7 +645,7 @@
 
     // Requests (alla som kan önska, och admin)
     var u = me();
-    if (u.auth_provider !== "local" || u.is_admin || u.can_request_movies || u.can_request_tv) {
+    if (u.is_admin || u.can_request_movies || u.can_request_tv || (u.auth_provider !== "local" && !u.site_perms)) {
       var badge = el("span", { id: "fd-req-badge", class: "fd-req-badge", hidden: "" });
       place(dropdown("fd-nav-requests", "/requests", "Requests",
         el("div", { id: "fd-req-menu", class: "fd-plex-menu fd-req-menu", role: "menu" }),
@@ -736,7 +736,7 @@
       var g = document.createElement("div"); g.className = grid.className; wrap.appendChild(g);
       var mu = me();
       var tiles = [];
-      if (mu.auth_provider !== "local" || mu.is_admin || mu.can_request_movies || mu.can_request_tv) tiles.push(["/requests", "Requests", REQ_ICON]);
+      if (mu.is_admin || mu.can_request_movies || mu.can_request_tv || (mu.auth_provider !== "local" && !mu.site_perms)) tiles.push(["/requests", "Requests", REQ_ICON]);
       tiles.push(["#random-movie", "Random film", PLAY_ICON], ["#random-tv", "Random tv-serie", PLAY_ICON],
                  ["#random-list", "Random lista", PLAY_ICON]);
       tiles.concat([["/plex", "Plex-bibliotek", PLAY_ICON], ["/senaste/filmer", "Senaste filmer", CLOCK_ICON],

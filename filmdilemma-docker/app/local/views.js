@@ -686,7 +686,7 @@
     root.classList.add("fd-narrow");
     document.title = "Användare | Filmkväll";
     root.appendChild(el("h1", null, "Användare"));
-    root.appendChild(el("p", "lead", "Skapa konton som loggar in med e-post. De kan bläddra och titta direkt på sidan utan eget Plex-konto."));
+    root.appendChild(el("p", "lead", "Hämta in Plex-kontona eller skapa konton som loggar in med e-post. Plex-konton följer behörigheterna i Plex om du inte ger dem egna här."));
     var msg = el("p", "msg"); msg.setAttribute("role", "status");
 
     function json(method, body) { return { method: method, body: body ? JSON.stringify(body) : undefined }; }
@@ -716,8 +716,8 @@
       return { node: box, value: function () { return all.checked ? null : boxes.filter(function (c) { return c.checked; }).map(function (c) { return c.value; }); } };
     }
 
-    function requestPicker(rq) {
-      // rq: {movies, tv, per_week}
+    function requestPicker(rq, plexAcc) {
+      // rq: {movies, tv, per_week}; plexAcc: Plex-konto (önskar via Seerr/watchlist i stället för Radarr/Sonarr)
       rq = rq || { movies: false, tv: false, per_week: 3 };
       var box = el("fieldset", "adm-secs adm-req");
       box.appendChild(el("legend", null, "Önskningar"));
@@ -728,8 +728,8 @@
         if (note) l.appendChild(el("span", "adm-warn", note));
         row.appendChild(l); return c;
       }
-      var mv = chk("Filmer (via Radarr)", rq.movies, data.radarr ? null : "Radarr är inte inställt");
-      var tv = chk("Serier (via Sonarr)", rq.tv, data.sonarr ? null : "Sonarr är inte inställt");
+      var mv = plexAcc ? chk("Filmer", rq.movies) : chk("Filmer (via Radarr)", rq.movies, data.radarr ? null : "Radarr är inte inställt");
+      var tv = plexAcc ? chk("Serier", rq.tv) : chk("Serier (via Sonarr)", rq.tv, data.sonarr ? null : "Sonarr är inte inställt");
       var nl = el("label", "adm-check adm-num");
       var n = el("input"); n.type = "number"; n.min = "0"; n.max = "100"; n.value = rq.per_week != null ? rq.per_week : 3;
       nl.appendChild(n); nl.appendChild(el("span", null, "per vecka (0 = obegränsat)"));
@@ -740,7 +740,7 @@
       return { node: box, value: function () { return { movies: mv.checked, tv: tv.checked, per_week: parseInt(n.value, 10) || 0 }; } };
     }
     function requestText(u) {
-      if (u.type !== "local") return "Önskar via Plex/Seerr";
+      if (u.type !== "local" && !u.site_perms) return u.is_admin ? "Får önska allt" : "Önskar enligt Plex/Seerr";
       if (u.is_admin) return "Får önska allt";
       var r = u.requests || {};
       var what = [r.movies ? "filmer" : null, r.tv ? "serier" : null].filter(Boolean);
@@ -749,6 +749,31 @@
     }
 
     var data = await api("/api/local/admin/users");
+    function secNames(keys) {
+      return data.sections.filter(function (x) { return keys.indexOf(String(x.key)) >= 0; })
+        .map(function (x) { return x.title; }).join(", ") || "Inga bibliotek";
+    }
+
+    // Importera Plex-konton
+    var imp = el("div", "adm-card adm-import");
+    imp.appendChild(el("h2", null, "Plex-konton"));
+    imp.appendChild(el("p", "small", "Hämtar alla som har tillgång till din Plex-server (vänner och hemanvändare). " +
+      "De loggar in med sitt Plex-konto som vanligt. Behörigheterna från Plex gäller tills du ger ett konto egna behörigheter här."));
+    var impRow = el("div", "adm-foot");
+    var impMsg = el("span", "msg"); impMsg.setAttribute("role", "status");
+    var impBtn = el("button", "btn primary", "Importera från Plex"); impBtn.type = "button";
+    impRow.appendChild(impMsg); impRow.appendChild(impBtn); imp.appendChild(impRow);
+    root.appendChild(imp);
+    impBtn.addEventListener("click", async function () {
+      impBtn.disabled = true; impMsg.className = "msg"; impMsg.textContent = "Hämtar från plex.tv …";
+      try {
+        var d = await api("/api/local/admin/users/import-plex", json("POST"));
+        impMsg.textContent = d.added ? d.added + (d.added === 1 ? " nytt konto" : " nya konton") + " importerades (" + d.total + " totalt i Plex)."
+          : "Inga nya konton – alla " + d.total + " finns redan.";
+        renderList(d.users);
+      } catch (err) { impMsg.className = "msg error"; impMsg.textContent = err.message; }
+      impBtn.disabled = false;
+    });
 
     // Nytt konto
     var form = el("form", "adm-card");
@@ -818,17 +843,18 @@
         top.appendChild(el("strong", null, u.name));
         top.appendChild(el("span", "adm-tag " + (u.type === "local" ? "is-mail" : "is-plex"), u.type === "local" ? "E-post" : "Plex"));
         if (u.is_admin) top.appendChild(el("span", "adm-tag is-admin", u.plex_owner ? "Admin · Plex-ägare" : "Admin"));
+        if (u.type !== "local" && u.site_perms && !u.is_admin) top.appendChild(el("span", "adm-tag", "Egna behörigheter"));
+        if (u.type !== "local" && !u.signed_in_ever) top.appendChild(el("span", "adm-tag", "Har inte loggat in"));
         if (u.disabled) top.appendChild(el("span", "adm-tag is-off", "Avstängd"));
         if (u.locked_until) top.appendChild(el("span", "adm-tag is-off", "Spärrad till " + fmtTs(u.locked_until)));
         if (u.must_change_password) top.appendChild(el("span", "adm-tag", "Ska välja eget lösenord"));
         who.appendChild(top);
-        var secTxt = u.type !== "local" ? "Bibliotek enligt delning i Plex"
-          : u.is_admin ? "Alla bibliotek"
-          : (u.sections == null ? "Alla bibliotek" : (data.sections.filter(function (x) { return u.sections.indexOf(String(x.key)) >= 0; })
-              .map(function (x) { return x.title; }).join(", ") || "Inga bibliotek"));
+        var secTxt = u.is_admin ? "Alla bibliotek"
+          : u.type !== "local" && !u.site_perms ? "Bibliotek enligt Plex: " + (u.plex_sections && u.plex_sections.length ? secNames(u.plex_sections) : "synkas vid inloggning")
+          : (u.sections == null ? "Alla bibliotek" : secNames(u.sections));
         who.appendChild(el("div", "small", (u.email || "") + " · " + secTxt + " · Senast inloggad " + (u.last_login ? fmtDate(u.last_login) : "aldrig")
           + " · " + (u.sessions || 0) + (u.sessions === 1 ? " inloggad enhet" : " inloggade enheter")));
-        if (u.type === "local") who.appendChild(el("div", "small adm-reqtxt", requestText(u)));
+        who.appendChild(el("div", "small adm-reqtxt", requestText(u)));
         li.appendChild(who);
         var common = el("div", "adm-acts");
         if (u.locked_until) {
@@ -926,10 +952,94 @@
           if (mine) acts.appendChild(el("span", "small", "Ditt konto"));
           btns.forEach(function (b) { acts.appendChild(b); });
           li.appendChild(acts);
+        } else {
+          li.appendChild(plexActions(u, li));
         }
         list.appendChild(li);
       });
     }
+    // Plex-konton: admin på sidan och egna behörigheter (annars gäller Plex)
+    function plexActions(u, li) {
+      var acts = el("div", "adm-acts");
+      var mine = u.id === data.me;
+      var editBtn = el("button", "btn small-btn primary", "Redigera"); editBtn.type = "button";
+      editBtn.addEventListener("click", function () {
+        var open = li.querySelector(".adm-edit");
+        if (open) { open.remove(); editBtn.textContent = "Redigera"; return; }
+        editBtn.textContent = "Stäng";
+        var box = el("div", "adm-edit");
+        var al = el("label", "adm-check adm-admin"), adminChk = el("input"); adminChk.type = "checkbox"; adminChk.checked = !!u.is_admin;
+        adminChk.disabled = !!u.plex_owner || mine;
+        al.appendChild(adminChk);
+        al.appendChild(el("span", null, "Administratör: kan skapa, ändra och ta bort konton och ser alla bibliotek" +
+          (u.plex_owner ? " (Plex-serverns ägare är alltid admin)" : mine ? " (ditt eget konto)" : "")));
+        box.appendChild(al);
+
+        var src = el("fieldset", "adm-secs");
+        src.appendChild(el("legend", null, "Behörigheter"));
+        var srcRow = el("div", "adm-seclist");
+        function radio(label, val) {
+          var l = el("label", "adm-check"), r = el("input"); r.type = "radio"; r.name = "perm-" + u.id; r.value = val;
+          r.checked = (val === "site") === !!u.site_perms;
+          l.appendChild(r); l.appendChild(el("span", null, label)); srcRow.appendChild(l); return r;
+        }
+        var rPlex = radio("Från Plex (bibliotek som delats i Plex, önskningar enligt Seerr)", "plex");
+        var rSite = radio("Egna på sidan (gäller bara här)", "site");
+        src.appendChild(srcRow); box.appendChild(src);
+        var plexInfo = el("p", "small adm-note", "Plex delar: " + (u.plex_sections && u.plex_sections.length ? secNames(u.plex_sections)
+          : "inte känt än – synkas när personen loggar in") + ".");
+        box.appendChild(plexInfo);
+        var siteBox = el("div");
+        var secPk = sectionPicker(data.sections, u.site_perms ? u.sections : (u.plex_sections && u.plex_sections.length ? u.plex_sections : null));
+        var reqPk = requestPicker(u.site_perms ? u.requests : { movies: true, tv: true, per_week: (u.requests || {}).per_week || 3 }, true);
+        siteBox.appendChild(secPk.node); siteBox.appendChild(reqPk.node);
+        siteBox.appendChild(el("p", "small adm-note", "Bibliotek som inte delats i Plex spelas med serverns behörighet, och tittarhistoriken för dem sparas här på sidan i stället för i personens Plex."));
+        box.appendChild(siteBox);
+        var adminNote = el("p", "small adm-note", "Administratörer ser alla bibliotek och kan önska utan gräns.");
+        box.appendChild(adminNote);
+        function state() {
+          adminNote.hidden = !adminChk.checked;
+          siteBox.hidden = !rSite.checked;
+          plexInfo.hidden = rSite.checked;
+        }
+        [adminChk, rPlex, rSite].forEach(function (x) { x.addEventListener("change", state); }); state();
+        var foot = el("div", "adm-foot");
+        var emsg = el("span", "msg"); emsg.setAttribute("role", "status");
+        var cancel = el("button", "btn small-btn", "Avbryt"); cancel.type = "button";
+        var save = el("button", "btn small-btn primary", "Spara"); save.type = "button";
+        var btnRow = el("div", "adm-acts"); btnRow.appendChild(cancel); btnRow.appendChild(save);
+        foot.appendChild(emsg); foot.appendChild(btnRow); box.appendChild(foot);
+        cancel.addEventListener("click", function () { box.remove(); editBtn.textContent = "Redigera"; });
+        save.addEventListener("click", async function () {
+          var body = { site_perms: rSite.checked };
+          if (!adminChk.disabled) {
+            if (adminChk.checked && !u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
+            body.is_admin = adminChk.checked;
+          }
+          if (rSite.checked) { body.sections = secPk.value(); body.requests = reqPk.value(); }
+          save.disabled = true; emsg.className = "msg"; emsg.textContent = "Sparar …";
+          try {
+            var d = await api("/api/local/admin/users/" + u.id, json("PATCH", body));
+            renderList(d.users);
+            msg.className = "msg"; msg.textContent = "Ändringarna för " + u.name + " är sparade.";
+          } catch (err) { emsg.className = "msg error"; emsg.textContent = err.message; save.disabled = false; }
+        });
+        li.appendChild(box);
+      });
+      if (mine) acts.appendChild(el("span", "small", "Ditt konto"));
+      acts.appendChild(editBtn);
+      if (!mine && !u.plex_owner) {
+        var del = el("button", "btn small-btn adm-del", "Ta bort"); del.type = "button";
+        del.addEventListener("click", async function () {
+          if (!confirm("Ta bort " + u.name + " från sidan? Behörigheter och historik här försvinner. Har personen kvar tillgång i Plex kan personen logga in igen.")) return;
+          try { renderList((await api("/api/local/admin/users/" + u.id, json("DELETE"))).users); }
+          catch (err) { msg.className = "msg error"; msg.textContent = err.message; }
+        });
+        acts.appendChild(del);
+      }
+      return acts;
+    }
+
     renderList(data.users);
 
     // Aktiva och inloggade användare

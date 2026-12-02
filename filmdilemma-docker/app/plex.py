@@ -106,9 +106,9 @@ async def login_with_token(user_token):
     owner = 1 if server.get("owned") else 0
     server_token = server.get("accessToken") or user_token
     conn = db.connect()
-    row = conn.execute("SELECT id FROM users WHERE plex_id=?", (u["id"],)).fetchone()
-    # Plex-konton: bara serverns ägare är admin; övriga behörigheter styrs i Plex och Seerr
-    is_admin = owner
+    row = conn.execute("SELECT id, admin_granted FROM users WHERE plex_id=?", (u["id"],)).fetchone()
+    # Plex-konton: serverns ägare är alltid admin, övriga om administratören gjort dem till admin på sidan
+    is_admin = 1 if owner or (row and row["admin_granted"]) else 0
     name = u.get("username") or u.get("title") or u.get("email") or f"plex{u['id']}"
     now = int(time.time())
     if row:
@@ -166,6 +166,101 @@ async def reverify_user(user_row, force=False):
         conn.execute("UPDATE users SET verified_at=? WHERE id=?", (int(time.time()), user_row["id"]))
         conn.commit()
     return True
+
+
+# ---------- Import av Plex-användare ----------
+
+def _plex_tv_root():
+    """plex.tv utan /api/v2 (de äldre användar- och delnings-API:erna ligger under /api)."""
+    return PLEX_TV.rsplit("/api/v2", 1)[0]
+
+
+def _xml_or_json(r, tag):
+    """plex.tv svarar med XML på de äldre API:erna – plocka ut elementen <tag> som dictar (med barn)."""
+    ctype = r.headers.get("content-type", "")
+    if "json" in ctype:
+        data = r.json()
+        data = data.get("MediaContainer", data) if isinstance(data, dict) else data
+        return data.get(tag, []) if isinstance(data, dict) else data
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(r.text)
+    out = []
+    for e in root.iter(tag):
+        d = dict(e.attrib)
+        for ch in e:
+            d.setdefault(ch.tag, []).append(dict(ch.attrib))
+        out.append(d)
+    return out
+
+
+async def import_users(admin_id=None):
+    """Hämtar alla Plex-konton som har tillgång till servern (ägaren, vänner och hemanvändare) och lägger in dem
+    på sidan. Befintliga konton får uppdaterat namn, e-post och bild; behörigheter på sidan rörs inte.
+    Biblioteken som delats i Plex sparas så att de gäller direkt, även innan personen loggat in."""
+    if not (config.PLEX_URL and config.PLEX_TOKEN):
+        raise PlexError("Plex-servern är inte konfigurerad (PLEX_URL och PLEX_TOKEN saknas).")
+    mid = await server_identity()
+    root = _plex_tv_root()
+    async with _client() as c:
+        r = await c.get(f"{PLEX_TV}/user", headers=_headers(config.PLEX_TOKEN))
+        if r.status_code == 401:
+            raise PlexError("Plex godkände inte PLEX_TOKEN.")
+        r.raise_for_status()
+        me = r.json()
+        r = await c.get(f"{root}/api/users", headers=_headers(config.PLEX_TOKEN))
+        r.raise_for_status()
+        friends = _xml_or_json(r, "User")
+        shared = {}
+        try:
+            r = await c.get(f"{root}/api/servers/{mid}/shared_servers", headers=_headers(config.PLEX_TOKEN))
+            if r.status_code == 200:
+                for ss in _xml_or_json(r, "SharedServer"):
+                    secs = [str(x.get("key") or x.get("id")) for x in ss.get("Section", [])
+                            if str(x.get("shared", "1")) in ("1", "true", "True")]
+                    shared[str(ss.get("userID") or ss.get("userId") or "")] = secs
+        except Exception as e:  # noqa: BLE001
+            log.info("Delade bibliotek kunde inte hämtas från plex.tv: %s", e)
+    conn = db.connect()
+    all_keys = [r[0] for r in conn.execute("SELECT key FROM plex_sections")]
+    people = [{"id": int(me["id"]), "name": me.get("username") or me.get("title") or me.get("email"),
+               "email": me.get("email"), "thumb": me.get("thumb"), "owner": True, "sections": all_keys}]
+    for f in friends:
+        servers = f.get("Server", [])
+        srv = next((s for s in servers if s.get("machineIdentifier") == mid), None)
+        if not srv:
+            continue                      # vän utan tillgång till just den här servern
+        uid = str(f.get("id"))
+        if uid in shared:
+            secs = shared[uid]
+        elif str(srv.get("allLibraries", "0")) in ("1", "true", "True"):
+            secs = all_keys
+        else:
+            secs = None                   # okänt: sätts när personen loggar in
+        people.append({"id": int(f["id"]), "name": f.get("username") or f.get("title") or f.get("email") or f"plex{f['id']}",
+                       "email": f.get("email") or None, "thumb": f.get("thumb"), "owner": False, "sections": secs})
+    added = updated = 0
+    with conn:
+        for p in people:
+            row = conn.execute("SELECT id, server_token FROM users WHERE plex_id=?", (p["id"],)).fetchone()
+            if row:
+                conn.execute("UPDATE users SET username=?, email=COALESCE(?, email), thumb=COALESCE(?, thumb) WHERE id=?",
+                             (p["name"], p["email"], p["thumb"], row["id"]))
+                uid, updated = row["id"], updated + 1
+                has_token = bool(row["server_token"])
+            else:
+                cur = conn.execute("""INSERT INTO users(plex_id, username, email, thumb, is_admin, plex_owner, auth,
+                    created_by, disabled) VALUES(?,?,?,?,?,?,'plex',?,0)""",
+                                   (p["id"], p["name"], p["email"], p["thumb"], 1 if p["owner"] else 0,
+                                    1 if p["owner"] else 0, admin_id))
+                uid, added = cur.lastrowid, added + 1
+                has_token = False
+            # Bibliotek enligt Plex – bara för konton som inte loggat in (annars synkas de med personens egen token)
+            if not has_token and p["sections"] is not None:
+                conn.execute("DELETE FROM user_sections WHERE user_id=?", (uid,))
+                conn.executemany("INSERT INTO user_sections(user_id, section_key) VALUES(?,?)",
+                                 [(uid, k) for k in p["sections"]])
+    log.info("Plex-import: %d nya, %d uppdaterade konton", added, updated)
+    return {"added": added, "updated": updated, "total": len(people)}
 
 
 # ---------- Bibliotek och sett-historik ----------

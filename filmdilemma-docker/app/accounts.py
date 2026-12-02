@@ -110,13 +110,13 @@ def create(admin_id, name, email, password, sections=None, is_admin=False, req_m
 
 
 def update(user_id, name=None, email=None, password=None, sections="keep", disabled=None, is_admin=None, acting_id=None,
-           requests=None):
+           requests=None, site_perms=None):
     conn = db.connect()
     row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     if not row:
         raise AccountError("Kontot finns inte.")
     if not is_local(row):
-        return _update_plex(conn, row, is_admin, acting_id)
+        return _update_plex(conn, row, is_admin, acting_id, sections, requests, site_perms)
     name, email = _validate(name if name is not None else row["username"],
                             email if email is not None else row["email"], password, user_id, need_password=False)
     conn.execute("UPDATE users SET username=?, email=? WHERE id=?", (name, email, user_id))
@@ -143,9 +143,41 @@ def update(user_id, name=None, email=None, password=None, sections="keep", disab
     conn.commit()
 
 
-def _update_plex(conn, row, is_admin, acting_id):
-    """Plex-konton redigeras inte här – deras behörigheter styrs i Plex och Seerr."""
-    raise AccountError("Plex-konton hanteras i Plex och Seerr.")
+def _update_plex(conn, row, is_admin, acting_id, sections="keep", requests=None, site_perms=None):
+    """Plex-konton: admin på sidan och egna behörigheter som bara gäller här.
+    Utan egna behörigheter (site_perms=0) gäller bibliotek och önskningar enligt Plex och Seerr."""
+    uid = row["id"]
+    if is_admin is not None:
+        if row["plex_owner"] and not is_admin:
+            raise AccountError("Plex-serverns ägare är alltid administratör.")
+        if acting_id == uid and not is_admin:
+            raise AccountError("Du kan inte ta bort admin från ditt eget konto.")
+        if not row["plex_owner"]:
+            conn.execute("UPDATE users SET is_admin=?, admin_granted=? WHERE id=?",
+                         (1 if is_admin else 0, 1 if is_admin else 0, uid))
+    if site_perms is not None:
+        conn.execute("UPDATE users SET site_perms=? WHERE id=?", (1 if site_perms else 0, uid))
+    if sections != "keep":
+        conn.execute("UPDATE users SET local_sections=? WHERE id=?", (_sections_value(sections), uid))
+    if requests is not None:
+        conn.execute("UPDATE users SET req_movies=?, req_tv=?, req_week_limit=? WHERE id=?",
+                     (1 if requests.get("movies") else 0, 1 if requests.get("tv") else 0,
+                      _limit(requests.get("per_week")), uid))
+    conn.commit()
+
+
+def site_perms(row):
+    """Har Plex-kontot egna behörigheter på sidan (i stället för Plex)? E-postkonton har alltid det."""
+    if not row:
+        return False
+    if is_local(row):
+        return True
+    return bool("site_perms" in row.keys() and row["site_perms"])
+
+
+def plex_shared(user_id):
+    """Biblioteken som Plex-kontot har fått delade i Plex."""
+    return {r[0] for r in db.connect().execute("SELECT section_key FROM user_sections WHERE user_id=?", (user_id,))}
 
 
 def change_own_password(user_row, current, new):
@@ -169,9 +201,13 @@ def delete(user_id, acting_id=None):
     if acting_id == user_id:
         raise AccountError("Du kan inte ta bort ditt eget konto.")
     conn = db.connect()
-    if not conn.execute("SELECT 1 FROM users WHERE id=? AND auth='local'", (user_id,)).fetchone():
+    row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    if not row:
         raise AccountError("Kontot finns inte.")
-    for t in ("refresh_tokens", "user_progress", "user_plex_watched", "user_subtitles", "ratings", "watched", "requests"):
+    if not is_local(row) and row["plex_owner"]:
+        raise AccountError("Plex-serverns ägare kan inte tas bort.")
+    for t in ("refresh_tokens", "user_progress", "user_plex_watched", "user_subtitles", "ratings", "watched", "requests",
+              "user_sections", "removed_requests"):
         conn.execute(f"DELETE FROM {t} WHERE user_id=?", (user_id,))
     conn.execute("DELETE FROM users WHERE id=?", (user_id,))
     conn.commit()
@@ -209,10 +245,14 @@ def list_users():
         "SELECT user_id, COUNT(DISTINCT sid) FROM refresh_tokens WHERE expires>=? GROUP BY user_id", (now,))}
     rows = conn.execute("SELECT * FROM users ORDER BY auth='local', lower(username)").fetchall()
     out = []
+    shared = {}
+    for k, v in conn.execute("SELECT user_id, section_key FROM user_sections"):
+        shared.setdefault(k, []).append(v)
     for r in rows:
         local = is_local(r)
+        own = site_perms(r)
         secs = None
-        if local and r["local_sections"]:
+        if own and r["local_sections"]:
             try:
                 secs = json.loads(r["local_sections"])
             except ValueError:
@@ -224,9 +264,11 @@ def list_users():
                     "locked_until": locks.get((r["email"] or "").lower()) if local else None,
                     "must_change_password": bool(r["must_change_password"]) if local else False,
                     "sessions": sessions.get(r["id"], 0),
+                    "site_perms": own, "plex_sections": None if local else sorted(shared.get(r["id"], [])),
+                    "signed_in_ever": bool(r["last_login"]),
                     "requests": {"movies": bool(r["req_movies"]), "tv": bool(r["req_tv"]),
                                  "per_week": r["req_week_limit"] if r["req_week_limit"] is not None else 3,
-                                 **quota(r)} if local else None})
+                                 **quota(r)}})
     return out
 
 
@@ -299,11 +341,9 @@ WEEK = 7 * 24 * 3600
 
 
 def can_request(user_row, media):
-    """Får e-postkontot önska den här typen (movie/tv)? Administratörer får alltid."""
-    if not is_local(user_row):
-        return True
-    if user_row["is_admin"]:
-        return True
+    """Får kontot önska den här typen (movie/tv)? Administratörer får alltid."""
+    if user_row["is_admin"] or not site_perms(user_row):
+        return True               # Plex-konto utan egna behörigheter: Plex och Seerr bestämmer
     return bool(user_row["req_tv"] if media == "tv" else user_row["req_movies"])
 
 

@@ -450,6 +450,22 @@ async def admin_users(request):
     return ok({"id": uid, "users": accounts.list_users()})
 
 
+@route("/api/local/admin/users/import-plex", methods=("POST",))
+async def admin_users_import_plex(request):
+    """Hämtar alla Plex-konton med tillgång till servern och lägger in dem som användare på sidan."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    try:
+        res = await plex.import_users(u["id"])
+    except plex.PlexError as ex:
+        return err(str(ex), 400)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Plex-import misslyckades: %s", ex)
+        return err("Kunde inte hämta användarna från plex.tv.", 502)
+    return ok({**res, "users": accounts.list_users()})
+
+
 _DEFAULT_NAMES = {"plex": "Plex", "seerr": "Seerr", "radarr": "Radarr", "sonarr": "Sonarr", "tvdb": "TheTVDB", "imdb": "IMDb-data"}
 
 
@@ -573,7 +589,8 @@ async def admin_user(request):
                                     b["sections"] if "sections" in b else "keep",
                                     b.get("disabled") if "disabled" in b else None,
                                     bool(b["is_admin"]) if "is_admin" in b else None, u["id"],
-                                    b["requests"] if isinstance(b.get("requests"), dict) else None)
+                                    b["requests"] if isinstance(b.get("requests"), dict) else None,
+                                    bool(b["site_perms"]) if "site_perms" in b else None)
     except accounts.AccountError as ex:
         return err(str(ex), 400)
     return ok({"users": accounts.list_users()})
@@ -1587,7 +1604,7 @@ async def local_movie_status(request):
                                                          ("tv" if mid > db.TV_OFFSET else "movie"))
         and (not accounts.is_local(u) or arr.configured(arr.kind_for((mrow["media_type"] if mrow else None) or
                                                                     ("tv" if mid > db.TV_OFFSET else "movie")))),
-        "request_quota": accounts.quota(u) if u and accounts.is_local(u) else None,
+        "request_quota": accounts.quota(u) if u and accounts.site_perms(u) and not u["is_admin"] else None,
         "request_via": arr.NAMES[arr.kind_for((mrow["media_type"] if mrow else None) or ("tv" if mid > db.TV_OFFSET
                                                                                           else "movie"))]
         if u and accounts.is_local(u) else None,
@@ -1616,6 +1633,16 @@ async def local_request_create(request):
         return err("Filmen finns redan i Plex.", 409)
     if accounts.is_local(u):
         return await _local_arr_request(u, row)
+    if accounts.site_perms(u) and not u["is_admin"]:
+        # Plex-konto med egna behörigheter på sidan: sidans rättigheter och veckogräns gäller
+        media = row["media_type"] or "movie"
+        if not accounts.can_request(u, media):
+            return err(f"Ditt konto får inte önska {'serier' if media == 'tv' else 'filmer'} här. Be administratören.", 403)
+        q = accounts.quota(u)
+        prev = conn.execute("SELECT status FROM requests WHERE user_id=? AND movie_id=?", (u["id"], mid)).fetchone()
+        if q["limit"] and q["left"] == 0 and not (prev and prev["status"] != "failed"):
+            when = time.strftime("%-d/%-m kl. %H:%M", time.localtime(q["next_free"])) if q["next_free"] else "om några dagar"
+            return err(f"Du har använt dina {q['limit']} önskningar för veckan. Nästa blir ledig {when}.", 429)
     try:
         if config.REQUEST_MODE == "watchlist":
             status, detail = await plex.add_to_watchlist(u, row)
@@ -1845,9 +1872,16 @@ def _user_section_keys(u):
     conn = db.connect()
     if u["is_admin"]:
         return [r[0] for r in conn.execute("SELECT key FROM plex_sections")]
-    if accounts.is_local(u):
+    if accounts.site_perms(u):      # e-postkonto, eller Plex-konto med egna behörigheter på sidan
         return accounts.section_keys(u, [r[0] for r in conn.execute("SELECT key FROM plex_sections")])
     return [r[0] for r in conn.execute("SELECT section_key FROM user_sections WHERE user_id=?", (u["id"],))]
+
+
+def _borrowed(u, section_key):
+    """Plex-konto (admin eller med egna behörigheter) som öppnar ett bibliotek som inte delats med det i Plex: då används
+    serverns token och tittarhistoriken sparas på sidan (som för e-postkonton)."""
+    return (not accounts.is_local(u) and not u["plex_owner"] and (u["is_admin"] or accounts.site_perms(u))
+            and str(section_key) not in accounts.plex_shared(u["id"]))
 
 
 @route("/api/local/plex/sections", methods=("GET",))
@@ -1945,17 +1979,28 @@ async def local_plex_item(request):
     row = conn.execute("SELECT * FROM plex_items WHERE rating_key=? AND section_key IN (%s) LIMIT 1"
                        % ",".join("?" * max(1, len(keys))), (rk, *(keys or [""]))).fetchone()
     urow = conn.execute("SELECT server_token FROM users WHERE id=?", (u["id"],)).fetchone()
-    token = (urow["server_token"] if urow else None) or config.PLEX_TOKEN
+    user_token = (urow["server_token"] if urow else None) or config.PLEX_TOKEN
+    # Plex-konto med bibliotek på sidan som inte delats i Plex: serverns token och egen historik på sidan
+    may_borrow = not accounts.is_local(u) and not u["plex_owner"] and (u["is_admin"] or accounts.site_perms(u))
+    borrowed = _borrowed(u, row["section_key"]) if row else None
+    token = config.PLEX_TOKEN if borrowed or (borrowed is None and may_borrow) else user_token
     try:
         # Hämtas med användarens egen token – Plex nekar titlar personen inte har tillgång till
         meta, seasons = await plex.item_details(rk, token)
+        if borrowed is None and may_borrow:
+            sec = accounts.section_of(meta)
+            if not u["is_admin"] and sec not in keys:
+                return err("Du har inte tillgång till den här titeln.", 403)
+            borrowed = _borrowed(u, sec)
+            if not borrowed and token != user_token:
+                meta, seasons = await plex.item_details(rk, user_token)
     except plex.PlexError as ex:
         return err(str(ex), 404)
     except Exception as ex:  # noqa: BLE001
         log.warning("Plex-detaljer %s: %s", rk, ex)
         return err("Kunde inte hämta uppgifter från Plex.", 502)
-    local_user = accounts.is_local(u)
-    if local_user:   # e-postkonto: egen tittarhistorik i stället för serverkontots i Plex
+    local_user = accounts.is_local(u) or bool(borrowed)
+    if local_user:   # e-postkonto (eller lånat bibliotek): egen tittarhistorik i stället för serverkontots i Plex
         meta.pop("lastViewedAt", None)
         accounts.overlay(u["id"], meta)
         for sn in seasons:
@@ -1963,7 +2008,7 @@ async def local_plex_item(request):
     if not row:
         # Nytillagd i Plex (efter senaste bibliotekssynken): koppla till TMDB direkt
         sec = str(meta.get("librarySectionID") or "")
-        if accounts.is_local(u) and not u["is_admin"]:
+        if accounts.site_perms(u) and not u["is_admin"]:
             sec = accounts.section_of(meta)
             if sec not in keys:
                 return err("Du har inte tillgång till den här titeln.", 403)
@@ -2068,8 +2113,15 @@ async def local_plex_latest(request):
     conn = db.connect()
     token = (conn.execute("SELECT server_token FROM users WHERE id=?", (u["id"],)).fetchone() or {})["server_token"] \
         or config.PLEX_TOKEN
+    lent = {k for k in keys if _borrowed(u, k)}      # bibliotek på sidan som inte delats i Plex
     try:
-        items = await plex.latest(token, keys, kind, 30, year if kind == "movies" else None) if keys else []
+        yr = year if kind == "movies" else None
+        items = await plex.latest(token, keys - lent, kind, 30, yr) if keys - lent else []
+        if lent:
+            extra = await plex.latest(config.PLEX_TOKEN, lent, kind, 30, yr)
+            for it in extra:
+                it["_lent"] = True
+            items = sorted(items + extra, key=lambda i: i.get("addedAt") or 0, reverse=True)[:30]
     except Exception as ex:  # noqa: BLE001
         log.warning("Senaste från Plex: %s", ex)
         return err("Kunde inte hämta från Plex.", 502)
@@ -2078,7 +2130,7 @@ async def local_plex_latest(request):
     out = []
     for it in items:
         rk = str(it.get("ratingKey"))
-        if local_user:
+        if local_user or it.pop("_lent", False):
             accounts.overlay(u["id"], it)
         if kind == "movies":
             lid = local.get(rk)
@@ -2192,9 +2244,13 @@ async def local_play_start(request):
             return int(v) if isinstance(v, (int, str)) and str(v).isdigit() else None
         at = b.get("at")
         at = int(at) if isinstance(at, (int, float)) and at >= 0 else None
-        allowed = set(_user_section_keys(u)) if accounts.is_local(u) and not u["is_admin"] else None
+        allowed = set(_user_section_keys(u)) if accounts.site_perms(u) and not u["is_admin"] else None
+        # Plex-konto med egna behörigheter eller admin på sidan: bibliotek som inte delats i Plex spelas
+        # med serverns token (shared = de som delats i Plex)
+        shared = accounts.plex_shared(u["id"]) if not accounts.is_local(u) and not u["plex_owner"] \
+            and (u["is_admin"] or accounts.site_perms(u)) else None
         d = await player.start(u, request.path_params["rk"], bool(b.get("from_start")), num(b.get("subtitle")), at,
-                               num(b.get("audio")), allowed)
+                               num(b.get("audio")), allowed, shared)
         d["custom_subtitles"] = _custom_subs(u["id"], d["rating_key"])
         return ok(d)
     except plex.PlexError as ex:

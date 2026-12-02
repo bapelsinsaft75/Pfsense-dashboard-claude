@@ -131,7 +131,8 @@ async def _select_streams(c, token, part_id, **ids):
         log.info("Kunde inte välja spår i Plex: %s", r.status_code)
 
 
-async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, audio=None, allowed_sections=None):
+async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, audio=None, allowed_sections=None,
+                plex_shared=None):
     """Startar en uppspelning och returnerar adressen till spellistan (via den här servern).
 
     subtitle: undertextspårets id från Plex (0 = av, None = behåll Plex val).
@@ -146,6 +147,15 @@ async def start(user_row, rating_key, from_start=False, subtitle=None, at=None, 
     restore = {}
     show_info = {}
     async with plex._lan_client() as c:
+        if not local and plex_shared is not None:
+            # Plex-konto med bibliotek på sidan: delat i Plex -> egen token, annars serverns token och historik här
+            probe = await _full_meta(c, config.PLEX_TOKEN, rating_key)
+            sec = accounts.section_of(probe) if probe else ""
+            if allowed_sections is not None and sec not in allowed_sections:
+                raise plex.PlexError("Du har inte tillgång till den här titeln.")
+            if sec not in plex_shared:
+                local, token = True, config.PLEX_TOKEN
+                allowed_sections = None            # redan kontrollerat ovan
         meta = await _pick_item(c, token, rating_key, user_row["id"] if local else None)
         rk = str(meta["ratingKey"])
         if not _part(meta).get("Stream"):        # listor saknar spåren; hämta hela posten

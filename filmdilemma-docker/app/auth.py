@@ -233,6 +233,7 @@ def revoke_user(user_id):
 
 
 def user_json(row):
+    from . import accounts
     if not row:
         return None
     conn = db.connect()
@@ -255,7 +256,8 @@ def user_json(row):
         "watched_count": watched,
         "auth_provider": "local" if (row["auth"] or "plex") == "local" else "plex",
         "must_change_password": bool(row["must_change_password"]) if "must_change_password" in row.keys() else False,
-        "can_request_movies": (row["auth"] or "plex") != "local" or bool(row["is_admin"] or row["req_movies"]),
-        "can_request_tv": (row["auth"] or "plex") != "local" or bool(row["is_admin"] or row["req_tv"]),
+        "can_request_movies": accounts.can_request(row, "movie"),
+        "can_request_tv": accounts.can_request(row, "tv"),
+        "site_perms": accounts.site_perms(row),
         "has_password": (row["auth"] or "plex") == "local",
     }
