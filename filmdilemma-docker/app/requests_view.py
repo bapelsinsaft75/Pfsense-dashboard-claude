@@ -480,7 +480,8 @@ async def build(user_row, scope="mine"):
                 "title": info["title"], "year": info["year"],
                 "poster_url": poster_url(info["poster_path"], "w185"),
                 "url": f"/movies/{lid}" if info["in_db"] else None,
-                "seerr_url": f"{config.SEERR_URL}/{mtype}/{tmdb_id}",
+                # Länken till Seerr (en intern adress) visas bara för administratörer
+                "seerr_url": f"{config.SEERR_URL}/{mtype}/{tmdb_id}" if user_row["is_admin"] else None,
                 "requested_by": who.get("displayName") or who.get("plexUsername") or who.get("email"),
                 "created_at": q.get("createdAt"), "stages": stages, "summary": summary, "progress": pct,
                 "download": dl,
