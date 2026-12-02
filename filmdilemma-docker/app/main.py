@@ -18,7 +18,7 @@ import httpx
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response,
+from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
                                  StreamingResponse)
 from starlette.middleware import Middleware
 from starlette.routing import Route
@@ -597,6 +597,12 @@ async def admin_user_unlock(request):
     if row and row["email"]:
         security.clear_failures(row["email"])
     return ok({"users": accounts.list_users()})
+
+
+@route("/healthz", methods=("GET", "HEAD", "OPTIONS"))
+async def healthz(request):
+    """Hälsokontroll för HAProxy m.fl.: svarar 200 på GET, HEAD och OPTIONS utan inloggning."""
+    return PlainTextResponse("ok", headers={"Cache-Control": "no-store"})
 
 
 _LOGIN_ART = {"at": 0, "items": []}
@@ -2058,7 +2064,7 @@ async def lifespan(app):
 
 # ------------------------------------------------------------------ spärr: inloggning krävs
 
-PUBLIC_EXACT = {"/plex-login", "/api/local/plex/pin", "/api/local/session", "/api/local/login-art", "/api/local/login/email", "/api/v1/auth/refresh",
+PUBLIC_EXACT = {"/healthz", "/plex-login", "/api/local/plex/pin", "/api/local/session", "/api/local/login-art", "/api/local/login/email", "/api/v1/auth/refresh",
                 "/api/v1/auth/logout", "/__fd/pass", "/api/v1/pass-trade", "/favicon.svg", "/favicon.ico",
                 "/manifest.json", "/robots.txt", "/apple-touch-icon.png"}
 PUBLIC_PREFIX = ("/api/local/plex/pin/", "/local/", "/static/", "/v/", "/fonts/", "/icon-")
