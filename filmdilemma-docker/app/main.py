@@ -261,7 +261,7 @@ async def local_static(request):
 
 @route("/plex-login")
 async def plex_login_page(request):
-    return FileResponse(os.path.join(LOCAL, "plex-login.html"), headers={"Cache-Control": "no-cache"})
+    return login_page()
 
 
 @route("/onskningar")
@@ -2121,6 +2121,16 @@ def is_public(path):
 
 
 _CSP = None
+_LOGIN_HTML = None
+
+
+def login_page():
+    """Inloggningssidan, med sidans adress i förhandsvisningen (Open Graph) när länken delas."""
+    global _LOGIN_HTML
+    if _LOGIN_HTML is None:
+        with open(os.path.join(LOCAL, "plex-login.html"), encoding="utf-8") as fh:
+            _LOGIN_HTML = fh.read().replace("__PUBLIC_URL__", config.PUBLIC_URL)
+    return HTMLResponse(_LOGIN_HTML, headers={"Cache-Control": "no-store"})
 
 
 def _inline_script_hashes(path):
@@ -2213,10 +2223,9 @@ class SecurityMiddleware:
             if path.startswith("/api/"):
                 resp = JSONResponse({"detail": "Authentication required.", "code": "login_required"}, status_code=401)
             elif request.method == "GET" and not re.search(r"\.(js|css|png|jpg|jpeg|svg|ico|webp|woff2?|json|map|txt|xml)$", path):
-                import urllib.parse
-                nxt = path + (("?" + scope.get("query_string", b"").decode()) if scope.get("query_string") else "")
-                resp = RedirectResponse("/plex-login?next=" + urllib.parse.quote(nxt, safe=""), status_code=302)
-                resp.headers["Cache-Control"] = "no-store"
+                # Visa inloggningen direkt på adressen som besökaren skrev (t.ex. blomback.me) i stället för att
+                # byta adress till /plex-login; efter inloggningen laddas samma adress om
+                resp = login_page()
             else:
                 resp = Response(status_code=401)
             return await resp(scope, receive, send_with_headers)
