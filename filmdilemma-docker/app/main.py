@@ -101,6 +101,10 @@ def merged_params(request, body=None):
 # ------------------------------------------------------------------ frontend
 
 BRAND_REPLACEMENTS = [
+    # Sökrutan i sidhuvudet (dator och mobil) söker både filmer och serier
+    ('placeholder:(0,je.t)("Search movies..."),className:"w-full py-2.5', 'placeholder:"Search movie or tv-show...",className:"w-full py-2.5'),
+    ('placeholder:(0,je.t)("Search movies..."),className:"w-full py-3', 'placeholder:"Search movie or tv-show...",className:"w-full py-3'),
+    ('"aria-label":(0,je.t)("Search movies"),className:"inline-flex h-10', '"aria-label":"Search movie or tv-show",className:"inline-flex h-10'),
     # Namnet: Filmkväll, i Fraunces utan versaler (samma som inloggningssidan)
     ('{className:"fd-mq-word",children:[(0,o.jsxs)("span",{className:"fd-mq-w1",children:[(0,o.jsx)("span",'
      '{className:"fd-mq-initial",children:"F"}),"ilm"]})," ",(0,o.jsxs)("span",{className:"fd-mq-w2",children:['
