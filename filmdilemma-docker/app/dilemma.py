@@ -2,12 +2,13 @@
 
 Cookien fd_dilemma_scope väljer var den letar:
   plex – bara titlar i ditt Plex-bibliotek (lokal databas)
-  tmdb – bara TMDB, frågas direkt mot TMDB:s API (hela katalogen, titlar i Plex utesluts)
-  all  – båda: förslag från Plex och från TMDB blandas
+  tmdb – TMDB och IMDb: TMDB:s API (discover) blandat med högt betygsatta titlar ur IMDb:s datafiler
+         (översatta till TMDB-id), titlar i Plex utesluts
+  all  – båda: förslag från Plex och från TMDB/IMDb blandas
 """
 import random
 
-from . import db, tmdb_import
+from . import db, imdb, tmdb_import
 from .serializers import UserState, movie_card
 
 # Känsla -> (genrer där minst en ska finnas, genrer som inte får finnas, nyckelord som ger extra poäng)
@@ -45,6 +46,19 @@ FEELINGS_TV = {
 TMDB_TV_GENRES = {"Action & Adventure": 10759, "Animation": 16, "Comedy": 35, "Crime": 80, "Documentary": 99,
                   "Drama": 18, "Family": 10751, "Kids": 10762, "Mystery": 9648, "News": 10763, "Reality": 10764,
                   "Sci-Fi & Fantasy": 10765, "Soap": 10766, "Talk": 10767, "War & Politics": 10768, "Western": 37}
+
+
+# Samma känslor med IMDb:s genrer: (minst en av, inga av)
+IMDB_FEELINGS = {
+    "light-funny": ({"Comedy"}, {"Horror", "War"}),
+    "tense": ({"Thriller", "Action", "Crime", "Mystery"}, {"Comedy", "Family", "Animation"}),
+    "dark": ({"Crime", "Thriller", "War", "Film-Noir"}, {"Comedy", "Family", "Animation", "Romance"}),
+    "moving": ({"Drama", "Romance"}, {"Horror", "Comedy", "Action"}),
+    "mind-bending": ({"Sci-Fi", "Mystery"}, {"Family", "Comedy"}),
+    "scary": ({"Horror"}, {"Comedy", "Family", "Animation"}),
+    "comforting": ({"Family", "Animation", "Comedy", "Romance"}, {"Horror", "Thriller", "War", "Crime"}),
+}
+IMDB_NEVER = ("Reality-TV", "Talk-Show", "Game-Show", "News", "Adult", "Short")
 
 
 def scope_from_request(request):
@@ -277,12 +291,99 @@ async def tmdb_tv_candidates(params, user_id, n):
     return [off + i for i in picked], total
 
 
+async def imdb_candidates(params, user_id, n, media="movie"):
+    """Högt betygsatta titlar ur IMDb:s datafiler, översatta till TMDB (och importerade vid behov).
+
+    Titlar som bara finns på IMDb (inget TMDB-id) hoppas över: sidan bygger på TMDB:s data."""
+    if not tmdb_import.configured() or params.get("anchor") or not imdb.count():
+        return []
+    conn = db.connect()
+    kind = "tv" if media == "tv" else "movie"
+    where, args = ["kind=?", "rating>=?", "votes>=?"], [kind, 6.5, 5000 if kind == "movie" else 2000]
+    feeling = params.get("feeling") or "surprise"
+    want, avoid = IMDB_FEELINGS.get(feeling, (set(), set()))
+    if str(params.get("with") or "").lower() in ("kids", "family", "children"):
+        want, avoid = {"Family", "Animation"}, {"Horror"}
+    if want:
+        where.append("(" + " OR ".join("genres LIKE ?" for _ in want) + ")")
+        args += [f"%,{g},%" for g in sorted(want)]
+    for g in sorted(set(avoid) | set(IMDB_NEVER)):
+        where.append("genres NOT LIKE ?")
+        args.append(f"%,{g},%")
+    if params.get("year_min") and params.get("year_max"):
+        where.append("year BETWEEN ? AND ?")
+        args += [int(params["year_min"]), int(params["year_max"])]
+    max_rt = params.get("max_runtime")
+    if kind == "movie":
+        where.append("(runtime IS NULL OR runtime >= 60)")
+        if max_rt and str(max_rt).isdigit():
+            where.append("(runtime IS NULL OR runtime <= ?)")
+            args.append(int(max_rt))
+    # Sådant som redan finns i Plex eller är sett (kända IMDb-id)
+    where.append("""tconst NOT IN (SELECT m.imdb_id FROM movies m WHERE m.imdb_id IS NOT NULL AND
+                    (m.id IN (SELECT tmdb_id FROM plex_library) OR m.id IN (SELECT movie_id FROM watched WHERE user_id=?)))""")
+    args.append(user_id or 0)
+    rows = conn.execute(f"SELECT tconst FROM imdb_titles WHERE {' AND '.join(where)} ORDER BY random() LIMIT ?",
+                        args + [n * 3]).fetchall()
+    if not rows:
+        return []
+    skip = {r[0] for r in conn.execute("SELECT tmdb_id FROM plex_library")}
+    if user_id:
+        skip |= {r[0] for r in conn.execute("SELECT movie_id FROM watched WHERE user_id=?", (user_id,))}
+    skip |= {int(x) for x in str(params.get("exclude") or "").split(",") if x.strip().isdigit()}
+    not_en = str(params.get("not_english", "")).lower() in ("1", "true")
+    out = []
+    t = tmdb_import.Tmdb()
+    try:
+        for r in rows:
+            if len(out) >= n:
+                break
+            tid, m = await tmdb_import.find_by_external(t, "imdb", r[0])
+            if not tid or m != kind:
+                continue
+            mid = tid + db.TV_OFFSET if kind == "tv" else tid
+            if mid in skip:
+                continue
+            if not conn.execute("SELECT 1 FROM movies WHERE id=?", (mid,)).fetchone():
+                if kind == "tv":
+                    await tmdb_import.import_tv_ids(t, [tid], conn)
+                else:
+                    full = await tmdb_import.fetch_movie(t, tid)
+                    if not full or full.get("adult"):
+                        continue
+                    tmdb_import.save_movie(conn, full)
+                conn.commit()
+            row = conn.execute("SELECT original_language FROM movies WHERE id=?", (mid,)).fetchone()
+            if not row or (not_en and row[0] == "en"):
+                continue
+            out.append(mid)
+    finally:
+        await t.close()
+    return out
+
+
+async def catalog_candidates(params, user_id, n, media="movie"):
+    """TMDB och IMDb tillsammans: varannan från vardera, utan dubbletter."""
+    ids, total = await tmdb_candidates(params, user_id, n, media)
+    try:
+        extra = await imdb_candidates(params, user_id, n, media)
+    except Exception:  # noqa: BLE001 – IMDb är ett tillägg, TMDB räcker om något går fel
+        extra = []
+    out, a, b = [], list(ids), [i for i in extra if i not in ids]
+    while (a or b) and len(out) < n:
+        if a and (not b or random.random() < 0.5):
+            out.append(a.pop(0))
+        else:
+            out.append(b.pop(0))
+    return out, total + len(extra)
+
+
 async def finalists_any(params, user_id, scope, media="movie"):
     """Väljer källa: plex (lokalt), tmdb (direkt mot TMDB) eller all (blandat). media = movie/tv."""
     n = max(1, min(10, int(params.get("n") or 3)))
     if params.get("source") or scope == "plex":
         return finalists(params, user_id, "plex" if scope == "plex" else "all", media)
-    ids, total = await tmdb_candidates(params, user_id, n, media)
+    ids, total = await catalog_candidates(params, user_id, n, media)
     if scope == "all":
         local = finalists(params, user_id, "plex", media)
         mix = local["finalists"] + []

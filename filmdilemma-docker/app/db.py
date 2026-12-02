@@ -189,6 +189,19 @@ CREATE TABLE IF NOT EXISTS tmdb_find (
     tmdb_id INTEGER,
     media TEXT                    -- movie / tv / NULL (hittades inte)
 );
+CREATE TABLE IF NOT EXISTS imdb_titles (       -- IMDb:s datafiler (filmer och serier med många röster)
+    tconst TEXT PRIMARY KEY,      -- tt0133093
+    kind TEXT,                    -- movie / tv
+    title TEXT,
+    original_title TEXT,
+    sv_title TEXT,                -- svensk titel (title.akas, region SE)
+    year INTEGER,
+    runtime INTEGER,
+    genres TEXT,                  -- ,Action,Sci-Fi,
+    rating REAL,
+    votes INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_imdb_kind_rating ON imdb_titles (kind, rating);
 CREATE TABLE IF NOT EXISTS login_events (      -- inloggningslogg (lyckade och misslyckade)
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at INTEGER NOT NULL,
@@ -263,7 +276,7 @@ MIGRATIONS = [("plex_items", "art", "TEXT"), ("plex_items", "imdb_id", "TEXT"), 
               ("refresh_tokens", "user_agent", "TEXT"),
               ("users", "req_movies", "INTEGER DEFAULT 0"), ("users", "req_tv", "INTEGER DEFAULT 0"),
               ("users", "req_week_limit", "INTEGER DEFAULT 3"),
-              ("requests", "backend", "TEXT"), ("requests", "arr_id", "INTEGER"),
+              ("requests", "backend", "TEXT"), ("movies", "tvdb_id", "INTEGER"), ("requests", "arr_id", "INTEGER"),
               ("users", "plex_owner", "INTEGER DEFAULT 0"), ("users", "admin_granted", "INTEGER DEFAULT 0")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)

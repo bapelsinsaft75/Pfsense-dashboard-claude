@@ -23,7 +23,7 @@ from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, Plain
 from starlette.middleware import Middleware
 from starlette.routing import Route
 
-from . import accounts, arr, auth, config, conncheck, db, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
+from . import accounts, arr, auth, config, conncheck, db, imdb, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -1399,6 +1399,42 @@ async def local_config(request):
     })
 
 
+async def _backfill_external_ids(mid):
+    """Serier som importerades innan TheTVDB-id sparades: hämta IMDb- och TVDB-id en gång (0 = saknas)."""
+    t = tmdb_import.Tmdb()
+    try:
+        d = await t.get(f"/tv/{mid - db.TV_OFFSET}/external_ids")
+    finally:
+        await t.close()
+    if not d:
+        return None
+    conn = db.connect()
+    conn.execute("UPDATE movies SET tvdb_id=?, imdb_id=COALESCE(imdb_id, ?) WHERE id=?",
+                 (d.get("tvdb_id") or 0, d.get("imdb_id"), mid))
+    conn.commit()
+    return conn.execute("SELECT media_type, imdb_id, tvdb_id FROM movies WHERE id=?", (mid,)).fetchone()
+
+
+def external_links(mid, mrow):
+    """Länkar till TMDB, IMDb (med betyg från IMDb:s datafiler) och TheTVDB för serier."""
+    tv = mid > db.TV_OFFSET
+    links = [{"site": "tmdb", "label": "TMDB",
+              "url": f"https://www.themoviedb.org/{'tv' if tv else 'movie'}/{mid - db.TV_OFFSET if tv else mid}"}]
+    tt = mrow["imdb_id"] if mrow else None
+    if tt:
+        i = imdb.info(tt)
+        links.append({"site": "imdb", "label": "IMDb", "url": f"https://www.imdb.com/title/{tt}/",
+                      "rating": i["rating"] if i else None, "votes": i["votes"] if i else None})
+    tvdb = mrow["tvdb_id"] if mrow else None
+    if tv and not tvdb:
+        p = db.connect().execute("SELECT tvdb_id FROM plex_items WHERE tmdb_id=? AND tvdb_id IS NOT NULL LIMIT 1",
+                                 (mid,)).fetchone()
+        tvdb = p[0] if p else None
+    if tv and tvdb:
+        links.append({"site": "tvdb", "label": "TheTVDB", "url": f"https://www.thetvdb.com/dereferrer/series/{tvdb}"})
+    return links
+
+
 @route("/api/local/movies/{mid:int}/status", methods=("GET",))
 async def local_movie_status(request):
     mid = request.path_params["mid"]
@@ -1408,8 +1444,11 @@ async def local_movie_status(request):
     conn = db.connect()
     req = conn.execute("SELECT status, detail FROM requests WHERE movie_id=? ORDER BY "
                        "(user_id=?) DESC, created_at DESC LIMIT 1", (mid, u["id"] if u else 0)).fetchone()
-    mrow = conn.execute("SELECT media_type FROM movies WHERE id=?", (mid,)).fetchone()
+    mrow = conn.execute("SELECT media_type, imdb_id, tvdb_id FROM movies WHERE id=?", (mid,)).fetchone()
+    if mrow and mid > db.TV_OFFSET and mrow["tvdb_id"] is None and tmdb_import.configured():
+        mrow = await _backfill_external_ids(mid) or mrow
     return ok({
+        "links": external_links(mid, mrow),
         "plex_rating_key": rk,
         "movie_id": mid,
         "media_type": (mrow["media_type"] if mrow else None) or ("tv" if mid > db.TV_OFFSET else "movie"),
@@ -2099,6 +2138,8 @@ async def lifespan(app):
     db.init()
     prepare_web()
     tasks = [asyncio.create_task(_safe(import_if_empty()))]
+    if imdb.ENABLED:
+        tasks.append(asyncio.create_task(_safe(imdb.loop())))
     if config.PLEX_URL and config.PLEX_TOKEN:
         _start_thread(plex.sync_loop, "plex-sync")
     if tmdb_import.configured():

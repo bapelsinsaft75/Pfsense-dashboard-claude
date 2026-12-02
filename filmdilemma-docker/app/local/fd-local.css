@@ -293,3 +293,10 @@
 /* Mobilmenyn: Plex och senaste */
 #fd-mobile-plex { margin-bottom: 8px; }
 .fd-mobile-head { padding: 4px 2px 8px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--text-3, #8d8a85); }
+
+/* Klickbara märken till TMDB, IMDb och TheTVDB */
+a.fd-ext-link { text-decoration: none; cursor: pointer; transition: background .15s, border-color .15s; }
+a.fd-ext-tmdb { color: #01b4e4; border-color: rgba(1,180,228,.55); }
+a.fd-ext-imdb { color: #f5c518; border-color: rgba(245,197,24,.55); }
+a.fd-ext-tvdb { color: #6cd491; border-color: rgba(108,212,145,.55); }
+a.fd-ext-link:hover { background: rgba(255,255,255,.08); }

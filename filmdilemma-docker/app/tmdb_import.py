@@ -257,7 +257,8 @@ def save_tv(conn, d):
         "videos": d.get("videos"), "watch/providers": d.get("watch/providers"),
     }
     save_movie(conn, m)
-    conn.execute("UPDATE movies SET media_type='tv' WHERE id=?", (m["id"],))
+    conn.execute("UPDATE movies SET media_type='tv', tvdb_id=? WHERE id=?",
+                 ((d.get("external_ids") or {}).get("tvdb_id"), m["id"]))
 
 
 async def find_by_external(t, source, ext_id):

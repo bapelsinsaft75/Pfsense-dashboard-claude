@@ -122,7 +122,7 @@
     document.cookie = "fd_dilemma_scope=" + v + "; path=/; max-age=31536000; SameSite=Lax";
   }
 
-  var SCOPES = [["plex", "Bara Plex"], ["tmdb", "Bara TMDB"], ["all", "Båda"]];
+  var SCOPES = [["plex", "Bara Plex"], ["tmdb", "Bara TMDB/IMDb"], ["all", "Båda"]];
 
   function buildScope(id) {
     var current = getScope() || (cfg && cfg.plex_library_count ? "plex" : "all");
@@ -241,6 +241,23 @@
   }
 
   /* Bygger Plex-rutan: "Watch on Plex" om titeln finns i Plex, annars "Request movie/show" */
+  /* Klickbara märken till titelns sida på TMDB, IMDb (med betyg) och TheTVDB */
+  function linkBadges(st, children) {
+    children.fdLinks = true;
+    var links = st.links && st.links.length ? st.links : null;
+    if (!links) {
+      if (!st.on_plex) children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
+      return;
+    }
+    links.forEach(function (l) {
+      var t = (st.on_plex ? "" : (l.site === "tmdb" ? "Endast " : "")) + l.label +
+        (l.rating ? " ★ " + String(l.rating).replace(".", ",") : "") + " ↗";
+      children.push(el("a", { class: "fd-plex-badge fd-ext-link fd-ext-" + l.site, href: l.url, target: "_blank",
+        rel: "noopener noreferrer", text: t,
+        title: l.votes ? "Öppna på IMDb (" + l.votes.toLocaleString("sv-SE") + " röster)" : "Öppna på " + l.label }));
+    });
+  }
+
   function buildPlexBox(mid, st, id, extraClass) {
     var isTv = st.media_type === "tv";
     var children = [];
@@ -260,10 +277,10 @@
       children.push(el("span", { class: "fd-plex-badge fd-plex-src-plex", text: "Finns i Plex" }));
       if (st.watched) children.push(el("span", { class: "fd-plex-badge fd-plex-seen", text: "✓ Sedd" }));
     } else if (!st.logged_in) {
-      children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
+      linkBadges(st, children);
       children.push(el("a", { class: "fd-plex-btn", href: loginUrl(), text: "Logga in via Plex för att önska" }));
     } else if (st.can_request === false) {
-      children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
+      linkBadges(st, children);
       children.push(el("span", { class: "fd-plex-note", text: "Finns inte i biblioteket." }));
     } else if (st.request_status && st.request_status !== "failed") {
       var label = {
@@ -273,11 +290,11 @@
         watchlist: "På din Plex-watchlist",
         available: "Tillagd i Plex"
       }[st.request_status] || "Önskad";
-      children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
+      linkBadges(st, children);
       children.push(el("span", { class: "fd-plex-badge fd-plex-wish", text: "★ " + label }));
       children.push(el("a", { class: "fd-plex-link", href: "/requests", text: "Mina requests" }));
     } else if (st.request_quota && st.request_quota.limit && st.request_quota.left === 0) {
-      children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
+      linkBadges(st, children);
       var nf = st.request_quota.next_free ? new Date(st.request_quota.next_free * 1000) : null;
       children.push(el("span", { class: "fd-plex-note", text: "Du har använt dina " + st.request_quota.limit +
         " önskningar den här veckan." + (nf ? " Nästa blir ledig " + nf.toLocaleString("sv-SE", { weekday: "long", hour: "2-digit", minute: "2-digit" }) + "." : "") }));
@@ -298,7 +315,7 @@
         refreshBox(true);
       });
       children.push(btn);
-      children.push(el("span", { class: "fd-plex-badge fd-plex-src-tmdb", text: "Endast TMDB" }));
+      linkBadges(st, children);
       if (st.request_quota && st.request_quota.limit) {
         children.push(el("span", { class: "fd-plex-note", text: st.request_quota.left + " av " + st.request_quota.limit +
           " önskningar kvar den här veckan" + (st.request_via ? " · går till " + st.request_via : "") }));
@@ -309,6 +326,7 @@
         children.push(el("span", { class: "fd-plex-note fd-plex-err", text: "Förra försöket misslyckades." }));
       }
     }
+    if (!children.fdLinks) linkBadges(st, children);
     return el("div", { id: id, class: "fd-plex-box " + (extraClass || ""), "data-mid": String(mid),
                        "data-state": JSON.stringify(st) }, children);
   }
