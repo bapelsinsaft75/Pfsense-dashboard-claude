@@ -532,6 +532,13 @@ async def ack_all():
     return {"ok": True, "count": engine.alerts.ack_all()}
 
 
+@app.get("/api/debug/unifi-block")
+async def debug_unifi_block():
+    """Senaste svaret från UniFi vid blockering (utan lösenord eller token)."""
+    uf = getattr(app.state, "uf", None)
+    return {"configured": bool(uf), "prefix": uf.prefix if uf else None, "last": uf.last_post if uf else None}
+
+
 @app.post("/api/clients/{cid}/block")
 async def block_client(cid: str, body: dict = Body(...)):
     """Blockera eller avblockera en trådlös klient i UniFi."""

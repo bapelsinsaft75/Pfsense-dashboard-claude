@@ -35,6 +35,7 @@ class UniFi:
         self.prefix = ""
         self.csrf: str | None = None
         self.logged_in = False
+        self.last_post: dict = {}
         self.client = httpx.AsyncClient(base_url=cfg.unifi_url, verify=cfg.unifi_verify_ssl, timeout=20)
 
     async def login(self) -> None:
@@ -46,13 +47,14 @@ class UniFi:
                 resp = await self.client.post("/api/auth/login", json=creds)
                 if resp.status_code < 400:
                     self.prefix = "/proxy/network"
-                    self.csrf = resp.headers.get("x-csrf-token")
         except httpx.HTTPError as exc:
             raise UniFiError(f"Kan inte nå UniFi ({exc.__class__.__name__}): {exc}") from exc
         if resp.status_code in (400, 401, 403):
             raise UniFiError("UniFi nekade inloggningen. Kontrollera användarnamn och lösenord (lokalt konto).")
         if resp.status_code >= 400:
             raise UniFiError(f"UniFi svarade {resp.status_code} vid inloggning")
+        # CSRF-token behövs för ändringar (POST), både i UniFi OS och i nyare fristående Network Application
+        self.csrf = resp.headers.get("x-csrf-token") or self.client.cookies.get("csrf_token") or self.csrf
         self.logged_in = True
 
     async def get(self, path: str) -> list[dict]:
@@ -71,32 +73,50 @@ class UniFi:
         body = resp.json()
         return body.get("data", []) if isinstance(body, dict) else body
 
-    async def post(self, path: str, body: dict) -> list[dict]:
+    async def post(self, path: str, body: dict, _retry: bool = True) -> list[dict]:
         if not self.logged_in:
             await self.login()
-        headers = {"x-csrf-token": self.csrf} if self.csrf else None
+
+        def headers():
+            h = {"x-csrf-token": self.csrf} if self.csrf else {}
+            h["Referer"] = str(self.client.base_url).rstrip("/") + "/"  # vissa versioner kontrollerar ursprung vid ändringar
+            return h
         try:
-            resp = await self.client.post(self.prefix + path, json=body, headers=headers)
+            resp = await self.client.post(self.prefix + path, json=body, headers=headers())
             if resp.status_code == 401:
                 await self.login()
-                headers = {"x-csrf-token": self.csrf} if self.csrf else None
-                resp = await self.client.post(self.prefix + path, json=body, headers=headers)
+                resp = await self.client.post(self.prefix + path, json=body, headers=headers())
         except httpx.HTTPError as exc:
             raise UniFiError(f"Kan inte nå UniFi ({exc.__class__.__name__}): {exc}") from exc
+        self.csrf = resp.headers.get("x-updated-csrf-token") or resp.headers.get("x-csrf-token") or self.client.cookies.get("csrf_token") or self.csrf
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        meta = data.get("meta", {}) if isinstance(data, dict) else {}
+        msg = str(meta.get("msg") or (data.get("message") if isinstance(data, dict) else "") or "")
+        self.last_post = {"path": path, "status": resp.status_code, "msg": msg, "csrf": bool(self.csrf),
+                          "body": resp.text[:300]}
+        if resp.status_code == 403 and _retry:
+            # CSRF-token kan ha gått ut: logga in igen och försök en gång till
+            self.logged_in = False
+            return await self.post(path, body, _retry=False)
         if resp.status_code == 403:
-            raise UniFiError("UniFi tillåter inte ändringen. Kontot i UNIFI_USER måste ha administratörsbehörighet.")
-        if resp.status_code >= 400:
-            raise UniFiError(f"UniFi svarade {resp.status_code} på {path}.")
-        body = resp.json()
-        meta = body.get("meta", {}) if isinstance(body, dict) else {}
-        if meta.get("rc") == "error":
-            raise UniFiError(f"UniFi: {meta.get('msg') or 'okänt fel'}")
-        return body.get("data", []) if isinstance(body, dict) else body
+            if "csrf" in msg.lower():
+                raise UniFiError("UniFi nekade ändringen (CSRF-token saknas eller är ogiltig).")
+            raise UniFiError(f"UniFi nekade ändringen ({msg or '403'}). Kontot i UNIFI_USER måste ha administratörsbehörighet.")
+        if resp.status_code >= 400 or meta.get("rc") == "error":
+            raise UniFiError(f"UniFi svarade {resp.status_code}{': ' + msg if msg else ''} på {path}.")
+        return data.get("data", []) if isinstance(data, dict) else data
 
     async def set_blocked(self, mac: str, blocked: bool) -> None:
         """Blockera eller avblockera en klient (kopplas bort från Wi-Fi och får inte ansluta igen)."""
-        await self.post(f"/api/s/{self.cfg.unifi_site}/cmd/stamgr",
-                        {"cmd": "block-sta" if blocked else "unblock-sta", "mac": mac})
+        rows = await self.post(f"/api/s/{self.cfg.unifi_site}/cmd/stamgr",
+                               {"cmd": "block-sta" if blocked else "unblock-sta", "mac": mac.lower()})
+        # UniFi svarar med klienten; kontrollera att den verkligen fick rätt läge
+        row = next((r for r in rows if norm_mac(r.get("mac")) == mac.lower()), None) if rows else None
+        if row is not None and "blocked" in row and bool(row["blocked"]) != blocked:
+            raise UniFiError(f"UniFi tog emot kommandot men klienten är {'inte ' if blocked else ''}blockerad.")
 
     async def blocked(self) -> list[dict]:
         """Klienter som är blockerade i UniFi (finns inte i stat/sta eftersom de inte får ansluta)."""

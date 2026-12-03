@@ -1353,10 +1353,13 @@ document.querySelector("#table tbody").addEventListener("click", async (e) => {
       const r = await fetch(`api/clients/${encodeURIComponent(bl.dataset.block)}/block`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ block }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.detail || r.status);
+      bl.textContent = block ? "Blockerad ✓" : "Avblockerad ✓";
     } catch (err) {
-      $("problems").innerHTML = `<div class="problem"><b>UniFi</b>Kunde inte ${block ? "blockera" : "avblockera"} ${esc(name)} (${esc(err.message)}).</div>`;
+      bl.disabled = false;
+      alert(`Kunde inte ${block ? "blockera" : "avblockera"} ${name}.\n\n${err.message}`);
+      return;
     }
-    load();
+    setTimeout(load, 600);
     return;
   }
   const ed = e.target.closest("[data-edit]");

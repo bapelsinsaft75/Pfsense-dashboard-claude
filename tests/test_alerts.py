@@ -649,3 +649,34 @@ def test_blocked_clients_in_summary(engine):
     assert by["aa:bb:cc:dd:ee:01"]["can_block"] and not by["aa:bb:cc:dd:ee:01"]["blocked"]
     tv = by["aa:bb:cc:dd:ee:02"]
     assert tv["blocked"] and tv["can_block"] and not tv["online"] and tv["name"] == "Gammal-TV"
+
+
+def test_unifi_block_sends_csrf(monkeypatch):
+    import asyncio
+    import httpx
+    from app.config import Config
+    from app.unifi import UniFi, UniFiError
+    monkeypatch.setenv("UNIFI_URL", "https://unifi.local:8443")
+    monkeypatch.setenv("UNIFI_USER", "admin")
+    monkeypatch.setenv("UNIFI_PASS", "x")
+    seen = []
+
+    def handler(req: httpx.Request):
+        if req.url.path == "/api/login":
+            return httpx.Response(200, json={"meta": {"rc": "ok"}}, headers={"set-cookie": "csrf_token=abc123; Path=/"})
+        if req.url.path.endswith("/cmd/stamgr"):
+            seen.append(req.headers.get("x-csrf-token"))
+            if req.headers.get("x-csrf-token") != "abc123":
+                return httpx.Response(403, json={"meta": {"rc": "error", "msg": "api.err.InvalidCSRFToken"}})
+            import json as _j
+            b = _j.loads(req.content)
+            return httpx.Response(200, json={"meta": {"rc": "ok"}, "data": [{"mac": b["mac"], "blocked": b["cmd"] == "block-sta"}]})
+        return httpx.Response(404)
+
+    async def run():
+        u = UniFi(Config())
+        u.client = httpx.AsyncClient(base_url="https://unifi.local:8443", transport=httpx.MockTransport(handler))
+        await u.set_blocked("AA:BB:CC:DD:EE:01", True)
+        assert seen[-1] == "abc123" and u.last_post["status"] == 200
+        await u.set_blocked("aa:bb:cc:dd:ee:01", False)
+    asyncio.run(run())
