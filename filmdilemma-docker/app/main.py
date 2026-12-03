@@ -1900,6 +1900,79 @@ async def local_request_search(request):
     return ok({"detail": "Söker igen – det kan ta några minuter."})
 
 
+async def _admin_request_item(request):
+    u, e = _require_admin(request)
+    if e:
+        return None, None, e
+    key = request.path_params["key"]
+    data = await requests_view.build(u, "all")
+    it = next((i for i in data["items"] if i["id"] == key), None)
+    if not it:
+        return u, None, err("Önskan finns inte.", 404)
+    return u, it, None
+
+
+@route("/api/local/requests/item/{key}/plex-scan", methods=("POST",))
+async def local_request_plex_scan(request):
+    """Admin: tvinga en genomsökning av Plex-biblioteket för den här önskan (filmer eller serier)."""
+    u, it, e = await _admin_request_item(request)
+    if e:
+        return e
+    if not (config.PLEX_URL and config.PLEX_TOKEN):
+        return err("Plex är inte inställt.", 409)
+    if time.time() - _search_at.get(("plex", it["movie_id"]), 0) < 60:
+        return err("En genomsökning pågår redan. Vänta en minut.", 429)
+    _search_at[("plex", it["movie_id"])] = time.time()
+    try:
+        found = await asyncio.wait_for(plex.scan_now(it["movie_id"], it["media_type"]), timeout=90)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Genomsökning av Plex för %s misslyckades: %s", it["id"], ex)
+        return err("Genomsökningen kunde inte startas just nu.", 502)
+    requests_view.invalidate()
+    return ok({"found": found, "detail": "Hittad – finns nu i Plex." if found else
+               "Plex söker igenom biblioteket. Sidan fortsätter leta var 5:e minut i en timme. "
+               "Hittas den inte kan du koppla den till rätt titel för hand."})
+
+
+@route("/api/local/requests/item/{key}/plex-candidates", methods=("GET",))
+async def local_request_plex_candidates(request):
+    """Admin: titlar i Plex-biblioteket som önskan kan kopplas till."""
+    u, it, e = await _admin_request_item(request)
+    if e:
+        return e
+    q = (request.query_params.get("q") or it.get("title") or "").strip()
+    try:
+        res = await plex.search_library(q, "show" if it["media_type"] == "tv" else "movie")
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Sökning i Plex misslyckades: %s", ex)
+        return err("Kunde inte söka i Plex just nu.", 502)
+    for r in res:
+        r["thumb"] = f"/api/local/plex/thumb/{r['rating_key']}" if r["thumb"] else None
+        r["current"] = r.pop("linked_to") == it["movie_id"]
+    return ok({"query": q, "results": res})
+
+
+@route("/api/local/requests/item/{key}/plex-link", methods=("POST",))
+async def local_request_plex_link(request):
+    """Admin: koppla önskan till en befintlig titel i Plex-biblioteket."""
+    u, it, e = await _admin_request_item(request)
+    if e:
+        return e
+    rk = str((await body_json(request)).get("rating_key") or "").strip()
+    if not rk.isdigit():
+        return err("Välj en titel i Plex.", 400)
+    try:
+        res = await plex.link_item(rk, it["movie_id"])
+    except ValueError as ex:
+        return err(str(ex), 400)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Koppling till Plex misslyckades: %s", ex)
+        return err("Kunde inte nå Plex just nu.", 502)
+    log.info("%s kopplade önskan %s till Plex-titel %s", u["username"], it["id"], rk)
+    requests_view.invalidate()
+    return ok({"detail": f"Kopplad till {res['title']}" + (f" ({res['year']})" if res.get("year") else "") + " i Plex."})
+
+
 @route("/api/local/admin/settings/requests-theme", methods=("GET", "PUT"))
 async def admin_requests_theme(request):
     """Tema för Requests-sidan (A–D), gäller alla. Bara admin kan byta."""

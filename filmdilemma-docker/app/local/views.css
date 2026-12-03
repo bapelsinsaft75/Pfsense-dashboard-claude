@@ -268,3 +268,20 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .rq-theme-opt:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
 .fd-local-root .rq-theme-opt input{margin-top:3px;accent-color:var(--accent)}
 .fd-local-root .rq-theme-opt span{display:flex;flex-direction:column;gap:3px}
+
+/* Requests: admin – genomsök Plex / koppla till titel i Plex */
+.fd-local-root .rq-padmin{margin-top:14px;padding-top:12px;border-top:1px dashed var(--hairline)}
+.fd-local-root .rq-padmin>p.small{margin:0}
+.fd-local-root .rq-padmin-msg{margin:8px 0 0}
+.fd-local-root .rq-link{margin-top:12px}
+.fd-local-root .rq-link-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.fd-local-root .rq-link-form input{flex:1 1 180px;min-width:0;width:auto}
+.fd-local-root .rq-link-form .btn{width:auto!important}
+.fd-local-root .rq-link-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+.fd-local-root .rq-link-list li{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:8px;background:var(--surface-1,transparent);border:1px solid var(--hairline)}
+.fd-local-root .rq-link-list img{width:34px;height:51px;object-fit:cover;border-radius:4px;flex:none}
+.fd-local-root .rq-link-t{flex:1;min-width:0;display:flex;flex-direction:column}
+.fd-local-root .rq-link-t strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-local-root .rq-link-list .btn{width:auto!important;flex:none}
+.fd-local-root .rq-link-cur{color:var(--rq-green);flex:none}
+.fd-local-root .rq-d-extra td{padding:0 12px 12px}

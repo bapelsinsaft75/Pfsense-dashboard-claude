@@ -142,6 +142,11 @@ CREATE TABLE IF NOT EXISTS plex_library (
     year INTEGER,
     added_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS plex_links (   -- admin har kopplat en Plex-titel till en titel på sidan för hand
+    rating_key TEXT PRIMARY KEY,
+    tmdb_id INTEGER NOT NULL,
+    created_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS plex_sections (
     key TEXT PRIMARY KEY,
     title TEXT NOT NULL,

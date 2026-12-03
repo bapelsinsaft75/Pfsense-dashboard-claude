@@ -572,6 +572,85 @@
       }
       return row;
     }
+    // Admin: tvinga genomsökning av Plex-biblioteket, eller koppla önskan till en titel som redan finns i Plex
+    var linkOpen = null;                                // id för önskan vars kopplingsruta är öppen
+    function plexAdmin(it) {
+      var done = it.steps[5].state === "done";
+      var box = el("div", "rq-padmin");
+      if (!done) box.appendChild(el("p", "small", "Finns titeln redan i Plex men syns inte här? Sök igenom biblioteket nu, " +
+        "eller koppla önskan till rätt titel i Plex om sökningen inte hittar den."));
+      var row = el("div", "rq-actions");
+      var out = el("p", "small rq-padmin-msg"); out.hidden = true;
+      if (!done) {
+        var sc = el("button", "btn small-btn", "⟳ Sök igenom Plex nu"); sc.type = "button";
+        sc.addEventListener("click", async function (e) {
+          e.stopPropagation(); sc.disabled = true; sc.textContent = "Söker igenom Plex …";
+          out.hidden = false; out.className = "small rq-padmin-msg"; out.textContent = "Plex söker igenom biblioteket. Det tar upp till en halv minut.";
+          try {
+            var r = await api("/api/local/requests/item/" + encodeURIComponent(it.id) + "/plex-scan", { method: "POST" });
+            out.textContent = r.detail;
+            if (r.found) { note.className = "msg"; note.textContent = it.title + ": finns nu i Plex."; linkOpen = null; load(true); return; }
+          } catch (er) { out.className = "small rq-padmin-msg error"; out.textContent = er.message; }
+          sc.disabled = false; sc.textContent = "⟳ Sök igenom Plex nu";
+        });
+        row.appendChild(sc);
+      }
+      var lk = el("button", "btn small-btn", done ? "Fel titel? Koppla om" : "🔗 Koppla till titel i Plex"); lk.type = "button";
+      row.appendChild(lk);
+      box.appendChild(row); box.appendChild(out);
+      var panel = el("div", "rq-link"); panel.hidden = true; box.appendChild(panel);
+      function openPanel() {
+        linkOpen = it.id; panel.hidden = false; panel.innerHTML = "";
+        var form = el("form", "rq-link-form");
+        var inp = el("input"); inp.type = "search"; inp.value = it.title; inp.setAttribute("aria-label", "Sök titel i Plex");
+        var go = el("button", "btn small-btn", "Sök"); go.type = "submit";
+        var cl = el("button", "btn small-btn", "Stäng"); cl.type = "button";
+        cl.addEventListener("click", function (e) { e.stopPropagation(); linkOpen = null; panel.hidden = true; });
+        form.appendChild(inp); form.appendChild(go); form.appendChild(cl);
+        var list = el("ul", "rq-link-list");
+        panel.appendChild(form); panel.appendChild(list);
+        async function find() {
+          list.innerHTML = ""; list.appendChild(el("li", "small", "Söker i Plex …"));
+          try {
+            var r = await api("/api/local/requests/item/" + encodeURIComponent(it.id) + "/plex-candidates?q=" + encodeURIComponent(inp.value));
+            list.innerHTML = "";
+            if (!r.results.length) list.appendChild(el("li", "small", "Inget i Plex matchar \u201d" + r.query + "\u201d. Prova ett kortare ord."));
+            r.results.forEach(function (c) {
+              var li = el("li");
+              var img = el("img"); img.alt = ""; img.loading = "lazy"; img.src = c.thumb || "/favicon.svg?v=4"; li.appendChild(img);
+              var t = el("div", "rq-link-t");
+              t.appendChild(el("strong", null, c.title + (c.year ? " (" + c.year + ")" : "")));
+              t.appendChild(el("span", "small", [c.library, c.seasons ? c.seasons + (c.seasons === 1 ? " säsong" : " säsonger") : null,
+                c.episodes ? c.episodes + " avsnitt" : null].filter(Boolean).join(" · ")));
+              li.appendChild(t);
+              if (c.current) li.appendChild(el("span", "small rq-link-cur", "Kopplad"));
+              else {
+                var b = el("button", "btn small-btn primary", "Koppla"); b.type = "button";
+                b.addEventListener("click", async function (e) {
+                  e.stopPropagation();
+                  if (!confirm("Koppla önskan om " + it.title + " till " + c.title + (c.year ? " (" + c.year + ")" : "") + " i " + c.library + "?")) return;
+                  b.disabled = true; b.textContent = "Kopplar …";
+                  try {
+                    var res = await api("/api/local/requests/item/" + encodeURIComponent(it.id) + "/plex-link",
+                      { method: "POST", body: JSON.stringify({ rating_key: c.rating_key }) });
+                    note.className = "msg"; note.textContent = it.title + ": " + res.detail;
+                    linkOpen = null; load(true);
+                  } catch (er) { b.disabled = false; b.textContent = "Koppla"; alert(er.message); }
+                });
+                li.appendChild(b);
+              }
+              list.appendChild(li);
+            });
+          } catch (er) { list.innerHTML = ""; list.appendChild(el("li", "small error", er.message)); }
+        }
+        form.addEventListener("submit", function (e) { e.preventDefault(); e.stopPropagation(); find(); });
+        form.addEventListener("click", function (e) { e.stopPropagation(); });
+        find();
+      }
+      lk.addEventListener("click", function (e) { e.stopPropagation(); if (panel.hidden) openPanel(); else { linkOpen = null; panel.hidden = true; } });
+      if (linkOpen === it.id) openPanel();
+      return box;
+    }
     // I Plex: server, bibliotek, kvalitet, speltid och knapparna Spela här (alla) / Spela i Plex (bara Plex-konton)
     function plexBlock(it) {
       var wrap = el("div", "rq-plexinfo");
@@ -626,7 +705,8 @@
           approved: "En administratör behöver godkänna önskan innan sökningen startar.",
           found: "Letar efter en bra version. Det kan ta en stund om titeln är ny eller ovanlig.",
           done: "Filen läggs in i biblioteket.",
-          plex: "Klar och sparad – syns i Plex efter nästa genomsökning av biblioteket."
+          plex: s.sub && /letar/.test(s.sub) ? "Klar och sparad. Sidan letar efter den i Plex var 5:e minut i upp till en timme."
+                                             : "Klar och sparad – syns i Plex efter nästa genomsökning av biblioteket."
         }[s.key] || s.sub || ""));
         if (s.at) d.appendChild(rqRows([["Sedan", rqLong(s.at)]]));
       } else if (s.state === "todo") {
@@ -638,6 +718,7 @@
            s.key === "found" || s.key === "done" ? (s.sub || it.quality) : s.sub]]));
       }
       if (withActions && (s.key !== "plex" || s.state !== "done")) d.appendChild(actions(it, { noDelete: true }));
+      if (s.key === "plex" && DATA && DATA.is_admin) d.appendChild(plexAdmin(it));
       return d;
     }
     function header(it, withChip) {
@@ -834,12 +915,26 @@
           var p = el("button", "btn small-btn rq-btn-play", "▶"); p.type = "button"; p.title = "Spela här"; p.setAttribute("aria-label", "Spela " + it.title + " här");
           p.addEventListener("click", function () { window.fdPlay(it.plex.rating_key, { title: it.title }); }); c4.appendChild(p);
         }
+        var extra = null;
+        if (DATA.is_admin && it.steps[5].state !== "done") {
+          var pb = el("button", "btn small-btn rq-btn-plex", "Plex …"); pb.type = "button";
+          pb.title = "Sök igenom Plex eller koppla till en titel i Plex";
+          extra = el("tr", "rq-d-extra"); var xc = el("td"); xc.colSpan = 4; extra.appendChild(xc);
+          extra.hidden = linkOpen !== it.id;
+          if (!extra.hidden) xc.appendChild(plexAdmin(it));
+          pb.addEventListener("click", function () {
+            extra.hidden = !extra.hidden; xc.innerHTML = "";
+            if (!extra.hidden) xc.appendChild(plexAdmin(it)); else if (linkOpen === it.id) linkOpen = null;
+          });
+          c4.appendChild(pb);
+        }
         if (it.deletable) {
           var d = el("button", "btn small-btn rq-btn-x", "✕"); d.type = "button"; d.title = "Ta bort"; d.setAttribute("aria-label", "Ta bort " + it.title);
           d.addEventListener("click", function () { remove(it, d); }); c4.appendChild(d);
         }
         tr.appendChild(c4);
         tb.appendChild(tr);
+        if (extra) tb.appendChild(extra);
       });
       t.appendChild(tb); wrap.appendChild(t);
       return wrap;
@@ -898,6 +993,7 @@
       if (!document.body.contains(root)) { clearInterval(timer); hideTip(); return; }
       if (document.hidden || !DATA || !DATA.items.some(function (i) { return i.status === "active" || i.status === "pending"; })) return;
       if (document.activeElement && root.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+      if (linkOpen) return;
       load(true).catch(function () {});
     }, 20000);
   }

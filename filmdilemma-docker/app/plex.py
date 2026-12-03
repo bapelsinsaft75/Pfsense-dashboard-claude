@@ -351,8 +351,12 @@ async def sync_library():
                             "seasons": it.get("childCount"), "summary": (it.get("summary") or "")[:500]})
     await _resolve_ids(raw)
 
+    links = manual_links()
+
     # Lokalt id i movies-tabellen: filmer = TMDB-id, serier = TV_OFFSET + TMDB-id
     def local_id(r):
+        if r["rk"] in links:
+            return links[r["rk"]]
         if not r["tmdb"]:
             return None
         return r["tmdb"] if r["type"] == "movie" else db.TV_OFFSET + r["tmdb"]
@@ -489,6 +493,7 @@ async def sync_recent(limit=100, types=None):
     await server_identity()
     added = 0
     conn = db.connect()
+    links = manual_links()
     async with _lan_client() as c:
         for sec in await _sections(c, config.PLEX_TOKEN):
             if types and sec["type"] not in types:
@@ -504,13 +509,16 @@ async def sync_recent(limit=100, types=None):
             for it in r.json()["MediaContainer"].get("Metadata", []) or []:
                 rk = str(it["ratingKey"])
                 known = conn.execute("SELECT tmdb_id FROM plex_items WHERE rating_key=?", (rk,)).fetchone()
-                if known and (known["tmdb_id"] or not _ext_ids(it)):
+                if known and (known["tmdb_id"] or not _ext_ids(it)) and rk not in links:
                     continue   # redan inlagd (eller saknar id helt, t.ex. hemmafilmer)
-                try:
-                    lid = await local_id_for(it)
-                except Exception as e:  # noqa: BLE001
-                    log.info("Snabbsynk: kunde inte koppla %s: %s", it.get("title"), e)
-                    lid = None
+                if rk in links:
+                    lid = links[rk]
+                else:
+                    try:
+                        lid = await local_id_for(it)
+                    except Exception as e:  # noqa: BLE001
+                        log.info("Snabbsynk: kunde inte koppla %s: %s", it.get("title"), e)
+                        lid = None
                 ids = _ext_ids(it)
                 conn.execute("""INSERT OR REPLACE INTO plex_items(section_key,rating_key,type,title,year,thumb,art,tmdb_id,
                     imdb_id,tvdb_id,added_at,episodes,seasons,summary) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -622,6 +630,82 @@ async def sync_loop():
                 log.warning("Seerr-synk misslyckades: %s", e)
             await sync_users()
         await asyncio.sleep(max(5, config.PLEX_SYNC_MINUTES) * 60)
+
+
+# ---------- Manuell koppling och tvingad genomsökning (admin) ----------
+
+def manual_links():
+    return {r["rating_key"]: r["tmdb_id"] for r in db.connect().execute("SELECT rating_key, tmdb_id FROM plex_links")}
+
+
+async def search_library(query, kind=None, limit=25):
+    """Sök titlar i Plex-biblioteken (med admin-token). kind: "movie"/"show"/None. [{rating_key, title, year, library, ...}]"""
+    out = []
+    q = (query or "").strip()
+    if not (q and config.PLEX_URL and config.PLEX_TOKEN):
+        return out
+    conn = db.connect()
+    async with _lan_client() as c:
+        for sec in await _sections(c, config.PLEX_TOKEN):
+            if kind and sec["type"] != kind:
+                continue
+            r = await c.get(f"{config.PLEX_URL}/library/sections/{sec['key']}/all", headers=_headers(config.PLEX_TOKEN),
+                            params={"type": "1" if sec["type"] == "movie" else "2", "title": q, "includeGuids": "1",
+                                    "X-Plex-Container-Start": "0", "X-Plex-Container-Size": str(limit)}, timeout=30)
+            if r.status_code != 200:
+                continue
+            for it in r.json()["MediaContainer"].get("Metadata", []) or []:
+                rk = str(it["ratingKey"])
+                row = conn.execute("SELECT tmdb_id FROM plex_items WHERE rating_key=?", (rk,)).fetchone()
+                out.append({"rating_key": rk, "title": it.get("title"), "year": it.get("year"),
+                            "type": sec["type"], "library": sec["title"], "section_key": sec["key"],
+                            "thumb": bool(it.get("thumb")), "episodes": it.get("leafCount"),
+                            "seasons": it.get("childCount"), "linked_to": row["tmdb_id"] if row else None})
+    return out[:limit]
+
+
+async def link_item(rating_key, lid):
+    """Koppla en Plex-titel till en titel på sidan (lokalt id). Gäller även efter kommande synkar."""
+    rk = str(rating_key)
+    async with _lan_client() as c:
+        r = await c.get(f"{config.PLEX_URL}/library/metadata/{rk}", headers=_headers(config.PLEX_TOKEN), timeout=30)
+        if r.status_code != 200:
+            raise ValueError("Titeln finns inte i Plex.")
+        it = (r.json()["MediaContainer"].get("Metadata") or [None])[0]
+    if not it:
+        raise ValueError("Titeln finns inte i Plex.")
+    typ = it.get("type")
+    if typ not in ("movie", "show") or (typ == "show") != (lid >= db.TV_OFFSET):
+        raise ValueError("Fel sorts titel: en film måste kopplas till en film och en serie till en serie.")
+    sec = str(it.get("librarySectionID") or "")
+    ids = _ext_ids(it)
+    now = int(time.time())
+    conn = db.connect()
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO plex_links(rating_key, tmdb_id, created_at) VALUES(?,?,?)", (rk, lid, now))
+        conn.execute("DELETE FROM plex_items WHERE rating_key=?", (rk,))
+        conn.execute("""INSERT OR REPLACE INTO plex_items(section_key,rating_key,type,title,year,thumb,art,tmdb_id,
+            imdb_id,tvdb_id,added_at,episodes,seasons,summary) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     (sec, rk, typ, it.get("title") or "?", it.get("year"), it.get("thumb"), it.get("art"), lid,
+                      ids.get("imdb"), ids.get("tvdb"), it.get("addedAt"), it.get("leafCount"), it.get("childCount"),
+                      (it.get("summary") or "")[:500]))
+        conn.execute("DELETE FROM plex_library WHERE rating_key=?", (rk,))
+        conn.execute("INSERT OR REPLACE INTO plex_library(tmdb_id,rating_key,title,year,added_at) VALUES(?,?,?,?,?)",
+                     (lid, rk, it.get("title"), it.get("year"), it.get("addedAt")))
+        conn.execute("UPDATE requests SET status='available' WHERE movie_id=?", (lid,))
+    if lid in _watch:
+        _watch[lid]["since"] = time.time() - WATCH_MAX - 1
+    return {"rating_key": rk, "title": it.get("title"), "year": it.get("year")}
+
+
+async def scan_now(movie_id, media_type):
+    """Admin: tvinga en genomsökning av rätt sorts bibliotek nu och börja bevaka titeln en timme till."""
+    typ = "show" if media_type == "tv" else "movie"
+    await _scan_sections({typ})
+    _watch[movie_id] = {"type": typ, "since": time.time(), "scanned": True}
+    await asyncio.sleep(20)                 # en kort stund för Plex att läsa in nya filer
+    await sync_recent(limit=60, types={typ})
+    return bool(db.connect().execute("SELECT 1 FROM plex_library WHERE tmdb_id=?", (movie_id,)).fetchone())
 
 
 # ---------- Bevakning av "Snart i Plex" ----------
