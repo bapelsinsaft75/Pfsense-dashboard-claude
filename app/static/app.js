@@ -849,7 +849,9 @@ function renderStatus(d) {
     else if (k === "vpn" && !enabled) { cls = "off"; title = "Ingen OpenVPN-klient hittad i pfSense"; }
     else if (enabled && s.error) { cls = "err"; title = s.error; if (k !== "vpn") problems.push([label, s.error]); }
     else if (enabled) { cls = ""; title = "Väntar på data"; }
-    chips.push(`<span class="chip ${cls}" title="${esc(title)}">${label}</span>`);
+    chips.push(k === "unifi" && enabled
+      ? `<button type="button" class="chip ${cls}" data-goto="unifi-card" title="${esc(title)} · Klicka för att se UniFi-enheterna">${label}</button>`
+      : `<span class="chip ${cls}" title="${esc(title)}">${label}</span>`);
   }
   // Plex-servrar direkt efter VPN
   const plexChips = ((d.plex || {}).servers || []).map((p) => {
@@ -1277,14 +1279,17 @@ function renderTable(d) {
     : state.sortKey === "now" ? c.down_bps + c.up_bps : state.sortKey === "dns" ? phDns(c.id).total : state.sortKey === "ip" ? ipn(c.ip) : state.sortKey === "name" ? c.name.toLowerCase() : c.bytes;
   const dev = state.devF;
   const connOk = (c) => !state.connF || (state.connF === "unknown" ? !c.conn : c.conn && c.conn.kind === state.connF);
-  const statusOk = (c) => !state.statusF || (state.statusF === "online" ? c.online : !c.online);
+  const statusOk = (c) => !state.statusF || (state.statusF === "blocked" ? c.blocked : state.statusF === "online" ? c.online : !c.online && !c.blocked);
+  const nBlocked = d.clients.filter((c) => c.blocked).length;
+  $("statusf-blocked").hidden = !nBlocked && state.statusF !== "blocked";
+  $("statusf-blocked").textContent = nBlocked ? `Blockerade (${nBlocked})` : "Blockerade";
   const rows = d.clients.filter((c) => connOk(c) && statusOk(c) && (!dev || (c.conn && c.conn.dev === dev))
     && (!q || `${c.name} ${c.ip || ""} ${c.mac || ""}`.toLowerCase().includes(q)))
     .sort((a, b) => { const x = val(a), y = val(b); return (x > y ? 1 : x < y ? -1 : 0) * state.sortDir; });
   const LIMIT = 10;
   const showAll = state.clAll || rows.length <= LIMIT + 2;
   const shown = showAll ? rows : rows.slice(0, LIMIT);
-  document.querySelector("#table tbody").innerHTML = rows.length ? shown.map((c) => `<tr class="pickable${state.mapFilter === c.id ? " sel" : ""}" data-id="${esc(c.id)}"><td>${nameCell(c)}</td><td class="ip">${esc(c.ip || "–")}</td><td>${connHTML(c)}</td><td>${esc((c.mac || "–").toUpperCase())}</td><td><span class="pill${c.online ? "" : " idle"}">${c.online ? "Online" : "Inaktiv"}</span></td><td class="r-right num">${c.online && (c.down_bps + c.up_bps) > 0 ? fmtRate(c.down_bps + c.up_bps) + " Mbit/s" : "–"}</td><td class="r-right num">${fmtBytes(c.bytes)}</td>${phEnabled() ? phCell(c.id) : ""}</tr>`).join("")
+  document.querySelector("#table tbody").innerHTML = rows.length ? shown.map((c) => `<tr class="pickable${state.mapFilter === c.id ? " sel" : ""}" data-id="${esc(c.id)}"><td>${nameCell(c)}</td><td class="ip">${esc(c.ip || "–")}</td><td>${connHTML(c)}</td><td>${esc((c.mac || "–").toUpperCase())}</td><td><span class="stcell"><span class="pill${c.blocked ? " err" : c.online ? "" : " idle"}">${c.blocked ? "Blockerad" : c.online ? "Online" : "Inaktiv"}</span>${c.can_block ? `<button type="button" class="btn sm ${c.blocked ? "okb" : "red"}" data-block="${esc(c.id)}" data-on="${c.blocked ? 0 : 1}" title="${c.blocked ? "Släpp in klienten på Wi-Fi igen" : "Koppla bort klienten från Wi-Fi och hindra den från att ansluta"}">${c.blocked ? "Avblockera" : "Blockera"}</button>` : ""}</span></td><td class="r-right num">${c.online && (c.down_bps + c.up_bps) > 0 ? fmtRate(c.down_bps + c.up_bps) + " Mbit/s" : "–"}</td><td class="r-right num">${fmtBytes(c.bytes)}</td>${phEnabled() ? phCell(c.id) : ""}</tr>`).join("")
     : `<tr><td colspan="${phEnabled() ? 8 : 7}" class="muted">Inga klienter matchar filtret.</td></tr>`;
   const of = rows.length === d.clients.length ? "" : ` (av ${d.clients.length})`;
   $("filter-count").textContent = shown.length < rows.length ? `visar ${shown.length} av ${rows.length}${of}` : `${rows.length} klienter${of}`;
@@ -1335,7 +1340,25 @@ async function saveName(id) {
   state.editing = null; state.editValue = null;
   load();
 }
-document.querySelector("#table tbody").addEventListener("click", (e) => {
+document.querySelector("#table tbody").addEventListener("click", async (e) => {
+  const bl = e.target.closest("[data-block]");
+  if (bl) {
+    e.stopPropagation();
+    const c = (state.data.clients || []).find((x) => x.id === bl.dataset.block);
+    const block = bl.dataset.on === "1", name = c ? c.name : bl.dataset.block;
+    if (!confirm(block ? `Blockera ${name}?\n\nDen kopplas bort från Wi-Fi och kan inte ansluta igen förrän du avblockerar den. Du hittar den under fliken Blockerade.`
+      : `Avblockera ${name}?\n\nDen får ansluta till Wi-Fi igen.`)) return;
+    bl.disabled = true;
+    try {
+      const r = await fetch(`api/clients/${encodeURIComponent(bl.dataset.block)}/block`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ block }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || r.status);
+    } catch (err) {
+      $("problems").innerHTML = `<div class="problem"><b>UniFi</b>Kunde inte ${block ? "blockera" : "avblockera"} ${esc(name)} (${esc(err.message)}).</div>`;
+    }
+    load();
+    return;
+  }
   const ed = e.target.closest("[data-edit]");
   if (ed) {
     e.stopPropagation();

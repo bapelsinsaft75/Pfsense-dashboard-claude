@@ -71,6 +71,44 @@ class UniFi:
         body = resp.json()
         return body.get("data", []) if isinstance(body, dict) else body
 
+    async def post(self, path: str, body: dict) -> list[dict]:
+        if not self.logged_in:
+            await self.login()
+        headers = {"x-csrf-token": self.csrf} if self.csrf else None
+        try:
+            resp = await self.client.post(self.prefix + path, json=body, headers=headers)
+            if resp.status_code == 401:
+                await self.login()
+                headers = {"x-csrf-token": self.csrf} if self.csrf else None
+                resp = await self.client.post(self.prefix + path, json=body, headers=headers)
+        except httpx.HTTPError as exc:
+            raise UniFiError(f"Kan inte nå UniFi ({exc.__class__.__name__}): {exc}") from exc
+        if resp.status_code == 403:
+            raise UniFiError("UniFi tillåter inte ändringen. Kontot i UNIFI_USER måste ha administratörsbehörighet.")
+        if resp.status_code >= 400:
+            raise UniFiError(f"UniFi svarade {resp.status_code} på {path}.")
+        body = resp.json()
+        meta = body.get("meta", {}) if isinstance(body, dict) else {}
+        if meta.get("rc") == "error":
+            raise UniFiError(f"UniFi: {meta.get('msg') or 'okänt fel'}")
+        return body.get("data", []) if isinstance(body, dict) else body
+
+    async def set_blocked(self, mac: str, blocked: bool) -> None:
+        """Blockera eller avblockera en klient (kopplas bort från Wi-Fi och får inte ansluta igen)."""
+        await self.post(f"/api/s/{self.cfg.unifi_site}/cmd/stamgr",
+                        {"cmd": "block-sta" if blocked else "unblock-sta", "mac": mac})
+
+    async def blocked(self) -> list[dict]:
+        """Klienter som är blockerade i UniFi (finns inte i stat/sta eftersom de inte får ansluta)."""
+        rows = await self.get(f"/api/s/{self.cfg.unifi_site}/rest/user")
+        out = []
+        for r in rows:
+            mac = norm_mac(r.get("mac"))
+            if mac and r.get("blocked"):
+                out.append({"mac": mac, "name": r.get("name"), "hostname": r.get("hostname"),
+                            "ip": r.get("last_ip") or r.get("fixed_ip"), "wired": bool(r.get("is_wired")), "oui": r.get("oui")})
+        return out
+
     async def fetch(self) -> tuple[list[dict], list[dict]]:
         site = self.cfg.unifi_site
         clients = await self.get(f"/api/s/{site}/stat/sta")

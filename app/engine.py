@@ -113,6 +113,7 @@ class Engine:
         self.clients: dict[str, dict] = {}  # cid (mac) → info från pfSense
         self.ip_to_cid: dict[str, str] = {}
         self.unifi_clients: dict[str, dict] = {}
+        self.unifi_blocked: dict[str, dict] = {}  # mac → info om klienter som är blockerade i UniFi
         self.devices: dict[str, dict] = {}
 
         self.rates: dict[str, tuple[float, float]] = {}  # används av webbsidan
@@ -963,7 +964,7 @@ class Engine:
         totals = self.history.client_totals(since)
         known = self.history.known_clients(since)
 
-        cids = set(self.clients) | set(self.unifi_clients) | set(totals)
+        cids = set(self.clients) | set(self.unifi_clients) | set(totals) | set(self.unifi_blocked)
         clients = []
         for cid in cids:
             c = self.clients.get(cid, {})
@@ -974,8 +975,12 @@ class Engine:
                 continue
             up, down = totals.get(cid, (0, 0))
             rd, ru = self.rates.get(cid, (0.0, 0.0))
-            online = bool(c.get("online")) or u is not None
-            name = self.display_name(cid, k)
+            blk = self.unifi_blocked.get(cid)
+            if blk and not ip:
+                ip = blk.get("ip")
+            online = (bool(c.get("online")) or u is not None) and not blk
+            name = self.display_name(cid, k) if not (blk and cid not in self.aliases and self.display_name(cid, k) == cid) \
+                else (blk.get("name") or blk.get("hostname") or cid)
             item = {
                 "id": cid,
                 "name": name,
@@ -1000,7 +1005,13 @@ class Engine:
                 dev = self.devices.get(u.get("dev") or "")
                 conn["dev_name"] = dev["name"] if dev else None
                 item["conn"] = conn
-            item["type"] = guess_type(name, c.get("dhcp_hostname"), (u or {}).get("hostname"), (u or {}).get("oui"),
+            item["blocked"] = bool(blk)
+            # blockera/avblockera går för trådlösa klienter i UniFi, och för de som redan är blockerade
+            item["can_block"] = self.status["unifi"]["enabled"] and not cid.startswith("ip-") and (
+                bool(blk) or bool(u and u.get("kind") == "wifi"))
+            if blk and not item["conn"]:
+                item["conn"] = {"kind": "wired" if blk.get("wired") else "wifi", "dev": None, "dev_name": None}
+            item["type"] = guess_type(name, c.get("dhcp_hostname"), (u or blk or {}).get("hostname"), (u or blk or {}).get("oui"),
                                       kind=(u or {}).get("kind"))
             clients.append(item)
         clients.sort(key=lambda x: (x["bytes"], x["down_bps"] + x["up_bps"]), reverse=True)

@@ -639,3 +639,13 @@ def test_sms_via_own_service(monkeypatch, tmp_path):
         s.send("x", ["+46701234567", "+46731112233"])
     with pytest.raises(RuntimeError, match="SMS_TOKEN"):
         s.send("x", ["+46701234567"])
+
+
+def test_blocked_clients_in_summary(engine):
+    engine.status["unifi"]["enabled"] = True
+    engine.unifi_clients = {"aa:bb:cc:dd:ee:01": {"mac": "aa:bb:cc:dd:ee:01", "ip": "192.168.1.50", "kind": "wifi", "alias": "Telefon"}}
+    engine.unifi_blocked = {"aa:bb:cc:dd:ee:02": {"mac": "aa:bb:cc:dd:ee:02", "name": "Gammal-TV", "ip": "192.168.1.60", "wired": False}}
+    by = {c["id"]: c for c in engine.summary()["clients"]}
+    assert by["aa:bb:cc:dd:ee:01"]["can_block"] and not by["aa:bb:cc:dd:ee:01"]["blocked"]
+    tv = by["aa:bb:cc:dd:ee:02"]
+    assert tv["blocked"] and tv["can_block"] and not tv["online"] and tv["name"] == "Gammal-TV"

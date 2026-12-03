@@ -113,6 +113,10 @@ async def unifi_once(engine: Engine, uf: UniFi) -> None:
     try:
         sta, dev = await uf.fetch()
         engine.update_unifi(sta, dev)
+        try:
+            engine.unifi_blocked = {b["mac"]: b for b in await uf.blocked()}
+        except UniFiError as exc:
+            log.debug("Blockerade klienter: %s", exc)
         engine.mark("unifi", True)
     except UniFiError as exc:
         engine.mark("unifi", False, str(exc))
@@ -526,6 +530,36 @@ async def ack_alert(alert_id: int):
 async def ack_all():
     engine: Engine = app.state.engine
     return {"ok": True, "count": engine.alerts.ack_all()}
+
+
+@app.post("/api/clients/{cid}/block")
+async def block_client(cid: str, body: dict = Body(...)):
+    """Blockera eller avblockera en trådlös klient i UniFi."""
+    engine: Engine = app.state.engine
+    from .pfsense import norm_mac
+    mac = norm_mac(cid)
+    if not mac:
+        raise HTTPException(400, "Klienten saknar MAC-adress.")
+    block = bool(body.get("block"))
+    uf = getattr(app.state, "uf", None)
+    if not engine.cfg.demo:
+        if not uf:
+            raise HTTPException(400, "UniFi är inte konfigurerat.")
+        try:
+            await uf.set_blocked(mac, block)
+        except UniFiError as exc:
+            raise HTTPException(502, str(exc)) from exc
+    name = engine.display_name(mac)
+    if block:
+        u = engine.unifi_clients.pop(mac, None) or {}
+        engine.unifi_blocked[mac] = {"mac": mac, "name": u.get("alias") or name, "hostname": u.get("hostname"),
+                                     "ip": u.get("ip"), "wired": u.get("kind") == "wired", "oui": u.get("oui"), "_u": u}
+    else:
+        b = engine.unifi_blocked.pop(mac, None) or {}
+        if engine.cfg.demo and b.get("_u"):  # i demoläget finns ingen UniFi som hämtar klienten igen
+            engine.unifi_clients[mac] = b["_u"]
+    engine.alerts.note("unifi_block", f"UniFi: {'blockerade' if block else 'avblockerade'} {name}", "Ändrat från dashboarden.")
+    return {"mac": mac, "blocked": block}
 
 
 @app.put("/api/clients/{cid}/name")
