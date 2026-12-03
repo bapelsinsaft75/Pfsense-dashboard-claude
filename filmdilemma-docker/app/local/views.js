@@ -572,7 +572,7 @@
       }
       return row;
     }
-    // I Plex: server, bibliotek, kvalitet, speltid och knapparna Spela/Öppna i Plex
+    // I Plex: server, bibliotek, kvalitet, speltid och knapparna Spela här (alla) / Spela i Plex (bara Plex-konton)
     function plexBlock(it) {
       var wrap = el("div", "rq-plexinfo");
       var p = it.plex || {};
@@ -581,12 +581,12 @@
                                ["I Plex sedan", it.steps[5].at ? rqLong(it.steps[5].at) : null]]));
       var btns = el("div", "rq-actions");
       if (p.rating_key && window.fdPlay) {
-        var play = el("button", "btn small-btn primary", "▶ Spela i Plex"); play.type = "button";
+        var play = el("button", "btn small-btn primary", "▶ Spela här"); play.type = "button";
         play.addEventListener("click", function (e) { e.stopPropagation(); window.fdPlay(p.rating_key, { title: it.title }); });
         btns.appendChild(play);
       }
       if (p.open_url) {
-        var a = el("a", "btn small-btn", "Öppna i Plex"); a.href = p.open_url; a.target = "_blank"; a.rel = "noopener";
+        var a = el("a", "btn small-btn", "▶ Spela i Plex"); a.href = p.open_url; a.target = "_blank"; a.rel = "noopener";
         a.addEventListener("click", function (e) { e.stopPropagation(); });
         btns.appendChild(a);
       }
@@ -596,7 +596,7 @@
           var bits = [d.video, d.duration].filter(Boolean);
           q.textContent = bits.join(" · ") || it.quality || "–";
           if (d.plex_url && !p.open_url) {
-            var a2 = el("a", "btn small-btn", "Öppna i Plex"); a2.href = d.plex_url; a2.target = "_blank"; a2.rel = "noopener"; btns.appendChild(a2);
+            var a2 = el("a", "btn small-btn", "▶ Spela i Plex"); a2.href = d.plex_url; a2.target = "_blank"; a2.rel = "noopener"; btns.appendChild(a2);
           }
         }).catch(function () { q.textContent = it.quality || "–"; });
       }
@@ -831,7 +831,7 @@
           var s = el("button", "btn small-btn rq-btn-search", "⟳ Sök igen"); s.type = "button";
           s.addEventListener("click", function () { search(it, s); }); c4.appendChild(s);
         } else if (it.status === "done" && it.plex && it.plex.rating_key && window.fdPlay) {
-          var p = el("button", "btn small-btn rq-btn-play", "▶"); p.type = "button"; p.title = "Spela i Plex"; p.setAttribute("aria-label", "Spela " + it.title + " i Plex");
+          var p = el("button", "btn small-btn rq-btn-play", "▶"); p.type = "button"; p.title = "Spela här"; p.setAttribute("aria-label", "Spela " + it.title + " här");
           p.addEventListener("click", function () { window.fdPlay(it.plex.rating_key, { title: it.title }); }); c4.appendChild(p);
         }
         if (it.deletable) {

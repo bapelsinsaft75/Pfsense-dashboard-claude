@@ -261,6 +261,9 @@ def _track(c):
         S["approved"].update(state="done", label="Godkänd")
 
     hist = (det or {}).get("history") or []
+    # Bara det som hänt efter önskan (en serie/film kan ha laddats ner tidigare)
+    if c.get("requested_at"):
+        hist = [h for h in hist if (h.get("at") or 0) >= c["requested_at"] - 120]
     grabs = [h for h in hist if h["kind"] == "grabbed"]
     last_grab = grabs[-1] if grabs else None
     imports = [h for h in hist if h["kind"] == "imported"]
@@ -365,6 +368,8 @@ def _track(c):
         # 5. Klar (importerad och sparad)
         if has_file or in_plex:
             at = ((det or {}).get("file") or {}).get("at") or (imports[-1]["at"] if imports else None)
+            if at and c.get("requested_at") and at < c["requested_at"] - 120:
+                at = None                      # fanns redan innan önskan
             S["done"].update(state="done", at=at, sub=quality)
             if at:
                 ev.append({"at": at, "text": "Klar och sparad", "step": "done", "state": "done"})
