@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import re
+import threading
 import time
 import urllib.parse
 
@@ -480,8 +481,9 @@ async def local_id_for(meta):
     return lid
 
 
-async def sync_recent(limit=100):
-    """Snabbsynk: lägger in det senast tillagda i Plex (filmer och serier) utan att vänta på bibliotekssynken."""
+async def sync_recent(limit=100, types=None):
+    """Snabbsynk: lägger in det senast tillagda i Plex (filmer och serier) utan att vänta på bibliotekssynken.
+    types: begränsa till biblioteken av en viss sort ({"movie"}, {"show"}); None = alla."""
     if not (config.PLEX_URL and config.PLEX_TOKEN):
         return 0
     await server_identity()
@@ -489,8 +491,12 @@ async def sync_recent(limit=100):
     conn = db.connect()
     async with _lan_client() as c:
         for sec in await _sections(c, config.PLEX_TOKEN):
+            if types and sec["type"] not in types:
+                continue
+            # Serier sorteras på senast tillagda avsnitt, så nya avsnitt i en befintlig serie också kommer med
+            sort = "addedAt:desc" if sec["type"] == "movie" else "episode.addedAt:desc"
             r = await c.get(f"{config.PLEX_URL}/library/sections/{sec['key']}/all", headers=_headers(config.PLEX_TOKEN),
-                            params={"type": "1" if sec["type"] == "movie" else "2", "sort": "addedAt:desc",
+                            params={"type": "1" if sec["type"] == "movie" else "2", "sort": sort,
                                     "includeGuids": "1", "X-Plex-Container-Start": "0",
                                     "X-Plex-Container-Size": str(limit)}, timeout=60)
             if r.status_code != 200:
@@ -616,6 +622,77 @@ async def sync_loop():
                 log.warning("Seerr-synk misslyckades: %s", e)
             await sync_users()
         await asyncio.sleep(max(5, config.PLEX_SYNC_MINUTES) * 60)
+
+
+# ---------- Bevakning av "Snart i Plex" ----------
+# När en önskan är klar och sparad men ännu inte syns i Plex-biblioteket letar sidan i rätt sorts bibliotek
+# (film- eller seriebiblioteken) var 5:e minut, i högst en timme per titel.
+
+WATCH_EVERY = 300
+WATCH_MAX = 3600
+_watch = {}          # movie_id -> {"type": "movie"/"show", "since": tid, "scanned": bool}
+_watch_wake = threading.Event()
+
+
+def watch_for(movie_id, media_type):
+    """Börja bevaka en titel. Returnerar True medan bevakningen pågår (högst WATCH_MAX sekunder)."""
+    now = time.time()
+    w = _watch.get(movie_id)
+    if w is None:
+        _watch[movie_id] = {"type": "show" if media_type == "tv" else "movie", "since": now, "scanned": False}
+        _watch_wake.set()
+        return True
+    return now - w["since"] < WATCH_MAX
+
+
+def watching(movie_id):
+    w = _watch.get(movie_id)
+    return bool(w) and time.time() - w["since"] < WATCH_MAX
+
+
+async def _scan_sections(types):
+    """Be Plex söka igenom biblioteken av rätt sort (som en manuell 'Sök igenom biblioteksfiler')."""
+    async with _lan_client() as c:
+        for sec in await _sections(c, config.PLEX_TOKEN):
+            if sec["type"] in types:
+                try:
+                    await c.get(f"{config.PLEX_URL}/library/sections/{sec['key']}/refresh",
+                                headers=_headers(config.PLEX_TOKEN), timeout=20)
+                except httpx.HTTPError as e:
+                    log.info("Kunde inte starta genomsökning av %s: %s", sec["title"], e)
+
+
+async def watch_loop():
+    while True:
+        _watch_wake.clear()
+        now = time.time()
+        active = {k: w for k, w in list(_watch.items()) if now - w["since"] < WATCH_MAX}
+        if active and config.PLEX_URL and config.PLEX_TOKEN:
+            types = {w["type"] for w in active.values()}
+            fresh = {w["type"] for w in active.values() if not w["scanned"]}
+            try:
+                if fresh:
+                    await _scan_sections(fresh)
+                    for w in active.values():
+                        w["scanned"] = True
+                    await asyncio.sleep(60)      # ge Plex en stund att läsa in filerna
+                await sync_recent(limit=60, types=types)
+                conn = db.connect()
+                found = [k for k in active if conn.execute(
+                    "SELECT 1 FROM plex_library WHERE tmdb_id=?", (k,)).fetchone()]
+                for k in found:
+                    _watch[k]["since"] = now - WATCH_MAX - 1   # klar: bevaka inte mer
+                if found:
+                    log.info("Bevakning: %d titel(er) finns nu i Plex", len(found))
+                    from . import requests_view
+                    requests_view.invalidate()
+            except Exception as e:  # noqa: BLE001
+                log.info("Bevakning av Plex misslyckades: %s", e)
+        # Glöm titlar som bevakats färdigt för länge sedan (så minnet inte växer)
+        for k, w in list(_watch.items()):
+            if now - w["since"] > 86400:
+                _watch.pop(k, None)
+        await asyncio.to_thread(_watch_wake.wait, WATCH_EVERY)
 
 
 # ---------- Önskningar ----------

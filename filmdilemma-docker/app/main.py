@@ -2538,6 +2538,7 @@ async def lifespan(app):
         tasks.append(asyncio.create_task(_safe(imdb.loop())))
     if config.PLEX_URL and config.PLEX_TOKEN:
         _start_thread(plex.sync_loop, "plex-sync")
+        _start_thread(plex.watch_loop, "plex-bevakning")
     if tmdb_import.configured():
         _start_thread(tmdb_import.refresh_loop, "tmdb-nya-filmer")
     yield
