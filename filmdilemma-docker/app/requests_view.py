@@ -1,4 +1,4 @@
-"""Requests-sidan: önskningar med status steg för steg (Seerr -> nedladdning -> Plex).
+"""Requests-sidan: önskningar steg för steg (Begärd → Godkänd → Hittad → Laddas ner → Klar → I Plex).
 
 Med Seerr konfigurerat hämtas önskningarna direkt från Seerr, så även sådant som önskats inne i Seerr syns.
 Vanliga användare ser bara sina egna önskningar. Admin (Plex-serverns ägare) ser allas.
@@ -183,226 +183,229 @@ def _find_torrent(torrents, titles, year, media):
     return best
 
 
-def _fmt_clock(seconds):
-    """När nedladdningen beräknas vara klar, i svensk tid: "kl. 23:45" eller "i morgon kl. 07:10"."""
-    from datetime import datetime, timedelta
-    from zoneinfo import ZoneInfo
-    tz = ZoneInfo("Europe/Stockholm")
-    now = datetime.now(tz)
-    t = now + timedelta(seconds=int(seconds))
-    if t.date() == now.date():
-        return f"kl. {t:%H:%M}"
-    if t.date() == (now + timedelta(days=1)).date():
-        return f"i morgon kl. {t:%H:%M}"
-    return f"{t.day}/{t.month} kl. {t:%H:%M}"
+STEPS = [("requested", "Begärd"), ("approved", "Godkänd"), ("found", "Hittad"), ("download", "Laddas ner"),
+         ("done", "Klar"), ("plex", "I Plex")]
 
 
-def _download_text(info):
-    """Rubrik (läge + procent) och rad med tid kvar, klockslag, hastighet och källor."""
-    state = info["state"] or "downloading"
-    label = QBIT_STATES.get(state, "Laddar ner")
-    pct = info["pct"]
-    if pct is None:
-        head = label
-    elif label == "Laddar ner":
-        head = f"Laddar ner {pct} %"
-    else:
-        head = f"{pct} % – {label[0].lower() + label[1:]}"
-    eta = info["eta"] if info["eta"] and 0 < info["eta"] < 8640000 else None
-    paused = state in ("pausedDL", "stoppedDL", "queuedDL")
-    bits = []
-    if eta and not paused:
-        bits.append(f"{_fmt_eta(eta)} kvar (klar {_fmt_clock(eta)})")
-    elif not paused and state not in ("uploading",):
-        bits.append("Tid kvar okänd")
-    if state in ("downloading", "forcedDL") and _fmt_speed(info["speed"]):
-        bits.append(_fmt_speed(info["speed"]))
-    if info["seeds"] is not None:
-        bits.append(f"{info['seeds']} källor")
-    return head, " · ".join(bits) or None
-
-
-def _fmt_when(iso):
-    """ISO-tid från Seerr -> "24 nov 18:00" i svensk tid."""
-    if not iso:
+def _epoch(v):
+    """Seerr-tid (ISO) eller databasens "YYYY-MM-DD HH:MM:SS" (UTC) -> unix-tid."""
+    if not v:
         return None
-    try:
-        from datetime import datetime
-        from zoneinfo import ZoneInfo
-        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
-        if t.tzinfo is None:
-            from datetime import timezone
-            t = t.replace(tzinfo=timezone.utc)
-        t = t.astimezone(ZoneInfo("Europe/Stockholm"))
-        months = "jan feb mar apr maj jun jul aug sep okt nov dec".split()
-        return f"{t.day} {months[t.month - 1]} {t:%H:%M}"
-    except (ValueError, KeyError):
+    if isinstance(v, (int, float)):
+        return int(v)
+    v = str(v)
+    if " " in v and "T" not in v:
+        v = v.replace(" ", "T") + "Z"
+    return arr._ts(v)
+
+
+def _gb(n):
+    if not n:
         return None
+    g = n / 1_000_000_000
+    return (f"{g:.1f} GB" if g >= 1 else f"{n / 1_000_000:.0f} MB").replace(".", ",")
 
 
-def _stages(ctx):
-    """Bygger stegen från önskan till Plex. state: done / current / todo / failed.
+def _dur(sec):
+    if sec is None or sec < 0:
+        return None
+    m = int(sec // 60)
+    if m < 60:
+        return f"{max(m, 1)} min"
+    h, m = divmod(m, 60)
+    return f"{h} h {m} min" if m else f"{h} h"
 
-    ctx: mode, media (movie/tv), watchlist_at, auto, seerr_at, req_status, media_status, downloads, torrents, in_plex
+
+def _track(c):
+    """Sex fasta steg (Begärd → Godkänd → Hittad → Laddas ner → Klar → I Plex) med tider, plus en tidslinje.
+
+    c: media, requested_at, requested_by, approval (approved/auto/pending/declined/waiting/none), approved_at,
+       approved_by, add_failed, arr (arr.detail eller None), seerr_status (mediastatus), seerr_downloads,
+       torrents, plex ({at, rk, library} eller None), own (egna händelser), can_search
+    Inga namn på tjänsterna bakom (Radarr, Sonarr, Seerr, nedladdningsklient) – bara vad som händer.
     """
-    st = []
-    tool = "Sonarr" if ctx["media"] == "tv" else "Radarr"
-    in_plex, mstatus, req = ctx["in_plex"], ctx.get("media_status"), ctx.get("req_status")
-    available, partly = mstatus == 5, mstatus == 4
-    in_seerr = ctx.get("seerr_at") is not None
+    now = int(time.time())
+    S = {k: {"key": k, "label": lab, "state": "todo", "at": None, "by": None, "sub": None} for k, lab in STEPS}
+    ev = []
+    is_tv = c["media"] == "tv"
+    plex_info = c.get("plex")
+    det = c.get("arr") or None
+    if det and (det.get("error") and not det.get("exists")):
+        det = None if det.get("error") == "not-configured" else det
 
-    # 1. Plex-watchlist (eller direkt i Seerr)
-    if ctx["mode"] == "watchlist" and (ctx.get("watchlist_at") or ctx.get("auto") or not in_seerr):
-        st.append({"key": "watchlist", "label": "På din Plex-watchlist", "state": "done",
-                   "detail": "Lagd " + _fmt_when(ctx["watchlist_at"]) if ctx.get("watchlist_at") and _fmt_when(ctx["watchlist_at"])
-                   else "Seerr hämtade den från din watchlist"})
-    elif in_seerr:
-        st.append({"key": "sent", "label": "Önskad i Seerr", "state": "done", "detail": _fmt_when(ctx["seerr_at"])})
+    # 1. Begärd
+    S["requested"].update(state="done", at=c.get("requested_at"), by=c.get("requested_by"))
+    ev.append({"at": c.get("requested_at"), "text": "Begärd" + (f" av {c['requested_by']}" if c.get("requested_by") else ""),
+               "step": "requested", "state": "done"})
 
-    # 2. Seerr har sett önskan (behövs inte när önskan gjordes direkt i Seerr)
-    if (ctx["mode"] == "watchlist" or not in_seerr) and st[-1]["key"] == "watchlist":
-        if in_seerr:
-            st.append({"key": "seerr", "label": "Seerr har tagit emot önskan", "state": "done",
-                       "detail": _fmt_when(ctx["seerr_at"])})
-        elif in_plex:
-            st.append({"key": "seerr", "label": "Seerr", "state": "done", "detail": "Behövdes inte – redan i Plex"})
-        elif ctx.get("has_seerr"):
-            st.append({"key": "seerr", "label": "Väntar på att Seerr hittar den", "state": "current",
-                       "detail": "Seerr läser Plex-watchlistor med några minuters mellanrum"})
+    # 2. Godkänd
+    ap, ap_at = c.get("approval"), c.get("approved_at")
+    problem = None
+    if ap == "declined":
+        S["approved"].update(state="failed", label="Nekad", at=ap_at, by=c.get("approved_by"))
+        ev.append({"at": ap_at, "text": "Nekad" + (f" av {c['approved_by']}" if c.get("approved_by") else ""),
+                   "step": "approved", "state": "failed"})
+        problem = "Nekad"
+    elif ap in ("approved", "auto"):
+        at = ap_at or c.get("requested_at")
+        by = c.get("approved_by") or "automatiskt"
+        after = (at - c["requested_at"]) if at and c.get("requested_at") else None
+        S["approved"].update(state="done", at=at, by=by, sub=("efter " + _dur(after)) if after and after >= 60 else None)
+        ev.append({"at": at, "text": ("Godkänd av " + by) if by != "automatiskt" else "Godkänd automatiskt",
+                   "sub": S["approved"]["sub"], "step": "approved", "state": "done"})
+    elif ap == "pending":
+        S["approved"].update(state="current", label="Väntar på godkännande")
+    elif ap == "waiting":
+        S["approved"].update(state="current", label="Tas emot", sub="plockas upp inom några minuter")
+    if plex_info and S["approved"]["state"] != "done" and ap != "declined":
+        S["approved"].update(state="done", label="Godkänd")
+
+    hist = (det or {}).get("history") or []
+    grabs = [h for h in hist if h["kind"] == "grabbed"]
+    last_grab = grabs[-1] if grabs else None
+    imports = [h for h in hist if h["kind"] == "imported"]
+    fails = [h for h in hist if h["kind"] == "failed" and (not last_grab or (h["at"] or 0) >= (last_grab["at"] or 0))]
+    downloads = (det or {}).get("downloads") or c.get("seerr_downloads") or []
+    seerr_status = c.get("seerr_status")
+    has_file = bool(det and det.get("has_file")) or seerr_status == 5
+    partly = bool(det and is_tv and det.get("files") and not det.get("has_file")) or seerr_status == 4
+    in_plex = bool(plex_info)
+    importing = any(str(d.get("state") or "") in ("importPending", "importing") for d in downloads)
+    quality = None
+    if det and det.get("file") and det["file"].get("quality"):
+        quality = det["file"]["quality"]
+    elif downloads and downloads[0].get("quality"):
+        quality = downloads[0]["quality"]
+    elif last_grab:
+        quality = last_grab.get("quality")
+
+    for h in hist:
+        if h["kind"] == "grabbed":
+            ev.append({"at": h["at"], "text": "Hittad" + (f" · {h['quality']}" if h.get("quality") else ""),
+                       "step": "found", "state": "done"})
+        elif h["kind"] == "failed":
+            ev.append({"at": h["at"], "text": "Nedladdningen misslyckades", "step": "download", "state": "failed"})
+    for o in c.get("own") or []:
+        ev.append({"at": o["at"], "text": "Sökte igen", "sub": f"av {o['by']}" if o.get("by") else None,
+                   "step": "found", "state": "done"})
+
+    if c.get("add_failed") and not in_plex:
+        if S["approved"]["state"] == "done":
+            S["found"].update(state="failed", label="Sökningen kunde inte startas")
+            problem = problem or "Sökningen kunde inte startas"
         else:
-            st.append({"key": "plex", "label": "Uppe i Plex", "state": "done" if in_plex else "todo"})
-            return st, "Uppe i Plex" if in_plex else "Lagd på din Plex-watchlist", None, None
+            S["approved"].update(state="failed", label="Kunde inte skickas")
+            problem = problem or "Kunde inte skickas"
+    elif problem is None and (S["approved"]["state"] == "done" or in_plex):
+        # 3. Hittad
+        if last_grab or downloads or has_file or partly or in_plex:
+            S["found"].update(state="done", at=last_grab["at"] if last_grab else None, sub=quality)
+        else:
+            ls = (det or {}).get("last_search")
+            base = S["approved"]["at"] or c.get("requested_at") or 0
+            if ls and ls >= base - 5 and now - ls > 120:
+                S["found"].update(state="failed", label="Ingen bra version hittades", at=ls,
+                                  sub="söker automatiskt igen")
+                ev.append({"at": ls, "text": "Ingen bra version hittades", "sub": "söker automatiskt igen",
+                           "step": "found", "state": "failed"})
+                problem = "Ingen bra version hittades"
+            else:
+                S["found"].update(state="current", label="Söker")
 
-    if not in_seerr:
-        for key, label in (("approved", "Godkänd"), ("search", "Söker efter en nedladdning"),
-                           ("download", "Laddas ner i qBittorrent"), ("plex", "Uppe i Plex")):
-            st.append({"key": key, "label": label, "state": "done" if in_plex else "todo"})
-        summary = "Uppe i Plex" if in_plex else st[1]["label"]
-        return st, summary, None, None
+        # 4. Laddas ner
+        dl = None
+        if downloads and not importing:
+            dl = _download_info(downloads, c.get("torrents") or {})
+            if dl:
+                size = sum(d.get("size") or 0 for d in downloads)
+                left = sum(d.get("sizeLeft") or 0 for d in downloads)
+                if dl.get("source") == "qbittorrent" and dl.get("pct") is not None and size:
+                    left = int(size * (1 - dl["pct"] / 100))
+                eta = dl.get("eta") if dl.get("eta") and 0 < dl["eta"] < 8640000 else None
+                eta_at = now + int(eta) if eta else next((d.get("eta_at") for d in downloads if d.get("eta_at")), None)
+                bad = dl.get("state") in ("error", "missingFiles") or any(
+                    str(d.get("state") or "") == "failedPending" or str(d.get("tstatus") or "") == "error" for d in downloads)
+                stalled = dl.get("state") in ("stalledDL", "pausedDL", "stoppedDL", "queuedDL") or any(
+                    str(d.get("tstatus") or "") == "warning" for d in downloads)
+                dl = {"pct": dl.get("pct"), "eta_at": eta_at if not stalled else None,
+                      "speed": _fmt_speed(dl.get("speed")) if not stalled else None,
+                      "size_done": _gb(size - left) if size else None, "size_total": _gb(size) if size else None,
+                      "quality": quality, "stalled": stalled,
+                      "state_text": {"stalledDL": "Står still – inga källor just nu", "pausedDL": "Pausad",
+                                     "stoppedDL": "Pausad", "queuedDL": "I kö"}.get(dl.get("state"))
+                      if stalled else None}
+                started = next((d.get("added") for d in downloads if d.get("added")), None) or (last_grab or {}).get("at")
+                if bad:
+                    S["download"].update(state="failed", label="Nedladdningen misslyckades", at=now)
+                    problem = problem or "Nedladdningen misslyckades"
+                else:
+                    S["download"].update(state="current", at=started,
+                                         sub=(f"{dl['pct']} %" if dl.get("pct") is not None else None))
+                    ev.append({"at": started, "text": "Laddas ner" + (f" · {dl['pct']} %" if dl.get("pct") is not None else ""),
+                               "step": "download", "state": "current"})
+        elif fails and not has_file and not in_plex and not importing:
+            f = fails[-1]
+            S["download"].update(state="failed", label="Nedladdningen misslyckades", at=f["at"])
+            problem = problem or "Nedladdningen misslyckades"
+        elif has_file or in_plex or importing:
+            imp = imports[-1] if imports else None
+            took = (imp["at"] - last_grab["at"]) if imp and last_grab and imp.get("at") and last_grab.get("at") else None
+            fsize = ((det or {}).get("file") or {}).get("size") or (imp or {}).get("size") or (last_grab or {}).get("size")
+            S["download"].update(state="done", label="Nedladdad", at=(imp or {}).get("at"),
+                                 sub=" på ".join(x for x in [_gb(fsize), _dur(took)] if x) or None)
+            if imp:
+                ev.append({"at": imp["at"], "text": "Nedladdad" + (f" · {S['download']['sub']}" if S["download"]["sub"] else ""),
+                           "step": "download", "state": "done"})
+        elif partly:
+            S["download"].update(state="current", sub=f"{det['files']} av {det['total']} avsnitt" if det else None)
+        elif S["found"]["state"] == "done":
+            S["download"].update(state="current")
+        S["download"]["dl"] = dl
 
-    # 3. Godkänd
-    if req == "declined":
-        st.append({"key": "approved", "label": "Nekad i Seerr", "state": "failed"})
-        return st, "Nekad i Seerr", None, None
-    approved = req in ("approved", "completed") or mstatus in (3, 4, 5)
-    st.append({"key": "approved", "label": "Godkänd" if approved else "Väntar på godkännande",
-               "state": "done" if approved else "current",
-               "detail": None if approved else "En administratör behöver godkänna önskan i Seerr"})
-    if not approved:
-        for key, label in (("search", "Söker efter en nedladdning"), ("download", "Laddas ner i qBittorrent"),
-                           ("plex", "Uppe i Plex")):
-            st.append({"key": key, "label": label, "state": "todo"})
-        return st, "Väntar på godkännande", None, None
+        # 5. Klar (importerad och sparad)
+        if has_file or in_plex:
+            at = ((det or {}).get("file") or {}).get("at") or (imports[-1]["at"] if imports else None)
+            S["done"].update(state="done", at=at, sub=quality)
+            if at:
+                ev.append({"at": at, "text": "Klar och sparad", "step": "done", "state": "done"})
+        elif importing:
+            S["done"].update(state="current", label="Importeras")
+        elif partly and det:
+            S["done"].update(state="current", label="Delvis klar", sub=f"{det['files']} av {det['total']} avsnitt")
 
-    # 4. Söker  5. Laddar ner
-    info = _download_info(ctx.get("downloads") or [], ctx.get("torrents") or {})
-    done_dl = available or partly or in_plex
-    if req == "failed":
-        st.append({"key": "search", "label": f"{tool} kunde inte hantera önskan", "state": "failed"})
-        return st, "Misslyckades – se Seerr", None, None
-    if done_dl or info:
-        client = (info or {}).get("client") or "qBittorrent"
-        st.append({"key": "search", "label": "Hittad", "state": "done",
-                   "detail": f"{tool} hittade en nedladdning och skickade den till {client}"})
-    else:
-        st.append({"key": "search", "label": "Söker efter en nedladdning", "state": "current",
-                   "detail": f"Seerr har skickat önskan till {tool}, som letar efter en release"})
-    if done_dl:
-        st.append({"key": "download", "label": "Nedladdad", "state": "done",
-                   "detail": "Delvis – fler avsnitt kommer" if partly else None})
-    elif info:
-        head, detail = _download_text(info)
-        bad = info["state"] in ("error", "missingFiles")
-        st.append({"key": "download", "label": (info.get("client") or "qBittorrent") + ": " + head,
-                   "state": "failed" if bad else "current",
-                   "detail": detail, "progress": info["pct"]})
-    else:
-        st.append({"key": "download", "label": "Laddas ner i qBittorrent", "state": "todo"})
+        # 6. I Plex
+        if in_plex:
+            S["plex"].update(state="done", at=plex_info.get("at"), sub=plex_info.get("library"))
+            ev.append({"at": plex_info.get("at"), "text": "Finns i Plex", "step": "plex", "state": "done"})
+        elif has_file or partly:
+            S["plex"].update(state="current", label="Snart i Plex", sub="syns efter nästa genomsökning")
+    elif in_plex:
+        S["plex"].update(state="done", at=plex_info.get("at"), sub=plex_info.get("library"))
+        ev.append({"at": plex_info.get("at"), "text": "Finns i Plex", "step": "plex", "state": "done"})
 
-    # 6. Plex
+    steps = [S[k] for k, _ in STEPS]
+    failed = next((x for x in steps if x["state"] == "failed"), None)
+    current = next((x for x in steps if x["state"] == "current"), None)
+    dl = S["download"].get("dl")
     if in_plex:
-        st.append({"key": "plex", "label": "Uppe i Plex", "state": "done"})
-    elif available or partly:
-        st.append({"key": "plex", "label": "Läggs in i Plex", "state": "current",
-                   "detail": "Nedladdad och importerad – syns i Plex efter nästa biblioteksgenomsökning"})
+        status, now_text = "done", "I Plex"
+    elif failed:
+        status, now_text = "problem", failed["label"]
+    elif current:
+        status = "pending" if current["key"] == "approved" else "active"
+        now_text = current["label"]
+        if current["key"] == "found":
+            now_text = "Söker"
+        if dl and dl.get("state_text"):
+            now_text = dl["state_text"]
     else:
-        st.append({"key": "plex", "label": "Uppe i Plex", "state": "todo"})
-
-    current = next((x for x in st if x["state"] in ("current", "failed")), None)
-    summary = "Uppe i Plex" if in_plex else (current["label"] if current else st[-1]["label"])
-    if current and current["key"] == "download" and current.get("detail"):
-        summary = current["label"] + " · " + current["detail"].split(" · ")[0]
-    return st, summary, (info or {}).get("pct"), info
-
-
-def _arr_stages(r, st, torrents, in_plex):
-    """Steg för önskningar som gått direkt till Radarr (film) eller Sonarr (serie)."""
-    kind = r["backend"]
-    name = arr.NAMES[kind]
-    is_tv = kind == "sonarr"
-    when = _fmt_when((r["created_at"] or "").replace(" ", "T") + "Z")
-    steps = [{"key": "sent", "label": "Önskad", "state": "done", "detail": when}]
-    if r["status"] == "failed":
-        steps.append({"key": "arr", "label": f"Kunde inte läggas till i {name}", "state": "failed",
-                      "detail": r["detail"]})
-        return steps, f"Misslyckades: {r['detail'] or name}", None
-    added_label = f"{name} har lagt till {'serien' if is_tv else 'filmen'}"
-    if in_plex and (not st or not st["exists"]):
-        steps += [{"key": "arr", "label": added_label, "state": "done"},
-                  {"key": "download", "label": "Nedladdad", "state": "done"},
-                  {"key": "plex", "label": "Uppe i Plex", "state": "done"}]
-        return steps, "Uppe i Plex", None
-    if st and st["error"]:
-        steps.append({"key": "arr", "label": f"Kan inte nå {name} just nu", "state": "current", "detail": st["error"]})
-        for key, label in (("search", "Söker efter en nedladdning"), ("download", "Laddas ner i qBittorrent"),
-                           ("plex", "Uppe i Plex")):
-            steps.append({"key": key, "label": label, "state": "todo"})
-        return steps, f"Kan inte nå {name} just nu", None
-    if not st or not st["exists"]:
-        steps.append({"key": "arr", "label": f"Finns inte längre i {name}", "state": "failed",
-                      "detail": "Den har tagits bort i " + name})
-        return steps, f"Finns inte längre i {name}", None
-    steps.append({"key": "arr", "label": added_label, "state": "done",
-                  "detail": ("Lagd till " + _fmt_when(st["added"])) if _fmt_when(st["added"]) else None})
-
-    info = _download_info(st["downloads"], torrents)
-    partly = is_tv and st["files"] > 0 and not st["has_file"]
-    done_dl = st["has_file"] or in_plex
-    if done_dl or info or partly:
-        client = (info or {}).get("client") or "qBittorrent"
-        steps.append({"key": "search", "label": "Hittad", "state": "done",
-                      "detail": f"{name} hittade en nedladdning och skickade den till {client}"})
-    else:
-        steps.append({"key": "search", "label": "Söker efter en nedladdning", "state": "current",
-                      "detail": f"{name} letar efter en release – det kan ta en stund om den är ny eller ovanlig"})
-    if done_dl:
-        steps.append({"key": "download", "label": "Nedladdad", "state": "done",
-                      "detail": f"{st['files']} av {st['total']} avsnitt" if is_tv and st["total"] else None})
-    elif info:
-        head, detail = _download_text(info)
-        bad = info["state"] in ("error", "missingFiles")
-        extra = f" · {st['files']} av {st['total']} avsnitt klara" if is_tv and st["total"] else ""
-        steps.append({"key": "download", "label": (info.get("client") or "qBittorrent") + ": " + head,
-                      "state": "failed" if bad else "current", "detail": (detail or "") + extra or None,
-                      "progress": info["pct"]})
-    elif partly:
-        steps.append({"key": "download", "label": f"{st['files']} av {st['total']} avsnitt nedladdade",
-                      "state": "current", "detail": "Sonarr söker efter resten av avsnitten",
-                      "progress": round(100 * st["files"] / st["total"]) if st["total"] else None})
-    else:
-        steps.append({"key": "download", "label": "Laddas ner i qBittorrent", "state": "todo"})
-    if in_plex:
-        steps.append({"key": "plex", "label": "Uppe i Plex", "state": "done"})
-    elif st["has_file"] or partly:
-        steps.append({"key": "plex", "label": "Läggs in i Plex", "state": "current",
-                      "detail": "Nedladdad och importerad – syns i Plex efter nästa biblioteksgenomsökning"})
-    else:
-        steps.append({"key": "plex", "label": "Uppe i Plex", "state": "todo"})
-    current = next((x for x in steps if x["state"] in ("current", "failed")), None)
-    summary = "Uppe i Plex" if in_plex else (current["label"] if current else steps[-1]["label"])
-    if current and current["key"] == "download" and current.get("detail"):
-        summary = current["label"] + " · " + current["detail"].split(" · ")[0]
-    return steps, summary, (info or {}).get("pct")
+        status, now_text = "active", "Väntar"
+    ev = [e for e in ev if e.get("at") or (e["step"] == "plex" and e["state"] == "done")]
+    ev.sort(key=lambda e: (e["at"] is None, e["at"] or 0))
+    return {"steps": steps, "events": ev, "status": status, "now": now_text, "quality": quality,
+            "download": dl, "progress": (dl or {}).get("pct"),
+            "can_search": bool(c.get("can_search")) and not in_plex and not has_file and status != "pending"
+            and ap != "declined"}
 
 
 async def _seerr_list(user_row, show_all):
@@ -412,7 +415,7 @@ async def _seerr_list(user_row, show_all):
         sid = await plex.seerr_user_id(c, user_row)
         if not show_all:
             if not sid:
-                return None, "Ditt Plex-konto finns inte i Seerr."
+                return None, "Dina önskningar kunde inte hämtas – kontot är inte kopplat än. Be administratören."
             params["requestedBy"] = sid
         r = await c.get(f"{config.SEERR_URL}/api/v1/request", params=params, headers=plex._seerr_headers())
         r.raise_for_status()
@@ -425,7 +428,81 @@ async def _seerr_list(user_row, show_all):
     return results, None
 
 
+_arr_ids = {}       # (kind, lokalt id) -> (tid, arr-id)
+
+
+async def _arr_id_for(mtype, lid, hint=None):
+    """Radarr-/Sonarr-id för en titel (Seerr anger det ofta själv), cachas i 10 min."""
+    kind = arr.kind_for(mtype)
+    if not arr.configured(kind):
+        return kind, None
+    if hint:
+        return kind, hint
+    hit = _arr_ids.get((kind, lid))
+    if hit and time.time() - hit[0] < 600:
+        return kind, hit[1]
+    try:
+        _k, aid = await arr.find_id({"id": lid, "media_type": mtype})
+    except Exception:  # noqa: BLE001
+        aid = None
+    _arr_ids[(kind, lid)] = (time.time(), aid)
+    return kind, aid
+
+
+def _plex_info(conn, lids):
+    """Plex-uppgifter per lokalt id: när den kom in, ratingKey och bibliotek."""
+    if not lids:
+        return {}
+    rows = conn.execute("""SELECT i.tmdb_id, i.rating_key, i.added_at, s.title AS library FROM plex_items i
+        LEFT JOIN plex_sections s ON s.key=i.section_key WHERE i.tmdb_id IN (%s)""" % ",".join("?" * len(lids)),
+                        list(lids)).fetchall()
+    out = {}
+    for r in rows:
+        if r["tmdb_id"] not in out or (r["added_at"] or 0) > (out[r["tmdb_id"]]["at"] or 0):
+            out[r["tmdb_id"]] = {"rk": r["rating_key"], "at": r["added_at"], "library": r["library"]}
+    for lid in lids:      # i Plex enligt biblioteket men utan post (t.ex. äldre synk)
+        if lid not in out and conn.execute("SELECT 1 FROM plex_library WHERE tmdb_id=?", (lid,)).fetchone():
+            row = conn.execute("SELECT rating_key, added_at FROM plex_library WHERE tmdb_id=?", (lid,)).fetchone()
+            out[lid] = {"rk": row["rating_key"], "at": row["added_at"], "library": None}
+    return out
+
+
+def _own_events(conn, lids):
+    out = {}
+    if not lids:
+        return out
+    for r in conn.execute("""SELECT e.movie_id, e.at, e.kind, u.username FROM request_events e LEFT JOIN users u
+            ON u.id=e.user_id WHERE e.movie_id IN (%s) ORDER BY e.at""" % ",".join("?" * len(lids)), list(lids)):
+        out.setdefault(r["movie_id"], []).append({"at": r["at"], "kind": r["kind"], "by": r["username"]})
+    return out
+
+
+async def server_name():
+    """Plex-serverns namn (cachas i databasen)."""
+    name = db.get_meta("plex_server_name")
+    if name or not (config.PLEX_URL and config.PLEX_TOKEN):
+        return name
+    try:
+        async with plex._lan_client() as c:
+            r = await c.get(f"{config.PLEX_URL}/", headers={"Accept": "application/json", "X-Plex-Token": config.PLEX_TOKEN})
+            name = (r.json().get("MediaContainer") or {}).get("friendlyName") if r.status_code == 200 else None
+    except Exception:  # noqa: BLE001
+        name = None
+    if name:
+        db.set_meta("plex_server_name", name)
+    return name
+
+
+THEMES = ("A", "B", "C", "D")
+
+
+def theme():
+    t = (db.get_meta("requests_theme") or "C").upper()
+    return t if t in THEMES else "C"
+
+
 async def build(user_row, scope="mine"):
+    import asyncio
     # Bara admin får se allas önskningar
     show_all = bool(user_row["is_admin"]) and scope == "all"
     key = (user_row["id"], show_all)
@@ -435,24 +512,19 @@ async def build(user_row, scope="mine"):
 
     conn = db.connect()
     plex_ids = {r[0] for r in conn.execute("SELECT tmdb_id FROM plex_library")}
-    items, note = [], None
-
+    note = None
     mode = config.REQUEST_MODE
-    # När önskan lades på watchlistan (lokalt sparad), per film/serie och användare
     wl_rows = conn.execute("SELECT user_id, movie_id, created_at FROM requests WHERE status IN ('watchlist','sent','available')"
                            + ("" if show_all else f" AND user_id={int(user_row['id'])}")).fetchall()
-    watchlist_at = {r["movie_id"]: r["created_at"].replace(" ", "T") + "Z" for r in wl_rows if r["created_at"]}
+    watchlist_at = {r["movie_id"]: r["created_at"] for r in wl_rows if r["created_at"]}
 
-    torrents = {}
-    # E-postkonton (utom admin) har inget i Seerr: deras önskningar går via Radarr/Sonarr och visas nedan
+    raw = []      # (bas, ctx-delar, arr-tips)
     use_seerr = config.request_backend() == "seerr" and not (accounts.is_local(user_row) and not user_row["is_admin"])
     if use_seerr:
         try:
             results, note = await _seerr_list(user_row, show_all)
-        except (httpx.HTTPError, ValueError) as ex:
-            results, note = None, f"Kunde inte nå Seerr: {ex}"
-        torrents = await _qbit_torrents() if any((q.get("media") or {}).get("status") in (2, 3)
-                                                 for q in results or []) else {}
+        except (httpx.HTTPError, ValueError):
+            results, note = None, "Statusen kunde inte hämtas just nu. Försök igen om en stund."
         for q in results or []:
             media = q.get("media") or {}
             mtype = "tv" if (q.get("type") or media.get("mediaType")) == "tv" else "movie"
@@ -461,83 +533,111 @@ async def build(user_row, scope="mine"):
                 continue
             info = await _title(mtype, tmdb_id)
             lid = _local_id(mtype, tmdb_id)
-            downloads = media.get("downloadStatus") or []
-            if not downloads and torrents and media.get("status") in (2, 3) and SEERR_REQ.get(q.get("status")) == "approved":
-                # Seerr har inte rapporterat nedladdningen än: leta upp torrenten i qBittorrent på titel och år
-                hit = _find_torrent(torrents, [info.get("title"), info.get("original_title")], info.get("year"), mtype)
-                if hit:
-                    downloads = [{"downloadId": hit["hash"], "size": hit.get("size"),
-                                  "sizeLeft": int((hit.get("size") or 0) * (1 - (hit.get("progress") or 0)))}]
-            stages, summary, pct, dl = _stages({
-                "mode": mode if mode == "watchlist" else "seerr", "media": mtype, "has_seerr": True,
-                "watchlist_at": watchlist_at.get(lid), "auto": bool(q.get("isAutoRequest")),
-                "seerr_at": q.get("createdAt") or "", "req_status": SEERR_REQ.get(q.get("status"), "pending"),
-                "media_status": media.get("status"), "downloads": downloads,
-                "torrents": torrents, "in_plex": lid in plex_ids})
             who = q.get("requestedBy") or {}
-            items.append({
-                "id": f"seerr-{q.get('id')}", "source": "seerr", "media_type": mtype,
-                "title": info["title"], "year": info["year"],
-                "poster_url": poster_url(info["poster_path"], "w185"),
+            mod = q.get("modifiedBy") or {}
+            rs = SEERR_REQ.get(q.get("status"), "pending")
+            approval = {"approved": "approved", "completed": "approved", "declined": "declined",
+                        "failed": "approved"}.get(rs, "pending")
+            if media.get("status") in (3, 4, 5) and approval == "pending":
+                approval = "approved"
+            req_at = _epoch(watchlist_at.get(lid)) if mode == "watchlist" and watchlist_at.get(lid) else None
+            req_at = min(x for x in [req_at, _epoch(q.get("createdAt"))] if x) if (req_at or q.get("createdAt")) else None
+            raw.append(({
+                "id": f"req-{q.get('id')}", "source": "remote", "media_type": mtype,
+                "title": info["title"], "year": info["year"], "poster_url": poster_url(info["poster_path"], "w185"),
                 "url": f"/movies/{lid}" if info["in_db"] else None,
-                # Länken till Seerr (en intern adress) visas bara för administratörer
-                "seerr_url": f"{config.SEERR_URL}/{mtype}/{tmdb_id}" if user_row["is_admin"] else None,
                 "requested_by": who.get("displayName") or who.get("plexUsername") or who.get("email"),
-                "created_at": q.get("createdAt"), "stages": stages, "summary": summary, "progress": pct,
-                "download": dl,
-                "seasons": len(q.get("seasons") or []) or None, "mine": q.get("_mine", False),
+                "created_at": q.get("createdAt"), "mine": q.get("_mine", False),
                 "deletable": bool(user_row["is_admin"]) or bool(q.get("_mine")), "movie_id": lid,
-            })
-        # Lokala önskningar som Seerr inte (ännu) har: misslyckade och sådana som ligger på Plex-watchlist
+                "seasons": len(q.get("seasons") or []) or None, "_title_info": info,
+            }, {
+                "media": mtype, "requested_at": req_at,
+                "requested_by": who.get("displayName") or who.get("plexUsername"),
+                "approval": "auto" if approval == "approved" and not mod.get("id") else approval,
+                "approved_at": _epoch(q.get("updatedAt")) if approval in ("approved", "declined") else None,
+                "approved_by": (mod.get("displayName") or mod.get("plexUsername")) if mod.get("id") else None,
+                "add_failed": rs == "failed",
+                "seerr_status": media.get("status"), "seerr_downloads": media.get("downloadStatus") or [],
+                "plex_at": _epoch(media.get("mediaAddedAt")),
+            }, media.get("externalServiceId")))
         local_where = "((r.seerr_id IS NULL AND r.status IN ('failed','watchlist')) OR r.backend IN ('radarr','sonarr'))"
     else:
         local_where = "1=1"
-    seerr_keys = {(i["media_type"], i["title"]) for i in items}
-    seerr_lids = {int(i["url"].rsplit("/", 1)[1]) for i in items if i.get("url")}
+    seerr_lids = {b["movie_id"] for b, _c, _h in raw}
 
     where = local_where + ("" if show_all else f" AND r.user_id={int(user_row['id'])}")
     rows = conn.execute(f"""SELECT r.*, u.username, m.title, m.year, m.poster_path, m.media_type mt FROM requests r
             JOIN users u ON u.id=r.user_id JOIN movies m ON m.id=r.movie_id WHERE {where}
             ORDER BY r.created_at DESC""").fetchall()
-    if not torrents and any(r["backend"] in ("radarr", "sonarr") and r["status"] != "failed" for r in rows):
-        torrents = await _qbit_torrents()
     for r in rows:
-        in_plex = r["movie_id"] in plex_ids
-        if r["backend"] not in ("radarr", "sonarr") and \
-                (r["movie_id"] in seerr_lids or ((r["mt"] or "movie"), r["title"]) in seerr_keys):
-            continue   # Seerr har redan önskan – visas via Seerr ovan
-        pct = None
-        if r["backend"] in ("radarr", "sonarr"):
-            st = await arr.status(r["backend"], r["arr_id"]) if r["status"] != "failed" else None
-            stages, summary, pct = _arr_stages(r, st, torrents, in_plex)
+        if r["backend"] not in ("radarr", "sonarr") and r["movie_id"] in seerr_lids:
+            continue   # finns redan via önskningstjänsten ovan
+        arrb = r["backend"] in ("radarr", "sonarr")
+        if arrb:
+            approval = "auto"
         elif r["status"] == "watchlist":
-            stages, summary, _, _ = _stages({
-                "mode": "watchlist", "media": r["mt"] or "movie", "has_seerr": config.request_backend() == "seerr",
-                "watchlist_at": (r["created_at"] or "").replace(" ", "T") + "Z", "seerr_at": None,
-                "in_plex": in_plex})
-        elif r["status"] == "failed":
-            stages = [{"key": "sent", "label": "Kunde inte skickas", "state": "failed"}]
-            summary = r["detail"] or "Misslyckades"
+            approval = "waiting" if config.request_backend() == "seerr" else "none"
         else:
-            stages = [{"key": "sent", "label": "Sparad", "state": "done"},
-                      {"key": "plex", "label": "Uppe i Plex", "state": "done" if in_plex else "todo"}]
-            summary = "Uppe i Plex" if in_plex else (r["detail"] or "Väntar")
-        items.append({
+            approval = "none"
+        raw.append(({
             "id": f"local-{r['id']}", "local_id": r["id"], "source": "local", "media_type": r["mt"] or "movie",
             "title": r["title"], "year": r["year"], "poster_url": poster_url(r["poster_path"], "w185"),
-            "url": f"/movies/{r['movie_id']}", "seerr_url": None, "requested_by": r["username"],
-            "created_at": r["created_at"], "stages": stages, "summary": summary, "progress": pct,
-            "mine": r["user_id"] == user_row["id"], "via": arr.NAMES.get(r["backend"]),
+            "url": f"/movies/{r['movie_id']}", "requested_by": r["username"], "created_at": r["created_at"],
+            "mine": r["user_id"] == user_row["id"],
             "deletable": bool(user_row["is_admin"]) or r["user_id"] == user_row["id"], "movie_id": r["movie_id"],
-        })
-    for it in items:
-        st = it.get("stages") or []
-        it["failed"] = any(s.get("state") == "failed" for s in st)
-        it["done"] = bool(st) and not it["failed"] and st[-1].get("state") == "done"
+        }, {
+            "media": r["mt"] or "movie", "requested_at": _epoch(r["created_at"]), "requested_by": r["username"],
+            "approval": approval, "approved_at": _epoch(r["created_at"]) if arrb else None, "approved_by": None,
+            "add_failed": r["status"] == "failed",
+        }, r["arr_id"] if arrb else None))
+
+    # Detaljer från bevakningen (sökning/nedladdning) parallellt
+    async def details(base, hint):
+        lid = base["movie_id"]
+        if lid in plex_ids and not hint:
+            return None, None, None
+        kind, aid = await _arr_id_for(base["media_type"], lid, hint)
+        if not aid:
+            return kind, None, None
+        return kind, aid, await arr.detail(kind, aid)
+    dets = await asyncio.gather(*(details(b, h) for b, _c, h in raw))
+    need_torrents = any((d and d[2] and d[2].get("downloads")) for d in dets) or any(
+        c.get("seerr_downloads") for _b, c, _h in raw)
+    torrents = await _qbit_torrents() if need_torrents else {}
+    lids = {b["movie_id"] for b, _c, _h in raw}
+    pinfo = _plex_info(conn, lids & plex_ids)
+    own = _own_events(conn, lids)
+    sname = await server_name() if pinfo else None
+
+    items = []
+    for (base, ctx, _h), (kind, aid, det) in zip(raw, dets):
+        lid = base["movie_id"]
+        p = pinfo.get(lid)
+        if p and not p.get("at") and ctx.get("plex_at"):
+            p = {**p, "at": ctx["plex_at"]}
+        ctx.update(arr=det, torrents=torrents, plex=p, can_search=bool(aid),
+                   own=[o for o in own.get(lid, []) if o["kind"] == "search"])
+        if not det and not ctx.get("seerr_downloads") and ctx.get("seerr_status") in (2, 3) \
+                and ctx.get("approval") in ("approved", "auto") and config.QBITTORRENTS and any(q["url"] for q in config.QBITTORRENTS):
+            # Statusen har inte rapporterat nedladdningen än: leta upp den i nedladdningsklienten på titel och år
+            torrents = torrents or await _qbit_torrents()
+            hit = _find_torrent(torrents, [base["title"]], base.get("year"), base["media_type"])
+            if hit:
+                ctx["seerr_downloads"] = [{"downloadId": hit["hash"], "size": hit.get("size"),
+                                           "sizeLeft": int((hit.get("size") or 0) * (1 - (hit.get("progress") or 0)))}]
+                ctx["torrents"] = torrents
+        tr = _track(ctx)
+        base.pop("_title_info", None)
+        plex_out = None
+        if p:
+            plex_out = {"server": sname, "library": p.get("library"), "rating_key": p.get("rk"),
+                        "open_url": None if accounts.is_local(user_row) else config.plex_web_url(p.get("rk"))}
+        items.append({**base, **tr, "summary": tr["now"], "plex": plex_out,
+                      "failed": tr["status"] == "problem", "done": tr["status"] == "done"})
     items.sort(key=lambda i: str(i.get("created_at") or ""), reverse=True)
-    data = {"items": items, "note": note, "backend": config.request_backend(),
-            "flow": "arr" if accounts.is_local(user_row) and not user_row["is_admin"] else "plex",
-            "is_admin": bool(user_row["is_admin"]), "scope": "all" if show_all else "mine"}
+    data = {"items": items, "note": note, "theme": theme(),
+            "is_admin": bool(user_row["is_admin"]), "scope": "all" if show_all else "mine",
+            "flow": "arr" if accounts.is_local(user_row) and not user_row["is_admin"] else "plex"}
     _cache[key] = (time.time(), data)
     return data
 

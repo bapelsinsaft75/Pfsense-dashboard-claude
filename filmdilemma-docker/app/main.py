@@ -1605,17 +1605,34 @@ async def local_movie_status(request):
         and (not accounts.is_local(u) or arr.configured(arr.kind_for((mrow["media_type"] if mrow else None) or
                                                                     ("tv" if mid > db.TV_OFFSET else "movie")))),
         "request_quota": accounts.quota(u) if u and accounts.site_perms(u) and not u["is_admin"] else None,
-        "request_via": arr.NAMES[arr.kind_for((mrow["media_type"] if mrow else None) or ("tv" if mid > db.TV_OFFSET
-                                                                                          else "movie"))]
-        if u and accounts.is_local(u) else None,
+        "request_via": None,      # tjänsterna bakom visas inte för användarna
         "watched": mid in st.watched,
         "request_status": req["status"] if req else None,
         "request_backend": config.request_backend(),
         "request_mode": config.REQUEST_MODE,
-        "request_detail": req["detail"] if req else None,
+        "request_detail": public_detail(req["status"], req["detail"]) if req else None,
         "logged_in": bool(u),
         "plex_configured": bool(config.PLEX_URL and config.PLEX_TOKEN),
     })
+
+
+_SERVICES = re.compile(r"seerr|overseerr|jellyseerr|radarr|sonarr|qbittorrent|prowlarr|jackett", re.I)
+
+
+def public_detail(status, detail):
+    """Text om en önskan som visas för användare: aldrig namn på tjänsterna bakom (de loggas i stället)."""
+    if not detail or not _SERVICES.search(str(detail)):
+        return detail
+    low = str(detail).lower()
+    if "finns inte i" in low and "konto" in low:
+        return "Ditt konto är inte kopplat till önskningar än. Be administratören."
+    if "saknar rätt" in low:
+        return "Ditt konto får inte önska den här typen av titel. Be administratören."
+    if "redan" in low:
+        return "Redan önskad"
+    return {"pending": "Väntar på godkännande", "approved": "Godkänd – söker", "sent": "Godkänd – söker",
+            "declined": "Nekad", "available": "Klar", "completed": "Klar",
+            "failed": "Önskan kunde inte skickas just nu. Försök igen om en stund."}.get(status, "Önskad")
 
 
 @route("/api/local/requests", methods=("POST",))
@@ -1659,7 +1676,7 @@ async def local_request_create(request):
                  (u["id"], mid, status, detail, row["media_type"] or "movie", seerr_id))
     requests_view.invalidate()
     conn.commit()
-    return ok({"status": status, "detail": detail}, 200 if status != "failed" else 502)
+    return ok({"status": status, "detail": public_detail(status, detail)}, 200 if status != "failed" else 502)
 
 
 async def _local_arr_request(u, row):
@@ -1692,7 +1709,7 @@ async def _local_arr_request(u, row):
     conn.commit()
     requests_view.invalidate()
     log.info("Önskan från e-postkonto %s: %s -> %s (%s)", u["id"], row["title"], kind, status)
-    return ok({"status": status, "detail": detail}, 200 if status != "failed" else 502)
+    return ok({"status": status, "detail": public_detail(status, detail)}, 200 if status != "failed" else 502)
 
 
 _last_seerr_check = {}
@@ -1718,7 +1735,7 @@ async def local_requests_list(request):
     rows = conn.execute(f"""SELECT r.*, u.username, m.title, m.year, m.poster_path FROM requests r
         JOIN users u ON u.id=r.user_id JOIN movies m ON m.id=r.movie_id {where} ORDER BY r.created_at DESC""").fetchall()
     return ok([{"id": r["id"], "movie_id": r["movie_id"], "title": r["title"], "year": r["year"],
-                "poster_url": poster_url(r["poster_path"], "w185"), "status": r["status"], "detail": r["detail"],
+                "poster_url": poster_url(r["poster_path"], "w185"), "status": r["status"], "detail": public_detail(r["status"], r["detail"]),
                 "username": r["username"], "created_at": r["created_at"], "mine": r["user_id"] == u["id"]}
                for r in rows])
 
@@ -1765,10 +1782,11 @@ async def _cancel_download(movie_row, others):
         return None     # redan i Plex: rör inget
     try:
         kind, arr_id = await arr.find_id(movie_row)
-        return await arr.cancel(kind, arr_id) if arr_id else None
+        res = await arr.cancel(kind, arr_id) if arr_id else None
+        return "nedladdningen stoppad" if res else None
     except (arr.ArrError, httpx.HTTPError, ValueError) as ex:
         log.info("Kunde inte stoppa nedladdningen: %s", ex)
-        return f"Kunde inte stoppa nedladdningen: {ex}"
+        return "nedladdningen kunde inte stoppas"
 
 
 async def _delete_request(u, key):
@@ -1793,7 +1811,7 @@ async def _delete_request(u, key):
             if r["status"] == "watchlist" or config.REQUEST_MODE == "watchlist":
                 try:
                     if await plex.remove_from_watchlist(owner, movie):
-                        notes.append("Borttagen från Plex-watchlist")
+                        notes.append("borttagen från din Plex-watchlist")
                 except Exception as ex:  # noqa: BLE001
                     log.info("Watchlist: %s", ex)
         if r["backend"] in ("radarr", "sonarr") and r["status"] != "failed" and owner and accounts.is_local(owner) \
@@ -1803,12 +1821,14 @@ async def _delete_request(u, key):
         conn.execute("DELETE FROM requests WHERE id=?", (r["id"],))
         conn.commit()
         return True, " · ".join(notes) or "Önskan borttagen"
+    if key.startswith("req-") and key[4:].isdigit():
+        key = "seerr-" + key[4:]
     if key.startswith("seerr-") and key[6:].isdigit():
         if config.request_backend() != "seerr":
-            return False, "Seerr är inte inställt."
+            return False, "Önskan finns inte."
         q, all_q = await requests_view.seerr_request(u, key[6:])
         if not q:
-            return False, "Önskan finns inte i Seerr."
+            return False, "Önskan finns inte längre."
         if not u["is_admin"] and not q.get("_mine"):
             return False, "Du kan bara ta bort dina egna önskningar."
         media = q.get("media") or {}
@@ -1817,7 +1837,8 @@ async def _delete_request(u, key):
         async with plex._lan_client() as c:
             r = await c.delete(f"{config.SEERR_URL}/api/v1/request/{key[6:]}", headers=plex._seerr_headers())
         if r.status_code not in (200, 204, 404):
-            return False, f"Seerr svarade {r.status_code} när önskan skulle tas bort."
+            log.warning("Borttagning av önskan %s: svar %s", key, r.status_code)
+            return False, "Önskan kunde inte tas bort just nu. Försök igen om en stund."
         # Den som önskade: ta bort från Plex-watchlist (annars skapar Seerr önskan igen) och lokala spår
         who = q.get("requestedBy") or {}
         owner = conn.execute("SELECT * FROM users WHERE plex_id=?", (who.get("plexId"),)).fetchone() \
@@ -1834,14 +1855,64 @@ async def _delete_request(u, key):
             if owner:
                 try:
                     if await plex.remove_from_watchlist(owner, movie):
-                        notes.append("Borttagen från Plex-watchlist")
+                        notes.append("borttagen från Plex-watchlist")
                 except Exception as ex:  # noqa: BLE001
                     log.info("Watchlist: %s", ex)
         if owner:
             conn.execute("DELETE FROM requests WHERE user_id=? AND movie_id=?", (owner["id"], lid))
             conn.commit()
-        return True, " · ".join(["Borttagen i Seerr", *notes])
+        return True, " · ".join(["Önskan borttagen", *notes])
     return False, "Okänd önskan."
+
+
+_search_at = {}
+
+
+@route("/api/local/requests/item/{key}/search", methods=("POST",))
+async def local_request_search(request):
+    """⟳ Sök igen: ny sökning efter titeln i bakgrunden (den som önskade eller admin)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    key = request.path_params["key"]
+    data = await requests_view.build(u, "all" if u["is_admin"] else "mine")
+    it = next((i for i in data["items"] if i["id"] == key), None)
+    if not it:
+        return err("Önskan finns inte.", 404)
+    if not u["is_admin"] and not it.get("mine"):
+        return err("Du kan bara söka igen på dina egna önskningar.", 403)
+    if not it.get("can_search"):
+        return err("Det går inte att söka igen på den här just nu.", 409)
+    if time.time() - _search_at.get(it["movie_id"], 0) < 60:
+        return err("En sökning pågår redan. Vänta en minut.", 429)
+    try:
+        kind, aid = await requests_view._arr_id_for(it["media_type"], it["movie_id"])
+        await arr.search(kind, aid)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Sök igen för %s misslyckades: %s", key, ex)
+        return err("Sökningen kunde inte startas just nu. Försök igen om en stund.", 502)
+    _search_at[it["movie_id"]] = time.time()
+    conn = db.connect()
+    conn.execute("INSERT INTO request_events(movie_id, user_id, kind, at) VALUES(?,?,?,?)",
+                 (it["movie_id"], u["id"], "search", int(time.time())))
+    conn.commit()
+    requests_view.invalidate()
+    return ok({"detail": "Söker igen – det kan ta några minuter."})
+
+
+@route("/api/local/admin/settings/requests-theme", methods=("GET", "PUT"))
+async def admin_requests_theme(request):
+    """Tema för Requests-sidan (A–D), gäller alla. Bara admin kan byta."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if request.method == "PUT":
+        t = str((await body_json(request)).get("theme") or "").upper()
+        if t not in requests_view.THEMES:
+            return err("Okänt tema.", 400)
+        db.set_meta("requests_theme", t)
+        requests_view.invalidate()
+    return ok({"theme": requests_view.theme()})
 
 
 @route("/api/local/requests/item/{key}", methods=("DELETE",))

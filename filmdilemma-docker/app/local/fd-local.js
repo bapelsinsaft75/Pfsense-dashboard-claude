@@ -286,8 +286,8 @@
     } else if (st.request_status && st.request_status !== "failed") {
       var label = {
         pending: st.request_backend === "seerr" ? "Önskad – väntar på godkännande" : "Önskad – väntar på att läggas till",
-        sent: st.request_via ? "Önskad via " + st.request_via : "Önskad – laddas ner",
-        declined: "Nekad i Seerr",
+        sent: "Önskad – på väg",
+        declined: "Nekad",
         watchlist: "På din Plex-watchlist",
         available: "Tillagd i Plex"
       }[st.request_status] || "Önskad";

@@ -184,6 +184,12 @@ CREATE TABLE IF NOT EXISTS requests (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, movie_id)
 );
+CREATE TABLE IF NOT EXISTS request_events (     -- egna händelser på Requests (t.ex. "Sökte igen")
+    movie_id INTEGER NOT NULL,
+    user_id INTEGER,
+    kind TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS removed_requests (   -- borttagna önskningar från e-postkonton (räknas mot veckogränsen)
     user_id INTEGER NOT NULL,
     created_at TEXT NOT NULL

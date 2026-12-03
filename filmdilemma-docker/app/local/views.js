@@ -415,141 +415,492 @@
   /* ---------- Requests ---------- */
   var ICON = { done: "✓", current: "●", todo: "○", failed: "✕" };
 
+  /* ---------- Requests: fyra teman (A stegrad, B tidslinje, C lista + panel, D kompakt tabell) ----------
+     Bara admin väljer tema (Anslutningar). Inga namn på tjänsterna bakom – bara vad som händer. */
+  var RQ_TZ = "Europe/Stockholm";
+  var RQ_DAYS = ["sön", "mån", "tis", "ons", "tors", "fre", "lör"];
+  var RQ_MON = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+  function rqParts(ts) {
+    var p = {};
+    new Intl.DateTimeFormat("sv-SE", { timeZone: RQ_TZ, year: "numeric", month: "numeric", day: "numeric", weekday: "short",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ts * 1000)).forEach(function (x) { p[x.type] = x.value; });
+    var d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
+    return { y: +p.year, m: +p.month, d: +p.day, wd: RQ_DAYS[d.getUTCDay()], hm: p.hour + ":" + p.minute,
+             key: p.year + "-" + p.month + "-" + p.day };
+  }
+  function rqDayDiff(ts) {
+    var a = rqParts(ts), b = rqParts(Date.now() / 1000);
+    return Math.round((Date.UTC(b.y, b.m - 1, b.d) - Date.UTC(a.y, a.m - 1, a.d)) / 86400000);
+  }
+  function rqShort(ts) {          // "mån 19:02" (senaste veckan), annars "1 dec 19:02"
+    if (!ts) return "";
+    var p = rqParts(ts), dd = rqDayDiff(ts);
+    return (dd >= 0 && dd < 6 ? p.wd : p.d + " " + RQ_MON[p.m - 1]) + " " + p.hm;
+  }
+  function rqLong(ts) {           // "mån 1 dec 19:02"
+    if (!ts) return "";
+    var p = rqParts(ts);
+    return p.wd + " " + p.d + " " + RQ_MON[p.m - 1] + " " + p.hm;
+  }
+  function rqDay(ts) {            // "idag", "igår", "mån", "1 dec"
+    if (!ts) return "";
+    var dd = rqDayDiff(ts), p = rqParts(ts);
+    return dd <= 0 ? "idag " + p.hm : dd === 1 ? "igår" : dd < 6 ? p.wd : p.d + " " + RQ_MON[p.m - 1];
+  }
+  function rqIn(sec) {
+    var m = Math.max(1, Math.round(sec / 60));
+    if (m < 60) return m + " min";
+    var h = Math.floor(m / 60); m = m % 60;
+    return h + " h" + (m ? " " + m + " min" : "");
+  }
+  function rqEta(dl) {           // "klar ca 20:06 (om 14 min)"
+    if (!dl || !dl.eta_at) return null;
+    var left = dl.eta_at - Date.now() / 1000;
+    if (left < 30) return "klar alldeles strax";
+    return "klar ca " + rqParts(dl.eta_at).hm + (rqDayDiff(dl.eta_at) < 0 ? " (" + rqShort(dl.eta_at) + ")" : "") + " (om " + rqIn(left) + ")";
+  }
+  var RQ_STATUS_TONE = { done: "green", problem: "red", pending: "amber", active: "blue" };
+  function rqNow(it, short) {     // text + färg för "Nu"
+    var dl = it.download, t = it.now;
+    if (it.status === "done") return { text: "I Plex" + (it.steps[5].at ? " · " + rqDay(it.steps[5].at) : ""), tone: "green" };
+    if (it.status === "problem") {
+      var f = it.steps.filter(function (s) { return s.state === "failed"; })[0];
+      if (f && f.key === "found") return { text: short ? "Söker · ingen träff" : "Ingen bra version hittades", tone: "amber" };
+      return { text: t + (f && f.at && f.key === "download" ? " " + rqParts(f.at).hm : ""), tone: "red" };
+    }
+    if (dl && !dl.stalled && dl.pct != null) {
+      var left = dl.eta_at ? dl.eta_at - Date.now() / 1000 : null;
+      return { text: short ? "↓ " + dl.pct + " %" + (left > 0 ? " · " + rqIn(left) : "")
+                           : "Laddas ner · " + (left > 0 ? "ca " + rqIn(left) + " kvar" : dl.pct + " %"), tone: "blue" };
+    }
+    if (dl && dl.stalled) return { text: dl.state_text || "Står still", tone: "amber" };
+    return { text: t, tone: RQ_STATUS_TONE[it.status] || "blue" };
+  }
+  function rqChip(it, short) {
+    var n = rqNow(it, short);
+    return el("span", "rq-chip rq-" + n.tone, n.text);
+  }
+  function rqFocusStep(it) {      // steget som är intressant just nu
+    return it.steps.filter(function (s) { return s.state === "failed"; })[0] ||
+      it.steps.filter(function (s) { return s.state === "current"; })[0] ||
+      it.steps.slice().reverse().filter(function (s) { return s.state === "done"; })[0] || it.steps[0];
+  }
+  function rqStepTime(s) {
+    if (!s.at) return s.state === "current" && s.sub ? s.sub : "";
+    return rqShort(s.at);
+  }
+  function rqRows(rows) {
+    var dl = el("dl", "rq-dl");
+    rows.forEach(function (r) {
+      if (r[1] == null || r[1] === "") return;
+      dl.appendChild(el("dt", null, r[0]));
+      var dd = el("dd"); if (typeof r[1] === "string") dd.textContent = r[1]; else dd.appendChild(r[1]); dl.appendChild(dd);
+    });
+    return dl;
+  }
+  function rqBar(pct, cls) {
+    var bar = el("div", "rq-pbar" + (cls ? " " + cls : "")), f = el("span");
+    bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-valuenow", pct || 0);
+    bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100");
+    f.style.width = Math.max(0, Math.min(100, pct || 0)) + "%"; bar.appendChild(f); return bar;
+  }
+
   async function requestsView(root) {
-    root.classList.add("fd-narrow");
+    root.classList.add("fd-narrow", "rq-root");
     document.title = "Requests | Filmkväll";
     var head = el("div", "req-head");
     head.appendChild(el("h1", null, "Requests"));
     var reload = el("button", "btn small-btn", "Uppdatera"); reload.type = "button";
     head.appendChild(reload);
-    var lead = el("p", "lead", "Dina önskningar steg för steg: Plex-watchlist, Seerr, sökning, nedladdning i qBittorrent och Plex.");
+    var lead = el("p", "lead", "Dina önskningar steg för steg: begärd, godkänd, hittad, laddas ner, klar och i Plex.");
     var scopeNav = el("nav", "libtabs"); scopeNav.hidden = true; scopeNav.setAttribute("aria-label", "Visa");
-    var note = el("p", "msg"); note.setAttribute("role", "status");
-    var list = el("ul", "rq");
-    var empty = el("p", "msg");
-    empty.innerHTML = "Du har inga önskningar än. Öppna en film eller serie som inte finns i Plex och tryck på <b>Request movie</b> eller <b>Request show</b>.";
-    empty.hidden = true;
-    [head, lead, scopeNav, note, list, empty].forEach(function (n) { root.appendChild(n); });
-
-    var scope = new URLSearchParams(location.search).get("scope");
-
-    var visa = new URLSearchParams(location.search).get("visa");   // pagaende | klara
     var filterNav = el("nav", "libtabs rq-filter"); filterNav.setAttribute("aria-label", "Filtrera");
-    root.insertBefore(filterNav, note);
+    var note = el("p", "msg"); note.setAttribute("role", "status");
+    var box = el("div", "rq-box");
+    var empty = el("p", "msg"); empty.hidden = true;
+    [head, lead, scopeNav, filterNav, note, box, empty].forEach(function (n) { root.appendChild(n); });
 
-    function render(data) {
-      list.innerHTML = "";
-      note.textContent = data.note || "";
+    var qs = new URLSearchParams(location.search);
+    var scope = qs.get("scope");
+    var visa = qs.get("visa");                         // pagar | klara | problem
+    if (visa === "pagaende") visa = "pagar";
+    var DATA = null, selected = qs.get("id"), openStep = {};
+    var FILTERS = [["", "Alla", function () { return true; }],
+      ["pagar", "Pågår", function (i) { return i.status === "active" || i.status === "pending"; }],
+      ["klara", "Klara", function (i) { return i.status === "done"; }],
+      ["problem", "Problem", function (i) { return i.status === "problem"; }]];
+
+    async function search(it, btn) {
+      if (btn) { btn.disabled = true; btn.textContent = "Söker …"; }
+      try {
+        var r = await api("/api/local/requests/item/" + encodeURIComponent(it.id) + "/search", { method: "POST" });
+        note.className = "msg"; note.textContent = it.title + ": " + (r.detail || "söker igen");
+        await load(true);
+      } catch (e) {
+        if (btn) { btn.disabled = false; btn.textContent = "⟳ Sök igen"; }
+        note.className = "msg error"; note.textContent = e.message;
+      }
+    }
+    async function remove(it, btn) {
+      var other = DATA.scope === "all" && !it.mine && it.requested_by ? " (begärd av " + it.requested_by + ")" : "";
+      var msg = "Ta bort önskan om " + it.title + other + "?\n\n" +
+        (it.status === "done" ? "Titeln finns redan i Plex och ligger kvar där – bara önskan tas bort."
+                              : "Pågår sökning eller nedladdning stoppas den.") +
+        (DATA.flow === "arr" && !DATA.is_admin ? "\n\nÖnskan räknas ändå mot din veckogräns." : "");
+      if (!confirm(msg)) return;
+      if (btn) { btn.disabled = true; btn.textContent = "Tar bort …"; }
+      try {
+        var r = await api("/api/local/requests/item/" + encodeURIComponent(it.id), { method: "DELETE" });
+        note.className = "msg"; note.textContent = it.title + ": " + (r.detail || "borttagen");
+        if (selected === it.id) selected = null;
+      } catch (e) {
+        if (btn) { btn.disabled = false; btn.textContent = "Ta bort"; }
+        alert(e.message); return;
+      }
+      load(true);
+    }
+    function actions(it, opts) {
+      opts = opts || {};
+      var row = el("div", "rq-actions");
+      if (it.can_search && !opts.noSearch) {
+        var s = el("button", "btn small-btn rq-btn-search", "⟳ Sök igen"); s.type = "button";
+        s.addEventListener("click", function (e) { e.stopPropagation(); search(it, s); }); row.appendChild(s);
+      }
+      if (it.deletable && !opts.noDelete) {
+        var d = el("button", "btn small-btn rq-btn-del", "Ta bort"); d.type = "button";
+        d.addEventListener("click", function (e) { e.stopPropagation(); remove(it, d); }); row.appendChild(d);
+      }
+      return row;
+    }
+    // I Plex: server, bibliotek, kvalitet, speltid och knapparna Spela/Öppna i Plex
+    function plexBlock(it) {
+      var wrap = el("div", "rq-plexinfo");
+      var p = it.plex || {};
+      var q = el("span", null, it.quality || "…");
+      wrap.appendChild(rqRows([["Server", p.server || "Plex"], ["Bibliotek", p.library || "–"], ["Kvalitet", q],
+                               ["I Plex sedan", it.steps[5].at ? rqLong(it.steps[5].at) : null]]));
+      var btns = el("div", "rq-actions");
+      if (p.rating_key && window.fdPlay) {
+        var play = el("button", "btn small-btn primary", "▶ Spela i Plex"); play.type = "button";
+        play.addEventListener("click", function (e) { e.stopPropagation(); window.fdPlay(p.rating_key, { title: it.title }); });
+        btns.appendChild(play);
+      }
+      if (p.open_url) {
+        var a = el("a", "btn small-btn", "Öppna i Plex"); a.href = p.open_url; a.target = "_blank"; a.rel = "noopener";
+        a.addEventListener("click", function (e) { e.stopPropagation(); });
+        btns.appendChild(a);
+      }
+      wrap.appendChild(btns);
+      if (p.rating_key) {
+        api("/api/local/plex/items/" + encodeURIComponent(p.rating_key)).then(function (d) {
+          var bits = [d.video, d.duration].filter(Boolean);
+          q.textContent = bits.join(" · ") || it.quality || "–";
+          if (d.plex_url && !p.open_url) {
+            var a2 = el("a", "btn small-btn", "Öppna i Plex"); a2.href = d.plex_url; a2.target = "_blank"; a2.rel = "noopener"; btns.appendChild(a2);
+          }
+        }).catch(function () { q.textContent = it.quality || "–"; });
+      }
+      return wrap;
+    }
+    // Detaljer för ett steg (klick på steget)
+    function stepDetail(it, s, withActions) {
+      var d = el("div", "rq-detail-box rq-" + (s.state === "failed" ? "red" : s.state === "current" ? "blue" : "green"));
+      d.appendChild(el("h4", null, s.label));
+      var dl = it.download;
+      if (s.key === "download" && dl && s.state === "current") {
+        d.appendChild(rqBar(dl.pct));
+        var eta = rqEta(dl);
+        d.appendChild(rqRows([["Förlopp", dl.pct != null ? dl.pct + " %" : null],
+          ["Klar ca", dl.stalled ? (dl.state_text || "står still just nu") : eta ? eta.replace(/^klar ca /, "") + (dl.speed ? " · " + dl.speed : "") : "räknas ut …"],
+          ["Storlek", dl.size_total ? (dl.size_done || "0") + " av " + dl.size_total : null],
+          ["Kvalitet", dl.quality || it.quality], ["Startade", s.at ? rqShort(s.at) : null]]));
+      } else if (s.key === "plex" && s.state === "done") {
+        d.appendChild(plexBlock(it));
+      } else if (s.state === "failed") {
+        d.appendChild(rqRows([["När", s.at ? rqLong(s.at) : null]]));
+        d.appendChild(el("p", "small", s.sub ? s.sub[0].toUpperCase() + s.sub.slice(1) + "." :
+          it.can_search ? "Tryck Sök igen för att försöka igen." :
+          s.key === "approved" && s.label === "Nekad" ? "Önskan godkändes inte." : "Ta bort önskan och önska igen från film- eller seriesidan."));
+      } else if (s.state === "current" && s.key !== "download") {
+        d.appendChild(el("p", "small", {
+          approved: "En administratör behöver godkänna önskan innan sökningen startar.",
+          found: "Letar efter en bra version. Det kan ta en stund om titeln är ny eller ovanlig.",
+          done: "Filen läggs in i biblioteket.",
+          plex: "Klar och sparad – syns i Plex efter nästa genomsökning av biblioteket."
+        }[s.key] || s.sub || ""));
+        if (s.at) d.appendChild(rqRows([["Sedan", rqLong(s.at)]]));
+      } else if (s.state === "todo") {
+        d.appendChild(el("p", "small", "Inte än."));
+      } else {
+        d.appendChild(rqRows([["Tid", s.at ? rqLong(s.at) : null],
+          [s.key === "approved" ? "Godkänd av" : "Av", s.key === "requested" || s.key === "approved" ? s.by : null],
+          [s.key === "approved" ? "Väntetid" : s.key === "download" ? "Storlek och tid" : s.key === "plex" ? "Bibliotek" : "Kvalitet",
+           s.key === "found" || s.key === "done" ? (s.sub || it.quality) : s.sub]]));
+      }
+      if (withActions && (s.key !== "plex" || s.state !== "done")) d.appendChild(actions(it, { noDelete: true }));
+      return d;
+    }
+    function header(it, withChip) {
+      var h = el("div", "rq-head2");
+      var img = el("img", "rq-poster2"); img.src = it.poster_url || "/favicon.svg?v=4"; img.alt = ""; img.loading = "lazy";
+      h.appendChild(img);
+      var t = el("div", "rq-ht");
+      var title = el(it.url ? "a" : "span", "rq-title2"); if (it.url) title.href = it.url;
+      title.appendChild(document.createTextNode(it.title)); if (it.year) title.appendChild(el("span", "rq-year", " (" + it.year + ")"));
+      t.appendChild(title);
+      t.appendChild(el("div", "rq-meta", [it.requested_by ? "Begärd av " + it.requested_by : "Begärd",
+        it.quality ? it.quality.split(" · ")[0] : null, it.media_type === "tv" ? "Serie" : null].filter(Boolean).join(" · ")));
+      h.appendChild(t);
+      if (withChip !== false) h.appendChild(rqChip(it));
+      return h;
+    }
+
+    /* A · Stegrad */
+    function themeA(items) {
+      var ul = el("ul", "rq-list rq-a");
+      items.forEach(function (it) {
+        var li = el("li", "rq-card");
+        li.appendChild(header(it));
+        var row = el("ol", "rq-stepper");
+        var focus = openStep[it.id] || rqFocusStep(it).key;
+        var panel = el("div", "rq-panel-slot");
+        it.steps.forEach(function (s, i) {
+          var st = el("li", "rq-st " + s.state + (s.key === focus ? " sel" : ""));
+          var b = el("button", "rq-st-btn"); b.type = "button";
+          b.setAttribute("aria-expanded", s.key === focus ? "true" : "false");
+          b.appendChild(el("span", "rq-st-dot", s.state === "done" ? "✓" : s.state === "failed" ? "!" : s.state === "current" && s.key === "download" ? "↓" : String(i + 1)));
+          b.appendChild(el("span", "rq-st-label", s.label));
+          b.appendChild(el("span", "rq-st-time", s.key === "download" && s.state === "current" && it.download && it.download.pct != null
+            ? it.download.pct + " %" + (s.at ? " · " + rqParts(s.at).hm : "") : rqStepTime(s)));
+          b.addEventListener("click", function () { openStep[it.id] = s.key; render(); });
+          st.appendChild(b); row.appendChild(st);
+        });
+        li.appendChild(row);
+        var fs = it.steps.filter(function (x) { return x.key === focus; })[0];
+        panel.appendChild(stepDetail(it, fs, true));
+        li.appendChild(panel);
+        if (it.deletable) li.appendChild(actions(it, { noSearch: true }));
+        ul.appendChild(li);
+      });
+      return ul;
+    }
+
+    /* B · Tidslinje */
+    function themeB(items) {
+      var ul = el("ul", "rq-list rq-b");
+      items.forEach(function (it) {
+        var li = el("li", "rq-card");
+        li.appendChild(header(it));
+        var tl = el("ol", "rq-tl");
+        var evs = it.events.slice();
+        var cur = it.steps.filter(function (s) { return s.state === "current" || (s.state === "failed" && !s.at); })[0];
+        if (cur && !evs.some(function (e) { return e.step === cur.key && (e.state === "current" || e.state === "failed"); }))
+          evs.push({ at: null, text: cur.label + (cur.key === "found" && cur.state === "current" ? " …" : ""), step: cur.key, state: cur.state, sub: cur.sub });
+        var openKey = openStep[it.id];
+        if (openKey == null) openKey = evs.length - 1;
+        evs.forEach(function (e, idx) {
+          var row = el("li", "rq-tl-row " + (e.state || "done") + (idx === openKey ? " open" : ""));
+          var b = el("button", "rq-tl-btn"); b.type = "button"; b.setAttribute("aria-expanded", idx === openKey ? "true" : "false");
+          b.appendChild(el("span", "rq-tl-dot"));
+          var tx = el("span", "rq-tl-text", e.text); b.appendChild(tx);
+          if (e.sub && e.state !== "done") b.appendChild(el("span", "rq-tl-sub", e.sub));
+          b.appendChild(el("span", "rq-tl-time", e.at ? rqLong(e.at) + (e.sub && e.state === "done" ? " · " + e.sub : "") : ""));
+          b.addEventListener("click", function () { openStep[it.id] = idx === openKey ? -1 : idx; render(); });
+          row.appendChild(b);
+          if (idx === openKey) {
+            var s = it.steps.filter(function (x) { return x.key === e.step; })[0];
+            if (s) row.appendChild(stepDetail(it, s));
+          }
+          tl.appendChild(row);
+        });
+        li.appendChild(tl);
+        li.appendChild(actions(it));
+        ul.appendChild(li);
+      });
+      return ul;
+    }
+
+    /* C · Lista + detaljpanel */
+    function themeC(items) {
+      var wrap = el("div", "rq-c" + (selected ? " has-sel" : ""));
+      var list = el("ul", "rq-c-list");
+      if (!selected || !items.some(function (i) { return i.id === selected; })) {
+        if (matchMedia("(min-width: 760px)").matches && items.length) selected = items[0].id; else selected = null;
+      }
+      items.forEach(function (it) {
+        var li = el("li", "rq-c-card" + (it.id === selected ? " sel" : ""));
+        var b = el("button", "rq-c-btn"); b.type = "button";
+        var img = el("img", "rq-poster3"); img.src = it.poster_url || "/favicon.svg?v=4"; img.alt = ""; img.loading = "lazy";
+        b.appendChild(img);
+        var t = el("span", "rq-c-txt");
+        t.appendChild(el("span", "rq-c-title", it.title));
+        if (DATA.scope === "all" && it.requested_by) t.appendChild(el("span", "rq-c-who", it.requested_by));
+        t.appendChild(rqChip(it, true));
+        b.appendChild(t);
+        b.addEventListener("click", function () { selected = it.id; wrap.classList.add("has-sel"); render(); });
+        li.appendChild(b); list.appendChild(li);
+      });
+      wrap.appendChild(list);
+      var it = items.filter(function (i) { return i.id === selected; })[0];
+      var panel = el("section", "rq-c-panel");
+      if (it) {
+        var back = el("button", "btn small-btn rq-c-back", "← Alla requests"); back.type = "button";
+        back.addEventListener("click", function () { selected = null; wrap.classList.remove("has-sel"); render(); });
+        panel.appendChild(back);
+        var h = el("h2", "rq-c-h"); h.appendChild(document.createTextNode(it.title));
+        if (it.year) h.appendChild(el("span", "rq-year", " (" + it.year + ")"));
+        panel.appendChild(h);
+        panel.appendChild(el("div", "rq-meta", (it.requested_by ? "Begärd av " + it.requested_by : "") + (it.media_type === "tv" ? " · Serie" : "")));
+        var tbl = el("div", "rq-c-steps");
+        it.steps.forEach(function (s) {
+          var r = el("button", "rq-c-step " + s.state + (openStep[it.id] === s.key ? " open" : "")); r.type = "button";
+          var BASE = { requested: "Begärd", approved: "Godkänd", found: "Hittad", download: "Laddas ner", done: "Klar", plex: "I Plex" };
+          r.appendChild(el("span", "rq-c-sl", BASE[s.key] || s.label));
+          var val = "";
+          if (s.key === "download" && s.state === "current" && it.download) {
+            var eta = rqEta(it.download);
+            val = (it.download.pct != null ? it.download.pct + " %" : "") + (eta ? " · " + eta : "");
+          } else if (s.at) {
+            val = rqShort(s.at) + (s.by && s.key !== "requested" ? " · " + s.by : s.by ? " · " + s.by : "") +
+              (s.key === "found" && s.sub ? " · " + s.sub.split(" · ")[0] : s.key === "approved" && s.sub ? " · " + s.sub : "");
+          } else val = s.state === "todo" ? "–" : (s.sub || "");
+          if (s.label !== BASE[s.key] && s.state !== "todo" && !(s.key === "download" && s.state === "current"))
+            val = s.label + (val && val !== "–" ? " · " + val : "");
+          r.appendChild(el("span", "rq-c-sv", val));
+          r.addEventListener("click", function () { openStep[it.id] = openStep[it.id] === s.key ? null : s.key; render(); });
+          tbl.appendChild(r);
+          if (openStep[it.id] === s.key) tbl.appendChild(stepDetail(it, s));
+        });
+        panel.appendChild(tbl);
+        if (it.download && it.download.pct != null && it.status === "active") panel.appendChild(rqBar(it.download.pct));
+        if (it.status === "done" && openStep[it.id] !== "plex") panel.appendChild(plexBlock(it));
+        panel.appendChild(actions(it));
+      } else {
+        panel.appendChild(el("p", "small", "Välj en request för att se alla steg."));
+      }
+      wrap.appendChild(panel);
+      return wrap;
+    }
+
+    /* D · Kompakt tabell */
+    var tipEl = null;
+    function hideTip() { if (tipEl) { tipEl.remove(); tipEl = null; } }
+    function showTip(anchor, it) {
+      hideTip();
+      tipEl = el("div", "rq-tip"); tipEl.setAttribute("role", "tooltip");
+      it.steps.forEach(function (s) {
+        var r = el("div", "rq-tip-row " + s.state);
+        r.appendChild(el("b", null, s.label));
+        var v = s.key === "download" && s.state === "current" && it.download
+          ? (s.at ? "sedan " + rqParts(s.at).hm : "") + (it.download.pct != null ? " · " + it.download.pct + " %" : "")
+          : s.at ? rqShort(s.at) + (s.key === "approved" && s.by && s.by !== "automatiskt" ? " (" + s.by + ")" : "") : (s.state === "todo" ? "" : s.sub || "");
+        r.appendChild(document.createTextNode(" " + v));
+        tipEl.appendChild(r);
+      });
+      document.body.appendChild(tipEl);
+      var rc = anchor.getBoundingClientRect(), tw = tipEl.offsetWidth;
+      tipEl.style.left = Math.max(8, Math.min(window.innerWidth - tw - 8, rc.left + window.scrollX)) + "px";
+      tipEl.style.top = (rc.bottom + window.scrollY + 6) + "px";
+    }
+    function themeD(items) {
+      var wrap = el("div", "rq-d sec-scroll");
+      var t = el("table", "rq-table");
+      var hr = el("tr");
+      ["Film", "Steg", "Nu", ""].forEach(function (x) { hr.appendChild(el("th", null, x)); });
+      var th = el("thead"); th.appendChild(hr); t.appendChild(th);
+      var tb = el("tbody");
+      items.forEach(function (it) {
+        var tr = el("tr");
+        var c1 = el("td", "rq-d-film");
+        var a = el(it.url ? "a" : "span", "rq-d-title", it.title); if (it.url) a.href = it.url;
+        c1.appendChild(a);
+        c1.appendChild(el("span", "rq-d-sub", [it.requested_by, it.quality ? it.quality.split(" · ")[0] : null].filter(Boolean).join(" · ")));
+        tr.appendChild(c1);
+        var c2 = el("td");
+        var bars = el("button", "rq-bars"); bars.type = "button"; bars.setAttribute("aria-label", "Visa tider för " + it.title);
+        it.steps.forEach(function (s) { bars.appendChild(el("i", "rq-mini " + s.state)); });
+        bars.addEventListener("mouseenter", function () { showTip(bars, it); });
+        bars.addEventListener("mouseleave", hideTip);
+        bars.addEventListener("focus", function () { showTip(bars, it); });
+        bars.addEventListener("blur", hideTip);
+        bars.addEventListener("click", function (e) { e.stopPropagation(); if (tipEl) hideTip(); else showTip(bars, it); });
+        c2.appendChild(bars); tr.appendChild(c2);
+        var c3 = el("td"); c3.appendChild(rqChip(it)); tr.appendChild(c3);
+        var c4 = el("td", "rq-d-act");
+        if (it.can_search) {
+          var s = el("button", "btn small-btn rq-btn-search", "⟳ Sök igen"); s.type = "button";
+          s.addEventListener("click", function () { search(it, s); }); c4.appendChild(s);
+        } else if (it.status === "done" && it.plex && it.plex.rating_key && window.fdPlay) {
+          var p = el("button", "btn small-btn rq-btn-play", "▶"); p.type = "button"; p.title = "Spela i Plex"; p.setAttribute("aria-label", "Spela " + it.title + " i Plex");
+          p.addEventListener("click", function () { window.fdPlay(it.plex.rating_key, { title: it.title }); }); c4.appendChild(p);
+        }
+        if (it.deletable) {
+          var d = el("button", "btn small-btn rq-btn-x", "✕"); d.type = "button"; d.title = "Ta bort"; d.setAttribute("aria-label", "Ta bort " + it.title);
+          d.addEventListener("click", function () { remove(it, d); }); c4.appendChild(d);
+        }
+        tr.appendChild(c4);
+        tb.appendChild(tr);
+      });
+      t.appendChild(tb); wrap.appendChild(t);
+      return wrap;
+    }
+
+    function render() {
+      hideTip();
+      var data = DATA;
       filterNav.innerHTML = "";
-      [["", "Alla", data.items.length],
-       ["pagaende", "Pågående", data.items.filter(function (i) { return !i.done && !i.failed; }).length],
-       ["klara", "Klara", data.items.filter(function (i) { return i.done; }).length]].forEach(function (o) {
-        var t = el("a", "tab" + ((visa || "") === o[0] ? " active" : ""), o[1] + " " + o[2]);
+      FILTERS.forEach(function (o) {
+        var n = data.items.filter(o[2]).length;
+        var t = el("a", "tab" + ((visa || "") === o[0] ? " active" : ""), o[1] + " " + n);
         var q = new URLSearchParams(location.search); if (o[0]) q.set("visa", o[0]); else q.delete("visa");
         t.href = "/requests" + (q.toString() ? "?" + q.toString() : "");
-        t.addEventListener("click", function (e) { e.preventDefault(); visa = o[0] || null; history.replaceState({}, "", t.href); render(data); });
+        if ((visa || "") === o[0]) t.setAttribute("aria-current", "page");
+        t.addEventListener("click", function (e) { e.preventDefault(); visa = o[0] || null; history.replaceState({}, "", t.href); render(); });
         filterNav.appendChild(t);
       });
-      var items = data.items.filter(function (i) {
-        return visa === "klara" ? i.done : visa === "pagaende" ? (!i.done && !i.failed) : true;
-      });
+      var f = FILTERS.filter(function (o) { return o[0] === (visa || ""); })[0] || FILTERS[0];
+      var items = data.items.filter(f[2]);
+      box.innerHTML = "";
+      box.className = "rq-box rq-theme-" + data.theme;
       empty.hidden = items.length > 0;
-      if (!items.length && data.items.length) { empty.hidden = false; empty.textContent = visa === "klara" ? "Inga klara önskningar än." : "Inget pågår just nu."; }
-      items.forEach(function (it) {
-        var li = el("li", "rq-item");
-        var img = el("img", "rq-poster");
-        img.src = it.poster_url || "/favicon.svg?v=4"; img.alt = ""; img.loading = "lazy";
-        li.appendChild(img);
-        var body = el("div", "rq-body");
-        var top = el("div", "rq-top");
-        var title = el(it.url ? "a" : "span", "rq-title", it.title + (it.year ? " (" + it.year + ")" : ""));
-        if (it.url) title.href = it.url;
-        top.appendChild(title);
-        top.appendChild(el("span", "rq-kind", it.media_type === "tv" ? "Serie" : "Film"));
-        body.appendChild(top);
-        body.appendChild(el("div", "small", "Önskad " + fmtDate(it.created_at) +
-          (data.scope === "all" && it.requested_by ? " av " + it.requested_by : "")));
-        var steps = el("ol", "rq-steps rq-timeline");
-        it.stages.forEach(function (s) {
-          var st = el("li", "rq-step " + s.state);
-          st.appendChild(el("span", "rq-dot", ICON[s.state] || "○"));
-          var txt = el("div", "rq-text");
-          txt.appendChild(el("span", "rq-label", s.label));
-          if (s.detail) txt.appendChild(el("span", "rq-detail", s.detail));
-          if (s.progress != null && s.state === "current") {
-            var bar = el("div", "rq-bar"); var fill = el("span");
-            bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-valuenow", s.progress);
-            bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100");
-            fill.style.width = s.progress + "%"; bar.appendChild(fill); txt.appendChild(bar);
-          }
-          st.appendChild(txt);
-          steps.appendChild(st);
-        });
-        body.appendChild(steps);
-        var foot = el("div", "rq-foot");
-        foot.appendChild(el("span", "rq-summary", it.summary));
-        if (it.seerr_url) { var a = el("a", "rq-link", "Öppna i Seerr"); a.href = it.seerr_url; a.target = "_blank"; a.rel = "noopener"; foot.appendChild(a); }
-        if (it.deletable) {
-          var del = el("button", "btn small-btn rq-del", "Ta bort"); del.type = "button";
-          del.addEventListener("click", async function () {
-            var other = data.scope === "all" && !it.mine && it.requested_by ? " (önskad av " + it.requested_by + ")" : "";
-            var msg = "Ta bort önskan om " + it.title + other + "?\n\n" +
-              (it.done ? "Titeln finns redan i Plex och ligger kvar där – bara önskan tas bort."
-                       : "Pågår sökning eller nedladdning stoppas den, och titeln tas bort från Plex-watchlist.") +
-              (data.flow === "arr" && !data.is_admin ? "\n\nÖnskan räknas ändå mot din veckogräns." : "");
-            if (!confirm(msg)) return;
-            del.disabled = true; del.textContent = "Tar bort …";
-            try {
-              var r = await api("/api/local/requests/item/" + encodeURIComponent(it.id), { method: "DELETE" });
-              note.textContent = it.title + ": " + (r.detail || "borttagen");
-            } catch (e) {
-              del.disabled = false; del.textContent = "Ta bort";
-              alert(e.message); return;
-            }
-            load(true);
-          });
-          foot.appendChild(del);
-        }
-        body.appendChild(foot);
-        li.appendChild(body);
-        list.appendChild(li);
-      });
+      if (!data.items.length) empty.innerHTML = "Du har inga önskningar än. Öppna en film eller serie som inte finns i Plex och tryck på <b>Request movie</b> eller <b>Request show</b>.";
+      else empty.textContent = { klara: "Inga klara än.", problem: "Inga problem – allt rullar på.", pagar: "Inget pågår just nu." }[visa] || "Inget att visa.";
+      if (!items.length) return;
+      box.appendChild(({ A: themeA, B: themeB, D: themeD }[data.theme] || themeC)(items));
     }
 
     async function load(keepNote) {
       var kept = keepNote ? note.textContent : "";
-      if (!keepNote) note.textContent = "Hämtar status …";
+      if (!keepNote) { note.className = "msg"; note.textContent = DATA ? "" : "Hämtar status …"; }
       var data = await api("/api/local/requests/view?scope=" + encodeURIComponent(scope || "all"));
+      DATA = data;
       if (data.is_admin) {
         scopeNav.hidden = false;
         scopeNav.innerHTML = "";
-        [["all", "Alla"], ["mine", "Mina"]].forEach(function (o) {
+        [["all", "Alla användare"], ["mine", "Mina"]].forEach(function (o) {
           var t = el("a", "tab" + (o[0] === data.scope ? " active" : ""), o[1]);
           t.href = "/requests?scope=" + o[0] + (visa ? "&visa=" + visa : "");
           if (o[0] === data.scope) t.setAttribute("aria-current", "page");
           scopeNav.appendChild(t);
         });
-        lead.textContent = data.scope === "all"
-          ? "Alla användares önskningar steg för steg: Plex-watchlist, Seerr, sökning, nedladdning i qBittorrent och Plex."
-          : "Dina önskningar steg för steg: Plex-watchlist, Seerr, sökning, nedladdning i qBittorrent och Plex.";
+        lead.textContent = data.scope === "all" ? "Alla användares önskningar steg för steg." : "Dina önskningar steg för steg.";
+        var th = el("a", "rq-theme-link", "Tema " + data.theme + " · ändra"); th.href = "/anslutningar#requests-tema";
+        lead.appendChild(document.createTextNode(" ")); lead.appendChild(th);
       }
-      if (data.flow === "arr") {
-        lead.textContent = "Dina önskningar steg för steg: Radarr (filmer) eller Sonarr (serier), sökning, nedladdning i qBittorrent och Plex.";
-        empty.innerHTML = "Du har inga önskningar än. Öppna en film eller serie som inte finns i Plex och tryck på <b>Request movie</b> eller <b>Request show</b>.";
-      }
-      render(data);
-      if (kept) note.textContent = kept + (data.note ? " · " + data.note : "");
+      render();
+      note.textContent = kept || data.note || "";
     }
     reload.addEventListener("click", function () { load().catch(function () {}); });
+    document.addEventListener("click", function (e) { if (tipEl && !e.target.closest(".rq-bars")) hideTip(); });
     await load();
-    // Medan något är på gång: uppdatera var 20:e sekund så länge sidan är öppen
+    // Medan något pågår: uppdatera var 20:e sekund så länge sidan är öppen
     var timer = setInterval(function () {
-      if (!document.body.contains(root)) { clearInterval(timer); return; }
-      if (document.hidden || !root.querySelector(".rq-step.current")) return;
-      load().catch(function () {});
+      if (!document.body.contains(root)) { clearInterval(timer); hideTip(); return; }
+      if (document.hidden || !DATA || !DATA.items.some(function (i) { return i.status === "active" || i.status === "pending"; })) return;
+      if (document.activeElement && root.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+      load(true).catch(function () {});
     }, 20000);
   }
-
 
 
   function fmtTs(ts) {
@@ -1186,6 +1537,35 @@
     head.appendChild(all);
     root.appendChild(head);
     root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr, Radarr, Sonarr, qBittorrent, TheTVDB och IMDb med inställningarna i containern."));
+    // Requests-sidans tema (gäller alla användare, bara admin kan byta)
+    var themeCard = el("section", "adm-card rq-theme-card"); themeCard.id = "requests-tema";
+    themeCard.appendChild(el("h2", null, "Requests – tema"));
+    themeCard.appendChild(el("p", "small", "Hur Requests-sidan ser ut för alla användare. Bara administratörer kan byta."));
+    var THEMES = [["A", "Stegrad", "Sex steg i en rad med tiden under varje. Klick på ett steg visar detaljerna."],
+                  ["B", "Tidslinje", "Alla händelser uppifrån och ner, även omförsök. Lätt att läsa på mobil."],
+                  ["C", "Lista + detaljpanel", "Korta kort med status och filter. Klick öppnar en panel med alla steg. (Standard)"],
+                  ["D", "Kompakt tabell", "En rad per request med sex små staplar. Tiderna visas när man håller över eller trycker."]];
+    var tGrid = el("div", "rq-theme-grid"), tMsg = el("p", "msg"); tMsg.setAttribute("role", "status");
+    var tRadios = THEMES.map(function (t) {
+      var l = el("label", "rq-theme-opt"), r = el("input"); r.type = "radio"; r.name = "rq-theme"; r.value = t[0];
+      l.appendChild(r);
+      var tx = el("span"); tx.appendChild(el("strong", null, t[0] + " · " + t[1])); tx.appendChild(el("span", "small", t[2]));
+      l.appendChild(tx); tGrid.appendChild(l);
+      r.addEventListener("change", async function () {
+        tMsg.className = "msg"; tMsg.textContent = "Sparar …";
+        try { var d = await api("/api/local/admin/settings/requests-theme", { method: "PUT", body: JSON.stringify({ theme: r.value }) });
+          tMsg.textContent = "Tema " + d.theme + " gäller nu på Requests för alla."; }
+        catch (e) { tMsg.className = "msg error"; tMsg.textContent = e.message; }
+      });
+      return r;
+    });
+    themeCard.appendChild(tGrid); themeCard.appendChild(tMsg);
+    root.appendChild(themeCard);
+    api("/api/local/admin/settings/requests-theme").then(function (d) {
+      tRadios.forEach(function (r) { r.checked = r.value === d.theme; });
+      if (location.hash === "#requests-tema") themeCard.scrollIntoView({ block: "start" });
+    }).catch(function () {});
+
     var services = await api("/api/local/admin/connections");
     var runners = [];
     // Grupper två och två: Plex + Seerr, Radarr + Sonarr, qBittorrent

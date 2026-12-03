@@ -256,3 +256,144 @@ async def status(kind, arr_id):
         out["error"] = f"Kunde inte nå {NAMES[kind]}: {ex}"
     _cache[key] = (time.time(), out)
     return out
+
+
+# ---------- Detaljer till Requests: historik, senaste sökning, fil och kvalitet ----------
+
+_dcache = {}   # (kind, arr_id) -> (tid, data)
+
+
+def _ts(iso):
+    """ISO-tid (UTC) -> unix-tid."""
+    if not iso:
+        return None
+    try:
+        from datetime import datetime, timezone
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        return int(t.timestamp())
+    except ValueError:
+        return None
+
+
+_AUDIO = [(r"truehd[ ._-]?atmos|atmos[ ._-]?truehd", "TrueHD Atmos"), (r"truehd", "TrueHD"),
+          (r"dts[ ._-]?hd[ ._-]?ma|dts[ ._-]?ma", "DTS-HD MA"), (r"dts[ ._-]?x\b", "DTS:X"), (r"\bdts\b", "DTS"),
+          (r"ddp|dd\+|e[ ._-]?ac[ ._-]?3", "DDP"), (r"\bdd\b|\bac[ ._-]?3\b", "DD"), (r"\baac\b", "AAC"),
+          (r"\bflac\b", "FLAC"), (r"\bopus\b", "Opus")]
+
+
+def quality_text(resolution=None, title=None, audio=None, channels=None, video=None):
+    """Kort kvalitet utan releasenamn: "2160p · DDP 5.1" (ljud från filens mediainfo, annars tolkat ur namnet)."""
+    import re
+    bits = []
+    if resolution:
+        bits.append(f"{resolution}p" if str(resolution).isdigit() else str(resolution))
+    if video:
+        v = str(video).upper().replace("X265", "HEVC").replace("H265", "HEVC").replace("X264", "H.264").replace("H264", "H.264")
+        bits.append(v)
+    aud = None
+    if audio:
+        a = str(audio).upper()
+        aud = {"EAC3": "DDP", "E-AC-3": "DDP", "AC3": "DD", "DTS-HD MA": "DTS-HD MA", "TRUEHD": "TrueHD"}.get(a, a)
+    elif title:
+        low = str(title).lower()
+        aud = next((name for pat, name in _AUDIO if re.search(pat, low)), None)
+        if not channels:
+            m = re.search(r"(?<!\d)([257])[ ._]([01])(?!\d)", low)
+            channels = f"{m.group(1)}.{m.group(2)}" if m else None
+    if aud:
+        ch = channels
+        if isinstance(ch, (int, float)):
+            ch = {2: "2.0", 6: "5.1", 8: "7.1"}.get(int(ch), str(ch)) if ch > 2.5 or ch == 2 else str(ch)
+        bits.append(aud + (f" {ch}" if ch else ""))
+    return " · ".join(bits) or None
+
+
+async def detail(kind, arr_id):
+    """Allt Requests behöver om en titel (cachas 15 s):
+    exists, added, has_file, files/total, downloads (kö), history (grabbed/failed/imported med tid),
+    last_search, file {size, at, quality}, error."""
+    key = (kind, arr_id)
+    hit = _dcache.get(key)
+    if hit and time.time() - hit[0] < 15:
+        return hit[1]
+    out = {"exists": False, "added": None, "has_file": False, "files": 0, "total": 0, "downloads": [],
+           "history": [], "last_search": None, "file": None, "error": None, "monitored": False}
+    if not configured(kind) or not arr_id:
+        out["error"] = "not-configured"
+        return out
+    base, h = cfg(kind)["url"], _h(kind)
+    try:
+        async with plex._lan_client() as c:
+            path = "movie" if kind == "radarr" else "series"
+            r = await c.get(f"{base}/api/v3/{path}/{arr_id}", headers=h)
+            if r.status_code == 404:
+                _dcache[key] = (time.time(), out)
+                return out
+            r.raise_for_status()
+            item = r.json()
+            out.update(exists=True, added=_ts(item.get("added")), monitored=bool(item.get("monitored")),
+                       last_search=_ts(item.get("lastSearchTime")))
+            if kind == "radarr":
+                out["has_file"] = bool(item.get("hasFile"))
+                out["files"], out["total"] = (1 if out["has_file"] else 0), 1
+                mf = item.get("movieFile") or {}
+                if out["has_file"] and mf:
+                    q = ((mf.get("quality") or {}).get("quality") or {})
+                    mi = mf.get("mediaInfo") or {}
+                    out["file"] = {"size": mf.get("size"), "at": _ts(mf.get("dateAdded")),
+                                   "quality": quality_text(q.get("resolution"), None, mi.get("audioCodec"),
+                                                           mi.get("audioChannels"), mi.get("videoCodec"))}
+                qp = {"movieId": arr_id}
+            else:
+                st = item.get("statistics") or {}
+                out["files"], out["total"] = st.get("episodeFileCount") or 0, st.get("episodeCount") or 0
+                out["has_file"] = out["total"] > 0 and out["files"] >= out["total"]
+                if st.get("sizeOnDisk"):
+                    out["file"] = {"size": st.get("sizeOnDisk"), "at": None, "quality": None}
+                qp = {"seriesId": arr_id}
+            q = await c.get(f"{base}/api/v3/queue/details", params=qp, headers=h)
+            if q.status_code == 200:
+                for d in q.json() or []:
+                    qq = ((d.get("quality") or {}).get("quality") or {})
+                    out["downloads"].append({
+                        "downloadId": d.get("downloadId"), "size": d.get("size"), "sizeLeft": d.get("sizeleft"),
+                        "timeLeft": d.get("timeleft"), "status": d.get("status"),
+                        "state": d.get("trackedDownloadState"), "tstatus": d.get("trackedDownloadStatus"),
+                        "eta_at": _ts(d.get("estimatedCompletionTime")), "added": _ts(d.get("added")),
+                        "quality": quality_text(qq.get("resolution"), d.get("title"))})
+            hp = f"/api/v3/history/{'movie' if kind == 'radarr' else 'series'}"
+            r = await c.get(f"{base}{hp}", params=qp, headers=h)
+            if r.status_code == 200:
+                rows = r.json()
+                rows = rows.get("records", rows) if isinstance(rows, dict) else rows
+                for e in rows or []:
+                    ev = str(e.get("eventType") or "")
+                    kindmap = {"grabbed": "grabbed", "downloadFailed": "failed", "downloadFolderImported": "imported",
+                               "episodeFileImported": "imported", "movieFileImported": "imported"}
+                    if ev not in kindmap:
+                        continue
+                    qq = ((e.get("quality") or {}).get("quality") or {})
+                    data = e.get("data") or {}
+                    out["history"].append({"kind": kindmap[ev], "at": _ts(e.get("date")),
+                                           "quality": quality_text(qq.get("resolution"), e.get("sourceTitle")),
+                                           "size": int(data["size"]) if str(data.get("size") or "").isdigit() else None})
+                out["history"].sort(key=lambda x: x["at"] or 0)
+    except (httpx.HTTPError, ValueError, ArrError) as ex:
+        out["error"] = str(ex)
+    _dcache[key] = (time.time(), out)
+    return out
+
+
+async def search(kind, arr_id):
+    """Startar en ny sökning i bakgrunden."""
+    if not configured(kind) or not arr_id:
+        raise ArrError("search-unavailable")
+    body = {"name": "MoviesSearch", "movieIds": [arr_id]} if kind == "radarr" else {"name": "SeriesSearch", "seriesId": arr_id}
+    async with plex._lan_client() as c:
+        r = await c.post(f"{cfg(kind)['url']}/api/v3/command", json=body, headers=_h(kind))
+        if r.status_code >= 400:
+            raise ArrError(f"search-failed {r.status_code}")
+    _dcache.pop((kind, arr_id), None)
+    _cache.pop((kind, arr_id), None)
