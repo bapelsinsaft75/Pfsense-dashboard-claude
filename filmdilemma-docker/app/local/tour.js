@@ -73,39 +73,59 @@
     done: function () { return '<div class="fdt-big">🎉</div>'; }
   };
 
-  /* ---------- Stegen (anpassas efter kontot) ---------- */
-  function steps() {
+  /* ---------- Stegen (anpassas efter kontot) ----------
+     Texterna kan ändras av admin (Anslutningar → Välkomstguide). **fet** blir fetstil och {namn} blir användarens namn. */
+  var DEFAULTS = [
+    { id: "welcome", label: "Välkommen", title: "Välkommen till Filmkväll!",
+      text: "Här hittar ni kvällens film eller serie, ser vad som finns i Plex och spelar direkt i webbläsaren. Den här korta guiden visar vad menyvalen gör – det tar under en minut." },
+    { id: "dilemma", label: "Vad ska jag se?", title: "Vad ska jag se?",
+      text: "Kan ni inte bestämma er? Välj mellan två filmer åt gången – efter några val föreslår sidan kvällens film utifrån vad ni gillar." },
+    { id: "movies", label: "Movies", title: "Movies",
+      text: "Bläddra bland alla filmer med betyg, trailers och var de finns att se. Filtrera på genre, år och betyg." },
+    { id: "tv", label: "TV-shows", title: "TV-shows",
+      text: "Samma sak för serier: hitta nya serier att börja på, se säsonger och vad som finns i Plex." },
+    { id: "lists", label: "Lists", title: "Lists",
+      text: "Färdiga listor att beta av – klassiker, skräck, Oscarsvinnare och mycket mer." },
+    { id: "requests", label: "Önskemål", note: "visas bara för konton som får önska", title: "Önskemål",
+      text: "Saknas något i Plex? Tryck **Önska film** eller **Önska serie** på titeln. Här följer du den steg för steg tills den går att spela." },
+    { id: "plex", label: "Plex", title: "Plex – era bibliotek",
+      text: "Välj **Filmer** eller **Serier** och sedan bibliotek. Under **Senaste** ser du vad som är nytt och kan fortsätta där du slutade. Tryck **▶ Spela här** för att titta direkt." },
+    { id: "random", label: "Randomizer", title: "Randomizer",
+      text: "Låt slumpen bestämma – en slumpad film, serie eller lista." },
+    { id: "search", label: "Sök", title: "Sök",
+      text: "Sök efter titlar, skådespelare och regissörer var du än är på sidan." },
+    { id: "profile", label: "Din profil", title: "Din profil",
+      text: "Här hittar du din historik, **Konto och säkerhet** och **Guide** – om du vill se den här rundturen igen." },
+    { id: "admin", label: "För administratörer", note: "visas bara för admin", title: "För administratörer",
+      text: "Som admin finns också **Användare** (konton, behörigheter och import från Plex) och **Anslutningar** (Plex, önskemål och nedladdning) i profilmenyn – när du är hemma." },
+    { id: "done", label: "Klart", title: "Nu är du redo!",
+      text: "Mycket nöje med filmkvällen. Guiden finns kvar i profilmenyn under **Guide** om du vill se den igen." }
+  ];
+  var LOOK = {
+    welcome: { icon: "🍿", bg: "#3a2f10" }, dilemma: { icon: "🎬", bg: "#3a2f10", target: 'header a[href="/dilemma"]' },
+    movies: { icon: "🎞️", bg: "#10263a", target: 'header a[href="/movies"]' }, tv: { icon: "📺", bg: "#1d2342", target: "#fd-nav-tvshows" },
+    lists: { icon: "📋", bg: "#2a1f40", target: 'header a[href="/lists"]' }, requests: { icon: "🙋", bg: "#10263a", target: "#fd-nav-requests" },
+    plex: { icon: "▶️", bg: "#3a2f10", target: "#fd-nav-plex" }, random: { icon: "🎲", bg: "#3a1420", target: "#fd-nav-random" },
+    search: { icon: "🔍", bg: "#1f2a30", target: 'header button[aria-label="Search movie or tv-show"]' },
+    profile: { icon: "👤", bg: "#2a2a10", target: profileButton }, admin: { icon: "⚙️", bg: "#2a1f40", target: profileButton },
+    done: { icon: "🎉", bg: "#123a22" }
+  };
+  function fmt(t) {
+    return esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\{namn\}/gi, esc(me().username || "")).replace(/\n/g, "<br>");
+  }
+  window.fdTourDefaults = function () { return DEFAULTS.map(function (d) { return Object.assign({}, d); }); };
+
+  function steps(over) {
+    over = over || {};
     var u = me();
     var canReq = u.is_admin || u.can_request_movies || u.can_request_tv || (u.auth_provider !== "local" && !u.site_perms);
-    var S = [
-      { id: "welcome", icon: "🍿", title: "Välkommen till Filmkväll!", bg: "#3a2f10",
-        text: "Här hittar ni kvällens film eller serie, ser vad som finns i Plex och spelar direkt i webbläsaren. Den här korta guiden visar vad menyvalen gör – det tar under en minut." },
-      { id: "dilemma", icon: "🎬", title: "Vad ska jag se?", target: 'header a[href="/dilemma"]', bg: "#3a2f10",
-        text: "Kan ni inte bestämma er? Välj mellan två filmer åt gången – efter några val föreslår sidan kvällens film utifrån vad ni gillar." },
-      { id: "movies", icon: "🎞️", title: "Movies", target: 'header a[href="/movies"]', bg: "#10263a",
-        text: "Bläddra bland alla filmer med betyg, trailers och var de finns att se. Filtrera på genre, år och betyg." },
-      { id: "tv", icon: "📺", title: "TV-shows", target: "#fd-nav-tvshows", bg: "#1d2342",
-        text: "Samma sak för serier: hitta nya serier att börja på, se säsonger och vad som finns i Plex." },
-      { id: "lists", icon: "📋", title: "Lists", target: 'header a[href="/lists"]', bg: "#2a1f40",
-        text: "Färdiga listor att beta av – klassiker, skräck, Oscarsvinnare och mycket mer." }
-    ];
-    if (canReq) S.push({ id: "requests", icon: "🙋", title: "Önskemål", target: "#fd-nav-requests", bg: "#10263a",
-      text: "Saknas något i Plex? Tryck <b>Önska film</b> eller <b>Önska serie</b> på titeln. Här följer du den steg för steg tills den går att spela." });
-    S.push(
-      { id: "plex", icon: "▶️", title: "Plex – era bibliotek", target: "#fd-nav-plex", bg: "#3a2f10",
-        text: "Välj <b>Filmer</b> eller <b>Serier</b> och sedan bibliotek. Under <b>Senaste</b> ser du vad som är nytt och kan fortsätta där du slutade. Tryck <b>▶ Spela här</b> för att titta direkt." },
-      { id: "random", icon: "🎲", title: "Randomizer", target: "#fd-nav-random", bg: "#3a1420",
-        text: "Låt slumpen bestämma – en slumpad film, serie eller lista." },
-      { id: "search", icon: "🔍", title: "Sök", target: 'header button[aria-label="Search movie or tv-show"]', bg: "#1f2a30",
-        text: "Sök efter titlar, skådespelare och regissörer var du än är på sidan." },
-      { id: "profile", icon: "👤", title: "Din profil", target: profileButton, bg: "#2a2a10",
-        text: "Här hittar du din historik, <b>Konto och säkerhet</b> och <b>Guide</b> – om du vill se den här rundturen igen." }
-    );
-    if (u.is_admin) S.push({ id: "admin", icon: "⚙️", title: "För administratörer", target: profileButton, bg: "#2a1f40",
-      text: "Som admin finns också <b>Användare</b> (konton, behörigheter och import från Plex) och <b>Anslutningar</b> (Plex, önskemål och nedladdning) i profilmenyn – när du är hemma." });
-    S.push({ id: "done", icon: "🎉", title: "Nu är du redo!", bg: "#123a22",
-      text: "Mycket nöje med filmkvällen. Guiden finns kvar i profilmenyn under <b>Guide</b> om du vill se den igen." });
-    return S;
+    return DEFAULTS.filter(function (d) {
+      return (d.id !== "requests" || canReq) && (d.id !== "admin" || u.is_admin);
+    }).map(function (d) {
+      var o = over[d.id] || {}, l = LOOK[d.id] || {};
+      return { id: d.id, icon: l.icon, bg: l.bg, target: l.target,
+               title: fmt(o.title || d.title), text: fmt(o.text || d.text) };
+    });
   }
 
   /* ---------- Visning ---------- */
@@ -216,9 +236,16 @@
     a.style.left = Math.max(14, Math.min(bw - 28, r.left + r.width / 2 - left - 7)) + "px";
   }
 
-  function start(manual) {
+  async function start(over) {
     if (root) return;
-    list = steps(); idx = 0;
+    if (!over) {
+      try {
+        var r = await fetch("/api/local/tour-texts", { headers: { Authorization: "Bearer " + token() } });
+        var j = await r.json(); over = ((j.data || j) || {}).texts || {};
+      } catch (e) { over = {}; }
+    }
+    if (root) return;
+    list = steps(over); idx = 0;
     lastFocus = document.activeElement;
     root = el("div", "fdt-root"); root.id = "fd-tour";
     document.body.appendChild(root);
@@ -227,7 +254,8 @@
     document.addEventListener("keydown", onKey, true);
     render();
   }
-  window.fdTour = function () { setTimeout(function () { start(true); }, 250); };
+  // fdTour() startar guiden; fdTour(texter) förhandsvisar osparade texter (admin)
+  window.fdTour = function (over) { setTimeout(function () { start(over && typeof over === "object" ? over : null); }, 250); };
 
   /* ---------- Automatiskt första gången (eller när admin slagit på den igen) ---------- */
   (async function auto() {
@@ -242,6 +270,6 @@
     setMe({ tour_seen: false });
     // Vänta tills menyn är på plats (dator) så att spotlighten hittar menyvalen
     for (var i = 0; i < 30 && desktop() && !document.getElementById("fd-nav-plex"); i++) await new Promise(function (ok) { setTimeout(ok, 300); });
-    setTimeout(start, 600);
+    setTimeout(function () { start(null); }, 600);
   })();
 })();

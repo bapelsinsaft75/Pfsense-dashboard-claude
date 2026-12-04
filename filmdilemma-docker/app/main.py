@@ -2004,6 +2004,48 @@ async def local_request_plex_link(request):
     return ok({"detail": f"Kopplad till {res['title']}" + (f" ({res['year']})" if res.get("year") else "") + " i Plex."})
 
 
+TOUR_STEPS = ("welcome", "dilemma", "movies", "tv", "lists", "requests", "plex", "random", "search", "profile", "admin", "done")
+
+
+def _tour_texts():
+    try:
+        d = json.loads(db.get_meta("tour_texts") or "{}")
+        return d if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
+
+
+@route("/api/local/tour-texts", methods=("GET",))
+async def local_tour_texts(request):
+    """Välkomstguidens egna texter (det admin ändrat; resten är standardtexter i tour.js)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    return ok({"texts": _tour_texts()})
+
+
+@route("/api/local/admin/settings/tour-texts", methods=("GET", "PUT"))
+async def admin_tour_texts(request):
+    """Admin: ändra rubrik och text i välkomstguidens rutor. Tom rubrik/text = standardtexten."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if request.method == "PUT":
+        b = (await body_json(request)).get("texts") or {}
+        if not isinstance(b, dict):
+            return err("Fel format.", 400)
+        out = {}
+        for k, v in b.items():
+            if k not in TOUR_STEPS or not isinstance(v, dict):
+                continue
+            t = str(v.get("title") or "").strip()[:80]
+            x = str(v.get("text") or "").strip()[:700]
+            if t or x:
+                out[k] = {k2: v2 for k2, v2 in (("title", t), ("text", x)) if v2}
+        db.set_meta("tour_texts", json.dumps(out, ensure_ascii=False))
+    return ok({"texts": _tour_texts()})
+
+
 @route("/api/local/admin/settings/requests-theme", methods=("GET", "PUT"))
 async def admin_requests_theme(request):
     """Tema för Requests-sidan (A–D), gäller alla. Bara admin kan byta."""

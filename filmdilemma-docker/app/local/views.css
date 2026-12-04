@@ -330,3 +330,23 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .plib-chip.on{background:rgba(245,196,0,.14);border-color:var(--accent);color:var(--accent)}
 .fd-local-root .plib-h{margin:18px 0 10px;font-size:20px}
 @media (max-width:560px){.fd-local-root .plib-big{display:flex;width:100%}.fd-local-root .plib-big a{flex:1;text-align:center;padding:9px 6px}}
+
+/* Välkomstguide – texter (Anslutningar) */
+.fd-local-root .gt-card{margin-bottom:22px}
+.fd-local-root .gt-card>summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.fd-local-root .gt-card>summary::-webkit-details-marker{display:none}
+.fd-local-root .gt-card>summary h2{margin:0}
+.fd-local-root .gt-card>summary::after{content:"▾";margin-left:auto;color:#9a9aa5;transition:transform .2s}
+.fd-local-root .gt-card[open]>summary::after{transform:rotate(180deg)}
+.fd-local-root .gt-card[open]>summary{margin-bottom:8px}
+.fd-local-root .gt-list{display:flex;flex-direction:column;gap:12px;margin:12px 0}
+.fd-local-root .gt-step{border:1px solid #33333d;border-radius:12px;padding:12px 14px;background:rgba(255,255,255,.02)}
+.fd-local-root .gt-step.gt-changed{border-color:#f5c400}
+.fd-local-root .gt-step-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.fd-local-root .gt-num{width:22px;height:22px;border-radius:50%;background:#2a2a31;color:#f5c400;display:grid;place-items:center;font-size:12px;font-weight:700}
+.fd-local-root .gt-reset{margin-left:auto}
+.fd-local-root .gt-f{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.fd-local-root .gt-f>span{font-size:12px;color:#9a9aa5}
+.fd-local-root .gt-f input,.fd-local-root .gt-f textarea{width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:8px 10px;border-radius:8px;border:1px solid #3a3a45;background:#16161b;color:#ececf1;resize:vertical}
+.fd-local-root .gt-f input:focus,.fd-local-root .gt-f textarea:focus{outline:none;border-color:#f5c400}
+.fd-local-root .gt-btns{display:flex;gap:8px;flex-wrap:wrap}

@@ -1807,6 +1807,70 @@
       if (location.hash === "#requests-tema") themeCard.scrollIntoView({ block: "start" });
     }).catch(function () {});
 
+    // Välkomstguidens texter (admin kan ändra rubrik och text i varje ruta)
+    var gCard = el("details", "adm-card gt-card"); gCard.id = "guide-texter";
+    var gSum = el("summary"); gSum.appendChild(el("h2", null, "Välkomstguide – texter"));
+    gSum.appendChild(el("span", "small gt-sum-note", "Ändra rubrik och text i guidens rutor"));
+    gCard.appendChild(gSum);
+    gCard.appendChild(el("p", "small", "Skriv **så här** för fetstil och {namn} för användarens namn. Lämna ett fält tomt för att använda standardtexten."));
+    var gList = el("div", "gt-list"), gMsg = el("p", "msg"); gMsg.setAttribute("role", "status");
+    var gRows = [];
+    function gCollect() {
+      var out = {};
+      gRows.forEach(function (r) {
+        var t = r.t.value.trim(), x = r.x.value.trim(), o = {};
+        if (t && t !== r.d.title) o.title = t;
+        if (x && x !== r.d.text) o.text = x;
+        if (o.title || o.text) out[r.d.id] = o;
+      });
+      return out;
+    }
+    function gMark(r) { r.box.classList.toggle("gt-changed", r.t.value.trim() !== r.d.title || r.x.value.trim() !== r.d.text); }
+    function gBuild(over) {
+      gList.innerHTML = ""; gRows = [];
+      var defs = window.fdTourDefaults ? window.fdTourDefaults() : [];
+      defs.forEach(function (d, i) {
+        var o = over[d.id] || {}, box = el("div", "gt-step");
+        var hd = el("div", "gt-step-head");
+        hd.appendChild(el("span", "gt-num", String(i + 1)));
+        hd.appendChild(el("strong", null, d.label));
+        if (d.note) hd.appendChild(el("span", "small", "(" + d.note + ")"));
+        var reset = el("button", "btn small-btn gt-reset", "Återställ"); reset.type = "button";
+        hd.appendChild(reset); box.appendChild(hd);
+        var lt = el("label", "gt-f"); lt.appendChild(el("span", null, "Rubrik"));
+        var t = el("input"); t.type = "text"; t.maxLength = 80; t.value = o.title || d.title; lt.appendChild(t);
+        var lx = el("label", "gt-f"); lx.appendChild(el("span", null, "Text"));
+        var x = el("textarea"); x.rows = 3; x.maxLength = 700; x.value = o.text || d.text; lx.appendChild(x);
+        box.appendChild(lt); box.appendChild(lx); gList.appendChild(box);
+        var r = { d: d, t: t, x: x, box: box }; gRows.push(r);
+        [t, x].forEach(function (f) { f.addEventListener("input", function () { gMark(r); }); });
+        reset.addEventListener("click", function () { t.value = d.title; x.value = d.text; gMark(r); });
+        gMark(r);
+      });
+    }
+    var gBtns = el("div", "gt-btns");
+    var gSave = el("button", "btn", "Spara texter"); gSave.type = "button";
+    var gPrev = el("button", "btn small-btn", "Förhandsvisa guiden"); gPrev.type = "button";
+    var gAll = el("button", "btn small-btn", "Återställ alla"); gAll.type = "button";
+    gBtns.appendChild(gSave); gBtns.appendChild(gPrev); gBtns.appendChild(gAll);
+    gCard.appendChild(gList); gCard.appendChild(gBtns); gCard.appendChild(gMsg);
+    gSave.addEventListener("click", async function () {
+      gMsg.className = "msg"; gMsg.textContent = "Sparar …";
+      try { await api("/api/local/admin/settings/tour-texts", { method: "PUT", body: JSON.stringify({ texts: gCollect() }) });
+        gMsg.textContent = "Sparat. Guiden visar de nya texterna för alla."; }
+      catch (e) { gMsg.className = "msg error"; gMsg.textContent = e.message; }
+    });
+    gPrev.addEventListener("click", function () { if (window.fdTour) window.fdTour(gCollect()); });
+    gAll.addEventListener("click", function () {
+      gRows.forEach(function (r) { r.t.value = r.d.title; r.x.value = r.d.text; gMark(r); });
+      gMsg.className = "msg"; gMsg.textContent = "Standardtexterna är ifyllda – tryck Spara texter för att använda dem.";
+    });
+    root.appendChild(gCard);
+    api("/api/local/admin/settings/tour-texts").then(function (d) {
+      gBuild(d.texts || {});
+      if (location.hash === "#guide-texter") { gCard.open = true; gCard.scrollIntoView({ block: "start" }); }
+    }).catch(function () { gBuild({}); });
+
     var services = await api("/api/local/admin/connections");
     var runners = [];
     // Grupper två och två: Plex + Seerr, Radarr + Sonarr, qBittorrent
