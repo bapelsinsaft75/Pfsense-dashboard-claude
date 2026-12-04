@@ -293,14 +293,14 @@
       }[st.request_status] || "Önskad";
       linkBadges(st, children);
       children.push(el("span", { class: "fd-plex-badge fd-plex-wish", text: "★ " + label }));
-      children.push(el("a", { class: "fd-plex-link", href: "/requests", text: "Mina requests" }));
+      children.push(el("a", { class: "fd-plex-link", href: "/requests", text: "Mina önskemål" }));
     } else if (st.request_quota && st.request_quota.limit && st.request_quota.left === 0) {
       linkBadges(st, children);
       var nf = st.request_quota.next_free ? new Date(st.request_quota.next_free * 1000) : null;
       children.push(el("span", { class: "fd-plex-note", text: "Du har använt dina " + st.request_quota.limit +
         " önskningar den här veckan." + (nf ? " Nästa blir ledig " + nf.toLocaleString("sv-SE", { weekday: "long", hour: "2-digit", minute: "2-digit" }) + "." : "") }));
     } else {
-      var reqLabel = isTv ? "Request show" : "Request movie";
+      var reqLabel = isTv ? "Önska serie" : "Önska film";
       var btn = el("button", { class: "fd-plex-btn fd-plex-primary", type: "button" },
         [el("span", { class: "fd-plex-icon", text: "+" }), el("span", { text: reqLabel })]);
       btn.addEventListener("click", async function () {
@@ -509,7 +509,7 @@
       menu.appendChild(el("div", { class: "fd-mega-sep" }));
     }
     menu.appendChild(el("a", { href: "/requests?scope=mine", role: "menuitem" },
-      [el("span", { text: "Mina requests" }), el("span", { class: "fd-plex-count", text: String(d.mine) })]));
+      [el("span", { text: "Mina önskemål" }), el("span", { class: "fd-plex-count", text: String(d.mine) })]));
     menu.appendChild(el("a", { href: "/requests?scope=mine&visa=klara", role: "menuitem" },
       [el("span", { text: "Klara – finns i Plex" }), el("span", { class: "fd-plex-count", text: String(d.done) })]));
     var wish = el("a", { href: "#", role: "menuitem", text: "Önska film eller serie …" });
@@ -522,7 +522,7 @@
     if (d.is_admin && d.all != null) {
       menu.appendChild(el("div", { class: "fd-mega-sep" }));
       menu.appendChild(el("a", { href: "/requests?scope=all", role: "menuitem" },
-        [el("span", { text: "Alla användares requests" }), el("span", { class: "fd-plex-count", text: String(d.all) })]));
+        [el("span", { text: "Alla användares önskemål" }), el("span", { class: "fd-plex-count", text: String(d.all) })]));
     }
   }
   // Sökrutan i sidhuvudet (förstoringsglaset)
@@ -647,7 +647,7 @@
     var u = me();
     if (u.is_admin || u.can_request_movies || u.can_request_tv || (u.auth_provider !== "local" && !u.site_perms)) {
       var badge = el("span", { id: "fd-req-badge", class: "fd-req-badge", hidden: "" });
-      place(dropdown("fd-nav-requests", "/requests", "Requests",
+      place(dropdown("fd-nav-requests", "/requests", "Önskemål",
         el("div", { id: "fd-req-menu", class: "fd-plex-menu fd-req-menu", role: "menu" }),
         function () { loadRequests(); }, badge));
       fillReqMenu();
@@ -732,11 +732,11 @@
     if (!document.getElementById("fd-mobile-plex")) {
       var wrap = document.createElement("div");
       wrap.id = "fd-mobile-plex";
-      wrap.appendChild(el("div", { class: "fd-mobile-head", text: "Requests, slump, Plex och senaste" }));
+      wrap.appendChild(el("div", { class: "fd-mobile-head", text: "Önskemål, slump, Plex och senaste" }));
       var g = document.createElement("div"); g.className = grid.className; wrap.appendChild(g);
       var mu = me();
       var tiles = [];
-      if (mu.is_admin || mu.can_request_movies || mu.can_request_tv || (mu.auth_provider !== "local" && !mu.site_perms)) tiles.push(["/requests", "Requests", REQ_ICON]);
+      if (mu.is_admin || mu.can_request_movies || mu.can_request_tv || (mu.auth_provider !== "local" && !mu.site_perms)) tiles.push(["/requests", "Önskemål", REQ_ICON]);
       tiles.push(["#random-movie", "Random film", PLAY_ICON], ["#random-tv", "Random tv-serie", PLAY_ICON],
                  ["#random-list", "Random lista", PLAY_ICON]);
       tiles.concat([["/plex", "Plex-bibliotek", PLAY_ICON], ["/senaste/filmer", "Senaste filmer", CLOCK_ICON],

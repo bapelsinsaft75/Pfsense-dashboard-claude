@@ -507,9 +507,9 @@
 
   async function requestsView(root) {
     root.classList.add("fd-narrow", "rq-root");
-    document.title = "Requests | Filmkväll";
+    document.title = "Önskemål | Filmkväll";
     var head = el("div", "req-head");
-    head.appendChild(el("h1", null, "Requests"));
+    head.appendChild(el("h1", null, "Önskemål"));
     var reload = el("button", "btn small-btn", "Uppdatera"); reload.type = "button";
     head.appendChild(reload);
     var lead = el("p", "lead", "Dina önskningar steg för steg: begärd, godkänd, hittad, laddas ner, klar och i Plex.");
@@ -825,7 +825,7 @@
       var it = items.filter(function (i) { return i.id === selected; })[0];
       var panel = el("section", "rq-c-panel");
       if (it) {
-        var back = el("button", "btn small-btn rq-c-back", "← Alla requests"); back.type = "button";
+        var back = el("button", "btn small-btn rq-c-back", "← Alla önskemål"); back.type = "button";
         back.addEventListener("click", function () { selected = null; wrap.classList.remove("has-sel"); render(); });
         panel.appendChild(back);
         var h = el("h2", "rq-c-h"); h.appendChild(document.createTextNode(it.title));
@@ -857,7 +857,7 @@
         if (it.status === "done" && openStep[it.id] !== "plex") panel.appendChild(plexBlock(it));
         panel.appendChild(actions(it));
       } else {
-        panel.appendChild(el("p", "small", "Välj en request för att se alla steg."));
+        panel.appendChild(el("p", "small", "Välj ett önskemål för att se alla steg."));
       }
       wrap.appendChild(panel);
       return wrap;
@@ -958,7 +958,7 @@
       box.innerHTML = "";
       box.className = "rq-box rq-theme-" + data.theme;
       empty.hidden = items.length > 0;
-      if (!data.items.length) empty.innerHTML = "Du har inga önskningar än. Öppna en film eller serie som inte finns i Plex och tryck på <b>Request movie</b> eller <b>Request show</b>.";
+      if (!data.items.length) empty.innerHTML = "Du har inga önskningar än. Öppna en film eller serie som inte finns i Plex och tryck på <b>Önska film</b> eller <b>Önska serie</b>.";
       else empty.textContent = { klara: "Inga klara än.", problem: "Inga problem – allt rullar på.", pagar: "Inget pågår just nu." }[visa] || "Inget att visa.";
       if (!items.length) return;
       box.appendChild(({ A: themeA, B: themeB, D: themeD }[data.theme] || themeC)(items));
@@ -1496,7 +1496,7 @@
     var playBox = el("div", "on-playing"); root.appendChild(playBox);
     var onBox = el("div"); root.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
-      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Requests"], [/^\/(konto|account)/, "Konto"],
+      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"],
       [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
@@ -1635,12 +1635,12 @@
     root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr, Radarr, Sonarr, qBittorrent, TheTVDB och IMDb med inställningarna i containern."));
     // Requests-sidans tema (gäller alla användare, bara admin kan byta)
     var themeCard = el("section", "adm-card rq-theme-card"); themeCard.id = "requests-tema";
-    themeCard.appendChild(el("h2", null, "Requests – tema"));
-    themeCard.appendChild(el("p", "small", "Hur Requests-sidan ser ut för alla användare. Bara administratörer kan byta."));
+    themeCard.appendChild(el("h2", null, "Önskemål – tema"));
+    themeCard.appendChild(el("p", "small", "Hur sidan Önskemål ser ut för alla användare. Bara administratörer kan byta."));
     var THEMES = [["A", "Stegrad", "Sex steg i en rad med tiden under varje. Klick på ett steg visar detaljerna."],
                   ["B", "Tidslinje", "Alla händelser uppifrån och ner, även omförsök. Lätt att läsa på mobil."],
                   ["C", "Lista + detaljpanel", "Korta kort med status och filter. Klick öppnar en panel med alla steg. (Standard)"],
-                  ["D", "Kompakt tabell", "En rad per request med sex små staplar. Tiderna visas när man håller över eller trycker."]];
+                  ["D", "Kompakt tabell", "En rad per önskemål med sex små staplar. Tiderna visas när man håller över eller trycker."]];
     var tGrid = el("div", "rq-theme-grid"), tMsg = el("p", "msg"); tMsg.setAttribute("role", "status");
     var tRadios = THEMES.map(function (t) {
       var l = el("label", "rq-theme-opt"), r = el("input"); r.type = "radio"; r.name = "rq-theme"; r.value = t[0];
@@ -1650,7 +1650,7 @@
       r.addEventListener("change", async function () {
         tMsg.className = "msg"; tMsg.textContent = "Sparar …";
         try { var d = await api("/api/local/admin/settings/requests-theme", { method: "PUT", body: JSON.stringify({ theme: r.value }) });
-          tMsg.textContent = "Tema " + d.theme + " gäller nu på Requests för alla."; }
+          tMsg.textContent = "Tema " + d.theme + " gäller nu på Önskemål för alla."; }
         catch (e) { tMsg.className = "msg error"; tMsg.textContent = e.message; }
       });
       return r;
@@ -1667,7 +1667,7 @@
     // Grupper två och två: Plex + Seerr, Radarr + Sonarr, qBittorrent
     var GROUPS = [["Plex och Seerr", "Bibliotek, inloggning och önskningar från Plex-konton", function (k) { return k === "plex" || k === "seerr"; }],
                   ["Radarr och Sonarr", "Önskningar från e-postkonton – filmer via Radarr, serier via Sonarr", function (k) { return k === "radarr" || k === "sonarr"; }],
-                  ["qBittorrent", "Nedladdningsstatus på Requests (valfritt)", function (k) { return k.indexOf("qbittorrent") === 0; }],
+                  ["qBittorrent", "Nedladdningsstatus på Önskemål (valfritt)", function (k) { return k.indexOf("qbittorrent") === 0; }],
                   ["TheTVDB och IMDb", "Fler förslag i Vad ska jag se? – serier från TheTVDB, betyg och topplistor från IMDb (valfritt)", function (k) { return k === "tvdb" || k === "imdb"; }]];
     var grids = GROUPS.map(function (g) {
       var sec = el("section", "cx-group");
