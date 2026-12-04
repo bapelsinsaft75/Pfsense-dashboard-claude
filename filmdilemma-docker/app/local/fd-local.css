@@ -354,3 +354,6 @@ a.fd-ext-link:hover { background: rgba(255,255,255,.08); }
 #fd-nav-requests, #fd-nav-random { white-space: nowrap; display: inline-flex; align-items: center; }
 html.fd-rnd-busy, html.fd-rnd-busy * { cursor: progress !important; }
 .fd-local-root .rq-filter { margin-top: 6px; }
+
+.fd-local-root .adm-tour { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2, #b3b0aa); cursor: pointer; white-space: nowrap; }
+.fd-local-root .adm-tour input { width: 16px; height: 16px; accent-color: var(--accent, #ffc800); margin: 0; }

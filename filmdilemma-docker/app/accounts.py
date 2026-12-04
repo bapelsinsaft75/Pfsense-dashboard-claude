@@ -266,6 +266,7 @@ def list_users():
                     "sessions": sessions.get(r["id"], 0),
                     "site_perms": own, "plex_sections": None if local else sorted(shared.get(r["id"], [])),
                     "signed_in_ever": bool(r["last_login"]),
+                    "tour_pending": not r["tour_seen"],
                     "requests": {"movies": bool(r["req_movies"]), "tv": bool(r["req_tv"]),
                                  "per_week": r["req_week_limit"] if r["req_week_limit"] is not None else 3,
                                  **quota(r)}})

@@ -740,6 +740,22 @@ async def admin_session_delete(request):
     return ok(dict(_online(), current_sid=auth.current_sid(request)))
 
 
+@route("/api/local/admin/users/{uid:int}/tour", methods=("POST",))
+async def admin_user_tour(request):
+    """Admin: visa välkomstguiden för en användare vid nästa inloggning (eller inte alls). Den finns kvar i profilmenyn."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    uid = request.path_params["uid"]
+    show = bool((await body_json(request)).get("show"))
+    conn = db.connect()
+    if not conn.execute("SELECT 1 FROM users WHERE id=?", (uid,)).fetchone():
+        return err("Användaren finns inte.", 404)
+    conn.execute("UPDATE users SET tour_seen=? WHERE id=?", (0 if show else 1, uid))
+    conn.commit()
+    return ok({"users": accounts.list_users()})
+
+
 @route("/api/local/admin/users/{uid:int}/logout", methods=("POST",))
 async def admin_user_logout(request):
     u, e = _require_admin(request)

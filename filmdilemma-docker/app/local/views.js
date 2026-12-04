@@ -1450,6 +1450,18 @@
           });
           common.appendChild(lo);
         }
+        // Välkomstguiden: visas vid nästa inloggning eller inte alls (finns alltid kvar i profilmenyn)
+        var tl = el("label", "adm-tour"); tl.title = "Guiden finns alltid kvar i profilmenyn under Guide";
+        var tc = el("input"); tc.type = "checkbox"; tc.checked = !!u.tour_pending;
+        tl.appendChild(tc); tl.appendChild(document.createTextNode(" Visa guiden vid inloggning"));
+        tc.addEventListener("change", async function () {
+          tc.disabled = true;
+          try {
+            renderList((await api("/api/local/admin/users/" + u.id + "/tour", json("POST", { show: tc.checked }))).users);
+            msg.className = "msg"; msg.textContent = u.name + (tc.checked ? " ser guiden nästa gång sidan öppnas." : " ser inte guiden automatiskt (finns kvar i profilmenyn).");
+          } catch (err) { tc.checked = !tc.checked; tc.disabled = false; msg.className = "msg error"; msg.textContent = err.message; }
+        });
+        common.appendChild(tl);
         if (common.childElementCount) li.appendChild(common);
         if (u.type === "local") {
           var acts = el("div", "adm-acts");

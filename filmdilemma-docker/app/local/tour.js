@@ -229,16 +229,19 @@
   }
   window.fdTour = function () { setTimeout(function () { start(true); }, 250); };
 
-  /* ---------- Automatiskt första gången ---------- */
-  var tries = 0;
-  (function wait() {
+  /* ---------- Automatiskt första gången (eller när admin slagit på den igen) ---------- */
+  (async function auto() {
     if (/^\/plex-login/.test(location.pathname) || !token()) return;
-    var u = me();
-    tries++;
-    if (u.tour_seen === undefined || u.must_change_password) { if (tries < 40) setTimeout(wait, 500); return; }
-    if (u.tour_seen) return;
+    var u;
+    try {
+      var r = await fetch("/api/local/config", { headers: { Authorization: "Bearer " + token() } });
+      var j = await r.json();
+      u = (j.data || j).user;
+    } catch (e) { return; }
+    if (!u || u.tour_seen !== false || u.must_change_password) return;
+    setMe({ tour_seen: false });
     // Vänta tills menyn är på plats (dator) så att spotlighten hittar menyvalen
-    if (desktop() && !document.getElementById("fd-nav-plex") && tries < 40) { setTimeout(wait, 500); return; }
-    setTimeout(function () { if (!me().tour_seen) start(false); }, 600);
+    for (var i = 0; i < 30 && desktop() && !document.getElementById("fd-nav-plex"); i++) await new Promise(function (ok) { setTimeout(ok, 300); });
+    setTimeout(start, 600);
   })();
 })();
