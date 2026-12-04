@@ -654,10 +654,8 @@
       loadRequests(true);
     }
 
-    // Plex: Bibliotek och Senaste i två kolumner
-    var holder = place(dropdown("fd-nav-plex", "/plex", "Plex",
-      el("div", { id: "fd-plex-menu", class: "fd-plex-menu fd-mega-menu", role: "menu" }),
-      function () { loadSections(); loadPlexNew(); }));
+    // Plex: en vanlig länk (biblioteken och deras undermeny finns på Plex-sidan)
+    var holder = place(el("span", { class: "fd-plex-nav fd-plex-plain" }, [makeNavItem(lists, "fd-nav-plex", "/plex", "Plex")]));
     holder.id = "fd-nav-wishes";   // markerar att menyn redan är tillagd
 
     // Randomizer
@@ -681,9 +679,6 @@
         item.style.display = "none";
       }
     });
-    fillPlexMenu();
-    loadSections();
-    loadPlexNew();
   }
 
   /* ---------- Användarmenyn: "Requests" under Profile, bort med det som inte rör TMDB/Plex ---------- */

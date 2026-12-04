@@ -564,6 +564,16 @@ async def latest(token, section_keys, kind, limit=30, year=None):
     return out[:limit]
 
 
+async def section_query(token, key, path="all", params=None, limit=40):
+    """Rå lista ur ett bibliotek: /library/sections/{key}/{path} (t.ex. "all" med sortering, eller "onDeck")."""
+    q = {"includeGuids": "1", "X-Plex-Container-Start": "0", "X-Plex-Container-Size": str(limit), **(params or {})}
+    async with _lan_client() as c:
+        r = await c.get(f"{config.PLEX_URL}/library/sections/{key}/{path}", params=q, headers=_headers(token), timeout=60)
+        if r.status_code != 200:
+            return []
+        return r.json()["MediaContainer"].get("Metadata", []) or []
+
+
 async def thumb(path, width=300, height=450):
     """Hämtar en (förminskad) bild från Plex-servern."""
     async with _lan_client() as c:

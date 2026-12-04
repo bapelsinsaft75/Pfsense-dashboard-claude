@@ -285,3 +285,35 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .rq-link-list .btn{width:auto!important;flex:none}
 .fd-local-root .rq-link-cur{color:var(--rq-green);flex:none}
 .fd-local-root .rq-d-extra td{padding:0 12px 12px}
+
+/* Plex: biblioteksknappar, undermeny (Senaste · Bibliotek · Genre), rader och genre-rutor */
+.fd-local-root .plib-chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;margin:4px 0 10px;scrollbar-width:thin}
+.fd-local-root .plib-chip{flex:none;display:inline-flex;align-items:center;gap:6px;padding:7px 15px;border-radius:999px;border:1px solid var(--hairline);background:var(--surface-1,var(--surface-2));color:var(--text);text-decoration:none;font-size:14px;white-space:nowrap}
+.fd-local-root .plib-chip em{font-style:normal;font-size:12px;opacity:.6}
+.fd-local-root .plib-chip:hover{border-color:var(--accent)}
+.fd-local-root .plib-chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+.fd-local-root .plib-chip.on em{opacity:.75}
+.fd-local-root .plib-seg{display:inline-flex;gap:4px;padding:4px;border-radius:10px;background:var(--surface-2);margin-bottom:8px}
+.fd-local-root .plib-seg[hidden]{display:none}
+.fd-local-root .plib-seg a{padding:7px 18px;border-radius:7px;color:var(--text-2,#a6a6b0);text-decoration:none;font-weight:600;font-size:14px}
+.fd-local-root .plib-seg a:hover{color:var(--text)}
+.fd-local-root .plib-seg a.on{background:var(--surface-3,#33333b);color:var(--text)}
+.fd-local-root .prow{margin:18px 0 6px}
+.fd-local-root .prow-head{display:flex;align-items:center;gap:6px;margin-bottom:10px}
+.fd-local-root .prow-head h2{flex:1;margin:0;font-size:20px;font-weight:700}
+.fd-local-root .prow-head h2 small{margin-left:10px;font-size:13px;font-weight:400;color:var(--text-2,#a6a6b0)}
+.fd-local-root .prow-arrow{width:32px;height:32px;border-radius:50%;border:1px solid var(--hairline);background:transparent;color:var(--text);font-size:20px;line-height:1;cursor:pointer}
+.fd-local-root .prow-arrow:hover{border-color:var(--accent);color:var(--accent)}
+.fd-local-root .prow-list{list-style:none;margin:0;padding:0 0 8px;display:grid;grid-auto-flow:column;grid-auto-columns:160px;gap:16px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:thin}
+.fd-local-root .prow-list>li{scroll-snap-align:start}
+.fd-local-root .pbar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.55)}
+.fd-local-root .pbar i{display:block;height:100%;background:var(--accent)}
+.fd-local-root .prow-left{color:var(--accent)}
+.fd-local-root .pgenres{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:6px}
+.fd-local-root .pgenre{position:relative;display:flex;flex-direction:column;justify-content:flex-end;min-height:104px;padding:12px 14px;border-radius:10px;background-size:cover;background-position:center;color:#fff;text-decoration:none;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);transition:transform .15s}
+.fd-local-root .pgenre:hover{transform:translateY(-2px);box-shadow:inset 0 0 0 2px var(--accent)}
+.fd-local-root .pgenre-ic{position:absolute;top:10px;left:12px;font-size:24px}
+.fd-local-root .pgenre-name{font-size:18px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+.fd-local-root .pgenre-n{font-size:12px;opacity:.9}
+@media (max-width:900px){.fd-local-root .pgenres{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:560px){.fd-local-root .pgenres{grid-template-columns:repeat(2,1fr);gap:10px}.fd-local-root .prow-list{grid-auto-columns:118px;gap:10px}.fd-local-root .prow-arrow{display:none}.fd-local-root .plib-seg{display:flex}.fd-local-root .plib-seg a{flex:1;text-align:center;padding:7px 8px}}

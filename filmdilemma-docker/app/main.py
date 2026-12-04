@@ -2074,7 +2074,7 @@ async def local_plex_items(request):
     sec = conn.execute("SELECT * FROM plex_sections WHERE key=?", (key,)).fetchone()
     if not sec:
         return err("Biblioteket finns inte.", 404)
-    rows = conn.execute("""SELECT i.*, m.poster_path, m.vote_average, m.id AS movie_id FROM plex_items i
+    rows = conn.execute("""SELECT i.*, m.poster_path, m.vote_average, m.genres, m.id AS movie_id FROM plex_items i
         LEFT JOIN movies m ON m.id=i.tmdb_id
         WHERE i.section_key=? ORDER BY i.title COLLATE NOCASE""", (key,)).fetchall()
     watched = {r[0] for r in conn.execute("SELECT movie_id FROM watched WHERE user_id=?", (u["id"],))}
@@ -2100,6 +2100,7 @@ async def local_plex_items(request):
             "watched": bool((in_db and r["movie_id"] in watched)
                             or (r["rating_key"] in progress and progress[r["rating_key"]][0] >= (progress[r["rating_key"]][1] or 1))),
             "viewed_episodes": progress.get(r["rating_key"], (None, None))[0] if r["type"] == "show" else None,
+            "genres": _jl(r["genres"]),
         })
     return ok({"key": sec["key"], "title": sec["title"], "type": sec["type"], "items": items})
 
@@ -2299,6 +2300,217 @@ async def local_plex_latest(request):
             "group": group["title"] if group else None, "has_library": bool(keys)}
     _latest_cache[key] = (time.time(), data)
     return ok(data)
+
+
+# ---------- Plex-bibliotekens undersidor: Senaste (rader som i Plex) och Genre ----------
+
+_home_cache = {}
+
+# Säsongslistor: (månader, rubrik, nyckelord, genrer). Första som matchar dagens datum och har titlar används.
+SEASONAL = [
+    (lambda m, d: m == 12 or (m == 11 and d >= 15) or (m == 1 and d <= 6), "Tomtens snälla lista 🎄",
+     {"christmas", "santa claus", "christmas party", "christmas eve", "christmas tree", "north pole", "elves", "holiday",
+      "christmas music", "winter holiday", "advent"}, set(), re.compile(r"\b(jul|christmas|xmas|santa|tomte)", re.I)),
+    (lambda m, d: m == 10 or (m == 11 and d <= 2), "Halloween 🎃",
+     {"halloween", "haunted house", "ghost", "witch", "zombie", "vampire"}, {"Horror"}, re.compile(r"halloween", re.I)),
+    (lambda m, d: m == 2, "Alla hjärtans dag ❤️", {"valentine's day", "romantic comedy", "love"}, {"Romance"}, None),
+    (lambda m, d: m in (6, 7, 8), "Sommarfilmer ☀️",
+     {"summer", "summer vacation", "beach", "summer camp", "road trip", "midsummer"}, set(), re.compile(r"sommar|summer", re.I)),
+    (lambda m, d: m in (3, 4), "Påsk och vår 🐣", {"easter", "spring", "easter bunny"}, set(), re.compile(r"påsk|easter", re.I)),
+]
+
+
+def _jl(v):
+    try:
+        return json.loads(v) if v else []
+    except ValueError:
+        return []
+
+
+def _row_item(it, conn_local, local_user, borrowed, uid, kind):
+    """Plex-post -> kort på sidan (film, serie eller avsnitt)."""
+    if local_user or borrowed:
+        accounts.overlay(uid, it)
+    rk = str(it.get("ratingKey"))
+    typ = it.get("type")
+    dur, off = it.get("duration") or 0, it.get("viewOffset") or 0
+    pct = round(off * 100 / dur) if dur and off else None
+    if typ == "episode":
+        s_no, e_no = it.get("parentIndex"), it.get("index")
+        code = f"S{int(s_no):02d}E{int(e_no):02d}" if s_no is not None and e_no is not None else ""
+        poster = it.get("grandparentThumb") or it.get("parentThumb") or it.get("thumb")
+        show = conn_local.get(str(it.get("grandparentRatingKey") or ""), (None, None))
+        return {"rating_key": rk, "open_key": str(it.get("grandparentRatingKey") or rk), "type": "episode",
+                "title": it.get("grandparentTitle") or it.get("title"),
+                "sub": " · ".join(x for x in (code, it.get("title")) if x), "year": it.get("year"),
+                "poster_url": poster_url(show[1], "w342") if show[1] else
+                (f"/api/local/plex/img?path={poster}" if poster else None),
+                "watched": (it.get("viewCount") or 0) > 0, "progress": pct,
+                "left_min": round((dur - off) / 60000) if pct else None,
+                "added_at": it.get("addedAt"), "released": it.get("originallyAvailableAt")}
+    lid, ppath = conn_local.get(rk, (None, None))
+    out = {"rating_key": rk, "open_key": rk, "type": typ, "title": it.get("title"), "year": it.get("year"),
+           "sub": str(it.get("year") or ""),
+           "poster_url": poster_url(ppath, "w342") if ppath else
+           (f"/api/local/plex/img?path={it['thumb']}" if it.get("thumb") else None),
+           "watched": (it.get("viewCount") or 0) > 0 if typ == "movie" else
+           bool(it.get("leafCount")) and (it.get("viewedLeafCount") or 0) >= (it.get("leafCount") or 0),
+           "progress": pct, "left_min": round((dur - off) / 60000) if pct else None,
+           "added_at": it.get("addedAt"), "released": it.get("originallyAvailableAt"),
+           "url": f"/movies/{lid}" if lid else None}
+    if typ == "show" and it.get("leafCount"):
+        out["sub"] = " · ".join(x for x in (str(it.get("year") or ""),
+                                              f"{it.get('viewedLeafCount') or 0}/{it['leafCount']} avsnitt sedda") if x)
+    return out
+
+
+def _dedupe_shows(items, limit):
+    seen, out = set(), []
+    for i in items:
+        k = i.get("open_key") if i["type"] == "episode" else i["rating_key"]
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(i)
+    return out[:limit]
+
+
+def _local_continue(u, key, conn):
+    """Fortsätt titta från sidans egen tittarhistorik (e-postkonton och lånade bibliotek)."""
+    rows = conn.execute("""SELECT p.*, i.title, i.thumb, i.year, i.type, i.rating_key AS item_rk, m.poster_path
+        FROM user_progress p JOIN plex_items i ON i.section_key=? AND i.rating_key=COALESCE(p.show_key, p.rating_key)
+        LEFT JOIN movies m ON m.id=i.tmdb_id
+        WHERE p.user_id=? AND p.watched=0 AND p.offset_ms>0 ORDER BY p.updated_at DESC LIMIT 40""",
+                        (key, u["id"])).fetchall()
+    out = []
+    for r in rows:
+        pct = round(r["offset_ms"] * 100 / r["duration"]) if r["duration"] else None
+        out.append({"rating_key": r["rating_key"], "open_key": r["item_rk"], "type": "episode" if r["show_key"] else r["type"],
+                    "title": r["title"], "year": r["year"], "sub": "Avsnitt påbörjat" if r["show_key"] else str(r["year"] or ""),
+                    "poster_url": poster_url(r["poster_path"], "w342") if r["poster_path"]
+                    else (f"/api/local/plex/thumb/{r['item_rk']}" if r["thumb"] else None),
+                    "watched": False, "progress": pct,
+                    "left_min": round((r["duration"] - r["offset_ms"]) / 60000) if r["duration"] else None})
+    return _dedupe_shows(out, 20)
+
+
+def _seasonal(u, key, conn, today):
+    """Säsongens lista ur bibliotekets titlar (jul, halloween, sommar …), annars höga betyg man inte sett."""
+    rows = conn.execute("""SELECT i.rating_key, i.title, i.year, i.type, i.thumb, m.id AS mid, m.poster_path, m.genres,
+        m.keywords, m.vote_average, m.vote_count FROM plex_items i LEFT JOIN movies m ON m.id=i.tmdb_id
+        WHERE i.section_key=?""", (key,)).fetchall()
+    watched = {r[0] for r in conn.execute("SELECT movie_id FROM watched WHERE user_id=?", (u["id"],))}
+
+    def card(r):
+        return {"rating_key": r["rating_key"], "open_key": r["rating_key"], "type": r["type"], "title": r["title"],
+                "year": r["year"], "sub": str(r["year"] or ""),
+                "poster_url": poster_url(r["poster_path"], "w342") if r["poster_path"]
+                else (f"/api/local/plex/thumb/{r['rating_key']}" if r["thumb"] else None),
+                "watched": r["mid"] in watched, "url": f"/movies/{r['mid']}" if r["mid"] else None}
+    for when, title, kws, genres, rx in SEASONAL:
+        if not when(today.tm_mon, today.tm_mday):
+            continue
+        hits = []
+        for r in rows:
+            k = {str(x.get("name", "")).lower() for x in _jl(r["keywords"]) if isinstance(x, dict)}
+            g = set(_jl(r["genres"]))
+            score = 2 * len(k & kws) + (1 if g & genres else 0) + (3 if rx and rx.search(r["title"] or "") else 0)
+            if score:
+                hits.append((score, (r["vote_average"] or 0) * min(1, (r["vote_count"] or 0) / 200), r))
+        if len(hits) >= 4:
+            hits.sort(key=lambda h: (h[0] >= 2, h[1]), reverse=True)
+            return {"id": "seasonal", "title": title, "sub": "byts efter säsong", "items": [card(h[2]) for h in hits[:20]]}
+    best = sorted((r for r in rows if r["mid"] and r["mid"] not in watched and (r["vote_count"] or 0) >= 200),
+                  key=lambda r: r["vote_average"] or 0, reverse=True)[:20]
+    if best:
+        return {"id": "seasonal", "title": "Höga betyg du inte sett ⭐", "sub": "efter betyg på TMDB", "items": [card(r) for r in best]}
+    return None
+
+
+@route("/api/local/plex/sections/{key}/home", methods=("GET",))
+async def local_plex_section_home(request):
+    """Senaste i ett bibliotek, som i Plex: Fortsätt titta, Nyligen släppta, Nyligen tillagda och en säsongslista."""
+    u, e = require_user(request)
+    if e:
+        return e
+    key = request.path_params["key"]
+    if key not in _user_section_keys(u):
+        return err("Du har inte tillgång till det här biblioteket.", 403)
+    conn = db.connect()
+    sec = conn.execute("SELECT * FROM plex_sections WHERE key=?", (key,)).fetchone()
+    if not sec:
+        return err("Biblioteket finns inte.", 404)
+    ck = (u["id"], key)
+    hit = _home_cache.get(ck)
+    if hit and time.time() - hit[0] < 60 and request.query_params.get("refresh") != "1":
+        return ok(hit[1])
+    local_user = accounts.is_local(u)
+    lent = _borrowed(u, key)
+    token = config.PLEX_TOKEN if (local_user or lent) else (
+        (conn.execute("SELECT server_token FROM users WHERE id=?", (u["id"],)).fetchone() or {})["server_token"] or config.PLEX_TOKEN)
+    local = {r["rating_key"]: (r["tmdb_id"], r["poster_path"]) for r in conn.execute(
+        "SELECT i.rating_key, i.tmdb_id, m.poster_path FROM plex_items i LEFT JOIN movies m ON m.id=i.tmdb_id "
+        "WHERE i.section_key=?", (key,))}
+    show = sec["type"] == "show"
+    today = time.localtime()
+    iso_today = time.strftime("%Y-%m-%d", today)
+
+    def conv(lst):
+        return [_row_item(it, local, local_user, lent, u["id"], sec["type"]) for it in lst]
+    try:
+        cont_q = None if (local_user or lent) else plex.section_query(token, key, "onDeck", limit=30)
+        rel_q = plex.section_query(token, key, "all", {"type": "4" if show else "1", "sort": "originallyAvailableAt:desc"},
+                                   limit=80 if show else 40)
+        add_q = plex.section_query(token, key, "all", {"type": "4" if show else "1", "sort": "addedAt:desc"},
+                                   limit=80 if show else 30)
+        res = await asyncio.gather(*(q for q in (cont_q, rel_q, add_q) if q))
+        if cont_q is None:
+            res = [None] + list(res)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Senaste i biblioteket %s: %s", key, ex)
+        return err("Kunde inte hämta från Plex.", 502)
+    cont = _local_continue(u, key, conn) if res[0] is None else _dedupe_shows(conv(res[0]), 20)
+    released = [i for i in conv(res[1]) if (i.get("released") or "") <= iso_today and i.get("released")]
+    added = conv(res[2])
+    if show:
+        released, added = _dedupe_shows(released, 20), _dedupe_shows(added, 20)
+    rows = [{"id": "continue", "title": "Fortsätt titta", "sub": None, "items": cont},
+            {"id": "released", "title": "Nyligen sända" if show else "Nyligen släppta",
+             "sub": "efter premiärdatum", "items": released[:20]},
+            {"id": "added", "title": "Nyligen tillagda i " + sec["title"], "sub": "senast inlagt i Plex", "items": added[:20]}]
+    sea = _seasonal(u, key, conn, today)
+    if sea:
+        rows.append(sea)
+    data = {"key": key, "title": sec["title"], "type": sec["type"], "rows": [r for r in rows if r["items"]]}
+    _home_cache[ck] = (time.time(), data)
+    return ok(data)
+
+
+@route("/api/local/plex/sections/{key}/genres", methods=("GET",))
+async def local_plex_section_genres(request):
+    """De 20 vanligaste genrerna i biblioteket, med antal och en bakgrundsbild."""
+    u, e = require_user(request)
+    if e:
+        return e
+    key = request.path_params["key"]
+    if key not in _user_section_keys(u):
+        return err("Du har inte tillgång till det här biblioteket.", 403)
+    conn = db.connect()
+    sec = conn.execute("SELECT * FROM plex_sections WHERE key=?", (key,)).fetchone()
+    if not sec:
+        return err("Biblioteket finns inte.", 404)
+    count, best = {}, {}
+    for r in conn.execute("""SELECT m.genres, m.backdrop_path, m.vote_average, m.vote_count FROM plex_items i
+            JOIN movies m ON m.id=i.tmdb_id WHERE i.section_key=?""", (key,)):
+        score = (r["vote_average"] or 0) * min(1, (r["vote_count"] or 0) / 500)
+        for g in _jl(r["genres"]):
+            count[g] = count.get(g, 0) + 1
+            if r["backdrop_path"] and score > best.get(g, (-1, None))[0]:
+                best[g] = (score, r["backdrop_path"])
+    top = sorted(count.items(), key=lambda kv: kv[1], reverse=True)[:20]
+    return ok({"key": key, "title": sec["title"], "type": sec["type"],
+               "genres": [{"name": g, "count": n, "image": poster_url(best[g][1], "w780") if g in best else None}
+                          for g, n in top]})
 
 
 @route("/api/local/plex/sync-recent", methods=("POST",))

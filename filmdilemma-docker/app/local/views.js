@@ -213,9 +213,31 @@
     return li;
   }
 
-  /* ---------- Plex-bibliotek ---------- */
-  async function plexView(root, key) {
+  /* ---------- Plex-bibliotek ----------
+     /plex                      alla bibliotek
+     /plex/{key}                Senaste: Fortsätt titta, Nyligen släppta, Nyligen tillagda, säsongslista
+     /plex/{key}/bibliotek      hela biblioteket (sök och sortering)
+     /plex/{key}/genre          de 20 vanligaste genrerna
+     /plex/{key}/genre/{namn}   biblioteket filtrerat på en genre */
+  var GENRE_SV = { "Action": "Action", "Adventure": "Äventyr", "Animation": "Animerat", "Comedy": "Komedi", "Crime": "Kriminal",
+    "Documentary": "Dokumentär", "Drama": "Drama", "Family": "Familj", "Fantasy": "Fantasy", "History": "Historia",
+    "Horror": "Skräck", "Music": "Musik", "Mystery": "Mysterium", "Romance": "Romantik", "Science Fiction": "Science fiction",
+    "TV Movie": "TV-film", "Thriller": "Thriller", "War": "Krig", "Western": "Western", "Action & Adventure": "Action & äventyr",
+    "Kids": "Barn", "News": "Nyheter", "Reality": "Reality", "Sci-Fi & Fantasy": "Sci-fi & fantasy", "Soap": "Såpa",
+    "Talk": "Talkshow", "War & Politics": "Krig & politik" };
+  var GENRE_ICON = { "Action": "💥", "Adventure": "🧭", "Animation": "🎨", "Comedy": "😄", "Crime": "🕵️", "Documentary": "🎥",
+    "Drama": "🎭", "Family": "👨‍👩‍👧", "Fantasy": "🐉", "History": "🏛️", "Horror": "👻", "Music": "🎵", "Mystery": "🔍",
+    "Romance": "❤️", "Science Fiction": "🚀", "TV Movie": "📺", "Thriller": "🔪", "War": "🎖️", "Western": "🤠",
+    "Action & Adventure": "💥", "Kids": "🧸", "News": "📰", "Reality": "📹", "Sci-Fi & Fantasy": "🚀", "Soap": "🧼",
+    "Talk": "🎙️", "War & Politics": "🎖️" };
+  var GENRE_COL = ["#2f7c86", "#9c2f3f", "#3d8a3a", "#c27d12", "#4a4f6e", "#7a3e8c", "#2f6fb0", "#5b3fa8", "#8a6a3a",
+    "#6b1d1d", "#b0407a", "#2d4d5e", "#b33b5c", "#1f5f8a", "#3f6b5c", "#a0562a", "#5a5a2a", "#2a7a50"];
+  function genreSv(g) { return GENRE_SV[g] || g; }
+  function genreCol(g) { var h = 0; for (var i = 0; i < g.length; i++) h = (h * 31 + g.charCodeAt(i)) >>> 0; return GENRE_COL[h % GENRE_COL.length]; }
+
+  async function plexView(root, key, sub, genre) {
     root.classList.remove("fd-narrow");
+    sub = key ? (sub === "bibliotek" || sub === "genre" ? sub : "senaste") : null;
     var head = el("div", "req-head");
     var h1 = el("h1", null, "Plex");
     head.appendChild(h1);
@@ -224,44 +246,51 @@
     var syncbtn = el("button", "btn small-btn", "Synka nu"); syncbtn.type = "button";
     syncbox.appendChild(syncinfo); syncbox.appendChild(syncbtn);
     head.appendChild(syncbox);
-    var tabs = el("nav", "libtabs"); tabs.setAttribute("aria-label", "Plex-bibliotek");
+    var chips = el("nav", "plib-chips"); chips.setAttribute("aria-label", "Plex-bibliotek");
+    var seg = el("nav", "plib-seg"); seg.setAttribute("aria-label", "Visa"); seg.hidden = !key;
     var lead = el("p", "lead");
-    var toolbar = el("div", "toolbar"); toolbar.hidden = true;
-    var q = el("input", "input"); q.type = "search"; q.placeholder = "Sök i biblioteket"; q.setAttribute("aria-label", "Sök i biblioteket");
-    var sort = el("select", "input"); sort.setAttribute("aria-label", "Sortering");
-    [["title", "Titel A–Ö"], ["added", "Senast tillagda"], ["year", "Nyast först"], ["rating", "Högst betyg"],
-     ["unwatched", "Osedda först"]].forEach(function (o) { var op = el("option", null, o[1]); op.value = o[0]; sort.appendChild(op); });
-    toolbar.appendChild(q); toolbar.appendChild(sort);
-    var libs = el("div", "libcards");
-    var grid = el("ul", "pgrid");
+    var content = el("div", "plib-content");
     var msg = el("p", "msg"); msg.setAttribute("role", "status");
-    [head, tabs, lead, toolbar, libs, grid, msg].forEach(function (n) { root.appendChild(n); });
+    [head, chips, seg, lead, content, msg].forEach(function (n) { root.appendChild(n); });
 
-    function kindWord(t) { return t === "show" ? "serier" : "filmer"; }
+    function kindWord(t, n) { return t === "show" ? (n === 1 ? "serie" : "serier") : (n === 1 ? "film" : "filmer"); }
+    function base() { return "/plex/" + encodeURIComponent(key); }
 
-    function renderTabs(sections) {
-      tabs.innerHTML = "";
-      var all = el("a", "tab" + (key ? "" : " active"), "Alla bibliotek");
-      all.href = "/plex";
-      tabs.appendChild(all);
+    function renderChips(sections) {
+      chips.innerHTML = "";
+      var all = el("a", "plib-chip" + (key ? "" : " on"), "Alla bibliotek"); all.href = "/plex";
+      if (!key) all.setAttribute("aria-current", "page");
+      chips.appendChild(all);
       sections.forEach(function (s) {
-        var a = el("a", "tab" + (s.key === key ? " active" : ""), s.title);
-        a.href = "/plex/" + encodeURIComponent(s.key);
+        var a = el("a", "plib-chip" + (s.key === key ? " on" : ""));
+        a.href = "/plex/" + encodeURIComponent(s.key) + (sub && sub !== "senaste" ? "/" + sub : "");
+        a.appendChild(document.createTextNode(s.title));
+        a.appendChild(el("em", null, String(s.count || 0)));
         if (s.key === key) a.setAttribute("aria-current", "page");
-        tabs.appendChild(a);
+        chips.appendChild(a);
+      });
+    }
+    function renderSeg() {
+      seg.innerHTML = "";
+      [["senaste", "Senaste", ""], ["bibliotek", "Bibliotek", "/bibliotek"], ["genre", "Genre", "/genre"]].forEach(function (t) {
+        var a = el("a", t[0] === sub ? "on" : null, t[1]); a.href = base() + t[2];
+        if (t[0] === sub && !genre) a.setAttribute("aria-current", "page");
+        seg.appendChild(a);
       });
     }
     function renderLibs(sections) {
-      libs.innerHTML = "";
-      lead.textContent = sections.length ? "Dina bibliotek i Plex."
+      content.innerHTML = "";
+      lead.textContent = sections.length ? "Välj ett bibliotek."
         : "Inga bibliotek hittades. Biblioteken synkas en stund efter inloggningen – ladda om sidan om en minut.";
+      var libs = el("div", "libcards");
       sections.forEach(function (s) {
         var a = el("a", "libcard");
         a.href = "/plex/" + encodeURIComponent(s.key);
         a.appendChild(el("span", "libname", s.title));
-        a.appendChild(el("span", "small", (s.count || 0) + " " + kindWord(s.type)));
+        a.appendChild(el("span", "small", (s.count || 0) + " " + kindWord(s.type, s.count)));
         libs.appendChild(a);
       });
+      content.appendChild(libs);
     }
 
     var timer = null;
@@ -282,7 +311,7 @@
       syncbtn.title = st.can_sync_library ? "Hämta biblioteken från Plex nu" : "Uppdatera din sett-historik från Plex";
       if (afterDone) {
         var secs = await api("/api/local/plex/sections");
-        renderTabs(secs); renderLibs(secs);
+        renderChips(secs); if (!key) renderLibs(secs);
       }
     }
     syncbtn.addEventListener("click", async function () {
@@ -294,48 +323,130 @@
     });
 
     var sections = await api("/api/local/plex/sections");
-    renderTabs(sections);
+    renderChips(sections);
     if (!key) {
       document.title = "Plex | Filmkväll";
       renderLibs(sections);
       showSync(false).catch(function () {});
       return;
     }
-    msg.textContent = "Laddar …";
-    var data = await api("/api/local/plex/sections/" + encodeURIComponent(key) + "/items");
-    document.title = data.title + " | Plex | Filmkväll";
-    h1.textContent = data.title;
-    toolbar.hidden = false;
-    try { var saved = sessionStorage.getItem("fd-plex-sort"); if (saved) sort.value = saved; } catch (e) {}
+    var sec = sections.filter(function (s) { return s.key === key; })[0];
+    h1.textContent = sec ? sec.title : "Plex";
+    renderSeg();
+    var c = chips.querySelector(".on"); if (c && c.scrollIntoView) c.scrollIntoView({ block: "nearest", inline: "center" });
 
-    function renderGrid() {
-      var term = q.value.trim().toLowerCase();
-      var items = data.items.filter(function (i) { return !term || i.title.toLowerCase().indexOf(term) !== -1; });
-      var sv = sort.value;
-      items.sort(function (a, b) {
-        if (sv === "added") return (b.added_at || 0) - (a.added_at || 0);
-        if (sv === "year") return (b.year || 0) - (a.year || 0);
-        if (sv === "rating") return (b.rating || 0) - (a.rating || 0);
-        if (sv === "unwatched") return (a.watched - b.watched) || a.title.localeCompare(b.title, "sv");
-        return a.title.localeCompare(b.title, "sv");
+    if (sub === "senaste") return plexHome();
+    if (sub === "genre" && !genre) return plexGenres();
+    return plexGrid();
+
+    /* Senaste: rader som i Plex */
+    async function plexHome() {
+      document.title = h1.textContent + " | Plex | Filmkväll";
+      lead.textContent = "";
+      msg.textContent = "Hämtar från Plex …";
+      var d = await api("/api/local/plex/sections/" + encodeURIComponent(key) + "/home");
+      msg.textContent = d.rows.length ? "" : "Inget att visa än.";
+      d.rows.forEach(function (r) {
+        var box = el("section", "prow");
+        var h = el("div", "prow-head");
+        var h3 = el("h2", null, r.title); if (r.sub) h3.appendChild(el("small", null, r.sub));
+        h.appendChild(h3);
+        var prev = el("button", "prow-arrow", "‹"); prev.type = "button"; prev.setAttribute("aria-label", "Bläddra bakåt i " + r.title);
+        var next = el("button", "prow-arrow", "›"); next.type = "button"; next.setAttribute("aria-label", "Bläddra framåt i " + r.title);
+        h.appendChild(prev); h.appendChild(next);
+        box.appendChild(h);
+        var ul = el("ul", "prow-list");
+        r.items.forEach(function (it) {
+          var lines = [];
+          if (it.progress && it.left_min != null) lines.push(["small prow-left", it.left_min + " min kvar"]);
+          if (it.sub && it.sub !== String(it.year || "")) lines.push(["small", it.sub]);
+          else if (it.year && !(it.progress && it.type !== "episode")) lines.push(["small", String(it.year)]);
+          var li = card(it, function (x) { openDetail(root, x.open_key || x.rating_key, x.title); }, { lines: lines });
+          if (it.progress) {
+            var bar = el("span", "pbar"); var fill = el("i"); fill.style.width = Math.max(3, Math.min(100, it.progress)) + "%";
+            bar.appendChild(fill); li.querySelector(".pposter").appendChild(bar);
+          }
+          ul.appendChild(li);
+        });
+        box.appendChild(ul);
+        function step(dir) { ul.scrollBy({ left: dir * Math.max(200, ul.clientWidth * 0.85), behavior: "smooth" }); }
+        prev.addEventListener("click", function () { step(-1); });
+        next.addEventListener("click", function () { step(1); });
+        content.appendChild(box);
       });
-      grid.innerHTML = "";
-      var frag = document.createDocumentFragment();
-      items.forEach(function (it) {
-        var meta = [it.year, it.type === "show" && it.seasons ? it.seasons + (it.seasons === 1 ? " säsong" : " säsonger") : null]
-          .filter(Boolean).join(" · ");
-        frag.appendChild(card(it, function (x) { openDetail(root, x.rating_key, x.title); }, { lines: [["small", meta]] }));
-      });
-      grid.appendChild(frag);
-      msg.textContent = items.length ? "" : "Inga träffar.";
-      lead.textContent = data.items.length + " " + kindWord(data.type) + (term ? " · " + items.length + " träffar" : "");
     }
-    q.addEventListener("input", renderGrid);
-    sort.addEventListener("change", function () { try { sessionStorage.setItem("fd-plex-sort", sort.value); } catch (e) {} renderGrid(); });
-    renderGrid();
-    var rk = location.hash.slice(1);
-    var hit = rk && data.items.filter(function (i) { return i.rating_key === rk; })[0];
-    if (hit) openDetail(root, hit.rating_key, hit.title);
+
+    /* Genre: de 20 vanligaste som rutor */
+    async function plexGenres() {
+      document.title = "Genre · " + h1.textContent + " | Plex | Filmkväll";
+      msg.textContent = "Laddar …";
+      var d = await api("/api/local/plex/sections/" + encodeURIComponent(key) + "/genres");
+      msg.textContent = d.genres.length ? "" : "Inga genrer hittades. Titlarna behöver vara kopplade till TMDB.";
+      lead.textContent = d.genres.length ? "De " + d.genres.length + " vanligaste genrerna i " + d.title + "." : "";
+      var grid = el("div", "pgenres");
+      d.genres.forEach(function (g) {
+        var a = el("a", "pgenre"); a.href = base() + "/genre/" + encodeURIComponent(g.name);
+        var col = genreCol(g.name);
+        a.style.backgroundColor = col;
+        if (g.image) a.style.backgroundImage = "linear-gradient(135deg," + col + "e6," + col + "99),url('" + g.image.replace(/'/g, "%27") + "')";
+        a.appendChild(el("span", "pgenre-ic", GENRE_ICON[g.name] || "🎬"));
+        a.appendChild(el("span", "pgenre-name", genreSv(g.name)));
+        a.appendChild(el("span", "pgenre-n", g.count + " " + kindWord(d.type, g.count)));
+        grid.appendChild(a);
+      });
+      content.appendChild(grid);
+    }
+
+    /* Bibliotek (och en genre): hela listan med sök och sortering */
+    async function plexGrid() {
+      var toolbar = el("div", "toolbar");
+      if (genre) {
+        var back = el("a", "btn small-btn", "← Alla genrer"); back.href = base() + "/genre";
+        toolbar.appendChild(back);
+      }
+      var q = el("input", "input"); q.type = "search"; q.placeholder = genre ? "Sök i " + genreSv(genre).toLowerCase() : "Sök i biblioteket";
+      q.setAttribute("aria-label", q.placeholder);
+      var sort = el("select", "input"); sort.setAttribute("aria-label", "Sortering");
+      [["title", "Titel A–Ö"], ["added", "Senast tillagda"], ["year", "Nyast först"], ["rating", "Högst betyg"],
+       ["unwatched", "Osedda först"]].forEach(function (o) { var op = el("option", null, o[1]); op.value = o[0]; sort.appendChild(op); });
+      toolbar.appendChild(q); toolbar.appendChild(sort);
+      var grid = el("ul", "pgrid");
+      content.appendChild(toolbar); content.appendChild(grid);
+      msg.textContent = "Laddar …";
+      var data = await api("/api/local/plex/sections/" + encodeURIComponent(key) + "/items");
+      var all = genre ? data.items.filter(function (i) { return (i.genres || []).indexOf(genre) !== -1; }) : data.items;
+      document.title = (genre ? genreSv(genre) + " · " : "") + data.title + " | Plex | Filmkväll";
+      if (genre) h1.textContent = data.title + " · " + genreSv(genre);
+      try { var saved = sessionStorage.getItem("fd-plex-sort"); if (saved) sort.value = saved; } catch (e) {}
+      function renderGrid() {
+        var term = q.value.trim().toLowerCase();
+        var items = all.filter(function (i) { return !term || i.title.toLowerCase().indexOf(term) !== -1; });
+        var sv = sort.value;
+        items.sort(function (a, b) {
+          if (sv === "added") return (b.added_at || 0) - (a.added_at || 0);
+          if (sv === "year") return (b.year || 0) - (a.year || 0);
+          if (sv === "rating") return (b.rating || 0) - (a.rating || 0);
+          if (sv === "unwatched") return (a.watched - b.watched) || a.title.localeCompare(b.title, "sv");
+          return a.title.localeCompare(b.title, "sv");
+        });
+        grid.innerHTML = "";
+        var frag = document.createDocumentFragment();
+        items.forEach(function (it) {
+          var meta = [it.year, it.type === "show" && it.seasons ? it.seasons + (it.seasons === 1 ? " säsong" : " säsonger") : null]
+            .filter(Boolean).join(" · ");
+          frag.appendChild(card(it, function (x) { openDetail(root, x.rating_key, x.title); }, { lines: [["small", meta]] }));
+        });
+        grid.appendChild(frag);
+        msg.textContent = items.length ? "" : "Inga träffar.";
+        lead.textContent = all.length + " " + kindWord(data.type, all.length) + (term ? " · " + items.length + " träffar" : "");
+      }
+      q.addEventListener("input", renderGrid);
+      sort.addEventListener("change", function () { try { sessionStorage.setItem("fd-plex-sort", sort.value); } catch (e) {} renderGrid(); });
+      renderGrid();
+      var rk = location.hash.slice(1);
+      var hit = rk && all.filter(function (i) { return i.rating_key === rk; })[0];
+      if (hit) openDetail(root, hit.rating_key, hit.title);
+    }
   }
 
   /* ---------- Senaste (från Plex) ---------- */
@@ -1766,7 +1877,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+)?|requests|senaste\/[^/]+|anvandare|anslutningar|konto)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|konto)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -1804,7 +1915,8 @@
     var m;
     var job;
     if (p === "/plex") job = plexView(root, null);
-    else if ((m = /^\/plex\/([^/]+)$/.exec(p))) job = plexView(root, decodeURIComponent(m[1]));
+    else if ((m = /^\/plex\/([^/]+)(?:\/(bibliotek|genre|senaste))?(?:\/([^/]+))?$/.exec(p)))
+      job = plexView(root, decodeURIComponent(m[1]), m[2], m[2] === "genre" && m[3] ? decodeURIComponent(m[3]) : null);
     else if (p === "/requests") job = requestsView(root);
     else if (p === "/anvandare") job = adminView(root);
     else if (p === "/anslutningar") job = connectionsView(root);
