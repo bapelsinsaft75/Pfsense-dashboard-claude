@@ -29,7 +29,20 @@
     opts = opts || {};
     var h = { "Authorization": "Bearer " + (token() || "") };
     if (opts.body) h["Content-Type"] = "application/json";
-    var r = await fetch(path, Object.assign({}, opts, { headers: h }));
+    var r, tries = 0;
+    // 502/503/504 kommer från proxyn (HAProxy) när servern inte svarar en stund, t.ex. precis efter en omstart: försök igen
+    while (true) {
+      try { r = await fetch(path, Object.assign({}, opts, { headers: h })); }
+      catch (e) { r = null; }
+      // GET görs om vid 502/503/504; POST/PUT bara vid 503 (då har anropet inte nått servern)
+      var retry = (opts.method || "GET") === "GET" ? [502, 503, 504] : [503];
+      if (r && retry.indexOf(r.status) < 0) break;
+      if (!r && (opts.method || "GET") !== "GET") throw new Error("Kunde inte nå servern. Kontrollera anslutningen och försök igen.");
+      if (++tries > 3) {
+        throw new Error("Servern svarar inte just nu" + (r ? " (" + r.status + ")" : "") + " – den startar kanske om. Ladda om sidan om en liten stund.");
+      }
+      await new Promise(function (ok) { setTimeout(ok, 1500 * tries); });
+    }
     if (r.status === 401 && !retried && await refresh()) return api(path, opts, true);
     if (r.status === 401) { location.replace("/plex-login?next=" + encodeURIComponent(location.pathname)); throw new Error("401"); }
     var d = await r.json().catch(function () { return null; });
