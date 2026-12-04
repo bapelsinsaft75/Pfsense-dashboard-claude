@@ -721,6 +721,7 @@
      Tema B: samma snabbval överst i profilmenyn. Admin väljer under Teman. */
   var PLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>';
   var TV_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm4.3-4.7L12 4.6l3.7-3.3 1.3 1.5L14.6 5H9.4L7 2.8l1.3-1.5ZM8 21h8v1.5H8z"/></svg>';
+  var IMPORT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
   var THEME_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4.1-4-7.6-9-7.6Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>';
 
   function mobileTheme() { var t = lsGet("fd_mobile_theme"); return t === "B" ? "B" : "A"; }
@@ -873,6 +874,7 @@
       last = addMenuItem(profile, last, "fd-menu-users", "/anvandare", "Användare", USERS_ICON);
       last = addMenuItem(profile, last, "fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON);
       last = addMenuItem(profile, last, "fd-menu-themes", "/teman", "Teman", THEME_ICON);
+      last = addMenuItem(profile, last, "fd-menu-import", "/importera", "Importera titel", IMPORT_ICON);
     }
     [["fd-menu-app", "/app", "Get the app"], ["fd-menu-about", "/about", "About"], ["fd-menu-contact", "/contact", "Contact"]].forEach(function (d) {
       if (document.getElementById(d[0])) { last = document.getElementById(d[0]); return; }

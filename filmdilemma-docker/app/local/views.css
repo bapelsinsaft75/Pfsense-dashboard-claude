@@ -350,3 +350,20 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .gt-f input,.fd-local-root .gt-f textarea{width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:8px 10px;border-radius:8px;border:1px solid #3a3a45;background:#16161b;color:#ececf1;resize:vertical}
 .fd-local-root .gt-f input:focus,.fd-local-root .gt-f textarea:focus{outline:none;border-color:#f5c400}
 .fd-local-root .gt-btns{display:flex;gap:8px;flex-wrap:wrap}
+
+/* Importera (admin) */
+.fd-local-root .imp-form{display:flex;gap:8px;margin:6px 0 6px}
+.fd-local-root .imp-form input{flex:1;min-width:0;font:inherit;font-size:15px;padding:10px 12px;border-radius:10px;border:1px solid #3a3a45;background:#16161b;color:#ececf1}
+.fd-local-root .imp-form input:focus{outline:none;border-color:#f5c400}
+.fd-local-root .imp-list{display:flex;flex-direction:column;gap:10px}
+.fd-local-root .imp-item{display:flex;gap:12px;align-items:flex-start;border:1px solid #33333d;border-radius:12px;padding:10px;background:rgba(255,255,255,.02)}
+.fd-local-root .imp-poster{width:56px;height:84px;flex:none;border-radius:6px;background:#22222a;overflow:hidden}
+.fd-local-root .imp-poster img{width:100%;height:100%;object-fit:cover;display:block}
+.fd-local-root .imp-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.fd-local-root .imp-text .small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.fd-local-root .imp-meta{font-size:12.5px;color:#9a9aa5}
+.fd-local-root .imp-act{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}
+.fd-local-root .imp-act .small{color:#9a9aa5;text-align:right;max-width:130px}
+.fd-local-root .imp-new{background:#f5c400;border-color:#f5c400;color:#111}
+.fd-local-root .imp-open{color:#f5c400;font-size:13px}
+@media (max-width:560px){.fd-local-root .imp-item{flex-wrap:wrap}.fd-local-root .imp-act{flex-direction:row;align-items:center;width:100%;justify-content:flex-end}}

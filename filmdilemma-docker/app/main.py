@@ -2047,6 +2047,50 @@ async def admin_tour_texts(request):
     return ok({"texts": _tour_texts()})
 
 
+@route("/api/local/admin/import/search", methods=("GET",))
+async def admin_import_search(request):
+    """Admin: sök filmer/serier i TMDB för import (namn, TMDB-länk, TMDB-id eller IMDb-id)."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if not tmdb_import.configured():
+        return err("TMDB_TOKEN saknas i containern.", 400)
+    res = await tmdb_import.admin_search(request.query_params.get("q", ""))
+    conn = db.connect()
+    out = []
+    for r in res:
+        media = r.get("media_type")
+        lid = r["id"] + (db.TV_OFFSET if media == "tv" else 0)
+        have = conn.execute("SELECT id FROM movies WHERE id=?", (lid,)).fetchone()
+        date = r.get("release_date") or r.get("first_air_date") or ""
+        out.append({"tmdb_id": r["id"], "media": media, "title": r.get("title") or r.get("name"),
+                    "original_title": r.get("original_title") or r.get("original_name"), "year": date[:4] or None,
+                    "poster": poster_url(r.get("poster_path")), "overview": (r.get("overview") or "")[:300],
+                    "votes": r.get("vote_count") or 0, "local_id": lid if have else None})
+    return ok({"results": out})
+
+
+@route("/api/local/admin/import", methods=("POST",))
+async def admin_import_title(request):
+    """Admin: hämta (eller uppdatera) en film/serie från TMDB till databasen."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    b = await body_json(request)
+    media = b.get("media")
+    try:
+        tid = int(b.get("tmdb_id"))
+    except (TypeError, ValueError):
+        return err("Ogiltigt id.", 400)
+    if media not in ("movie", "tv"):
+        return err("Ogiltig typ.", 400)
+    lid = await tmdb_import.admin_import(media, tid)
+    if not lid:
+        return err("Hittade inte titeln hos TMDB.", 404)
+    log.info("Admin %s importerade %s %s", u["username"], media, tid)
+    return ok({"local_id": lid})
+
+
 MOBILE_THEMES = ("A", "B")
 
 

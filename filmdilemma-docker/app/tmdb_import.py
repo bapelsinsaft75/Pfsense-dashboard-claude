@@ -11,6 +11,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import sys
 import time
 
@@ -345,6 +346,59 @@ async def search_and_import(query, limit=10):
               if (m.get("poster_path") or (m.get("vote_count") or 0) > 0)
               and not set(m.get("genre_ids") or []) & {10763, 10764, 10766, 10767}][:max(3, limit // 2)]
         return n + await import_tv_ids(t, tv, conn)
+    finally:
+        await t.close()
+
+
+async def admin_search(query):
+    """Admin: sök i TMDB (filmer och serier) eller slå upp ett id/en länk. Returnerar träffar utan att spara."""
+    q = (query or "").strip()
+    t = Tmdb()
+    try:
+        hits = []
+        m = re.search(r"themoviedb\.org/(movie|tv)/(\d+)", q) or re.fullmatch(r"(movie|tv)[:/ ](\d+)", q, re.I)
+        imdb_m = re.search(r"(tt\d{6,10})", q)
+        if m:
+            hits = [(m.group(1).lower(), int(m.group(2)))]
+        elif imdb_m:
+            tid, media = await find_by_external(t, "imdb", imdb_m.group(1))
+            hits = [(media, tid)] if tid else []
+        elif q.isdigit():
+            hits = [("movie", int(q)), ("tv", int(q))]
+        if hits:
+            out = []
+            for media, tid in hits:
+                d = await t.get(f"/{media}/{tid}", language=LANGUAGE)
+                if d and d.get("id"):
+                    d["media_type"] = media
+                    out.append(d)
+            return out
+        if len(q) < 2:
+            return []
+        d = await t.get("/search/multi", query=q, language=LANGUAGE, include_adult="false", page=1)
+        return [r for r in (d or {}).get("results", []) if r.get("media_type") in ("movie", "tv") and not r.get("adult")][:20]
+    finally:
+        await t.close()
+
+
+async def admin_import(media, tmdb_id):
+    """Admin: hämtar (eller uppdaterar) en film/serie från TMDB. Returnerar lokalt id eller None."""
+    conn = db.connect()
+    t = Tmdb()
+    try:
+        if media == "tv":
+            d = await fetch_tv(t, tmdb_id)
+            if not d or not d.get("id"):
+                return None
+            save_tv(conn, d)
+            conn.commit()
+            return db.TV_OFFSET + d["id"]
+        m = await fetch_movie(t, tmdb_id)
+        if not m or not m.get("id") or m.get("adult"):
+            return None
+        save_movie(conn, m)
+        conn.commit()
+        return m["id"]
     finally:
         await t.close()
 

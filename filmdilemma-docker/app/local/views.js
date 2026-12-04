@@ -1655,7 +1655,7 @@
     var onBox = el("div"); root.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
       [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"],
-      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
+      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
     var showAll = false;
@@ -1780,6 +1780,63 @@
       } catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
       save.disabled = false;
     });
+  }
+
+  // Importera (admin): hämta en film eller serie från TMDB som saknas
+  async function importView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Importera | Filmkväll";
+    var head = el("div", "req-head"); head.appendChild(el("h1", null, "Importera film eller serie")); root.appendChild(head);
+    root.appendChild(el("p", "lead", "Saknas en titel? Sök på namn eller klistra in en länk eller ett id från TMDB eller IMDb (t.ex. tt0111161). Titeln hämtas från TMDB och syns sedan på sidan för alla. Finns den redan kan du uppdatera den."));
+    var form = el("form", "imp-form");
+    var q = el("input"); q.type = "search"; q.placeholder = "Namn, TMDB-länk, TMDB-id eller IMDb-id"; q.setAttribute("aria-label", "Sök titel");
+    var go = el("button", "btn", "Sök"); go.type = "submit";
+    form.appendChild(q); form.appendChild(go); root.appendChild(form);
+    var msg = el("p", "msg"); msg.setAttribute("role", "status"); root.appendChild(msg);
+    var list = el("div", "imp-list"); root.appendChild(list);
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      var v = q.value.trim(); if (!v) return;
+      msg.className = "msg"; msg.textContent = "Söker hos TMDB …"; list.innerHTML = ""; go.disabled = true;
+      try {
+        var d = await api("/api/local/admin/import/search?q=" + encodeURIComponent(v));
+        msg.textContent = d.results.length ? d.results.length + " träffar" : "Inga träffar.";
+        d.results.forEach(function (r) { list.appendChild(row(r)); });
+      } catch (err) { msg.className = "msg error"; msg.textContent = err.message; }
+      go.disabled = false;
+    });
+    function row(r) {
+      var it = el("div", "imp-item");
+      var img = el("div", "imp-poster");
+      if (r.poster) { var im = el("img"); im.src = r.poster; im.alt = ""; im.loading = "lazy"; img.appendChild(im); }
+      it.appendChild(img);
+      var tx = el("div", "imp-text");
+      var h = el("strong", null, r.title + (r.year ? " (" + r.year + ")" : "")); tx.appendChild(h);
+      tx.appendChild(el("span", "imp-meta", (r.media === "tv" ? "Serie" : "Film") + " · TMDB " + r.tmdb_id +
+        (r.original_title && r.original_title !== r.title ? " · " + r.original_title : "") + (r.votes ? " · " + r.votes + " röster" : "")));
+      if (r.overview) tx.appendChild(el("span", "small", r.overview));
+      it.appendChild(tx);
+      var act = el("div", "imp-act");
+      var b = el("button", "btn small-btn" + (r.local_id ? "" : " imp-new"), r.local_id ? "Uppdatera" : "Importera"); b.type = "button";
+      var st = el("span", "small");
+      function openLink(id) {
+        var a = el("a", "imp-open", "Öppna"); a.href = "/movies/" + id; act.appendChild(a);
+      }
+      if (r.local_id) { st.textContent = "Finns redan"; openLink(r.local_id); }
+      act.insertBefore(st, act.firstChild); act.appendChild(b);
+      b.addEventListener("click", async function () {
+        b.disabled = true; st.textContent = "Hämtar …";
+        try {
+          var d = await api("/api/local/admin/import", { method: "POST", body: JSON.stringify({ tmdb_id: r.tmdb_id, media: r.media }) });
+          st.textContent = r.local_id ? "Uppdaterad ✓" : "Importerad ✓";
+          if (!r.local_id) { r.local_id = d.local_id; openLink(d.local_id); b.textContent = "Uppdatera"; b.classList.remove("imp-new"); }
+        } catch (err) { st.textContent = err.message; }
+        b.disabled = false;
+      });
+      it.appendChild(act);
+      return it;
+    }
+    q.focus();
   }
 
   // Teman (admin): mobilmenyns utseende. Påverkar inte Önskemål-temat under Anslutningar.
@@ -2024,7 +2081,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|konto)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|konto)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -2068,6 +2125,7 @@
     else if (p === "/anvandare") job = adminView(root);
     else if (p === "/anslutningar") job = connectionsView(root);
     else if (p === "/teman") job = themesView(root);
+    else if (p === "/importera") job = importView(root);
     else if (p === "/konto") job = accountView(root);
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);
     else return;
