@@ -188,9 +188,11 @@ def prepare_web():
                 n = n.replace("<head>", "<head>" + LOGIN_GATE, 1)
                 n = n.replace("</head>", '<link rel="stylesheet" href="/local/fd-local.css">'
                                          '<link rel="stylesheet" href="/local/views.css">'
+                                         '<link rel="stylesheet" href="/local/tour.css">'
                                          '<script defer src="/local/views.js"></script>'
                                          '<script defer src="/local/player.js"></script>'
-                                         '<script defer src="/local/fd-local.js"></script></head>')
+                                         '<script defer src="/local/fd-local.js"></script>'
+                                         '<script defer src="/local/tour.js"></script></head>')
             if n != s:
                 with open(p, "w", encoding="utf-8", errors="surrogateescape") as fh:
                     fh.write(n)
@@ -599,6 +601,19 @@ async def admin_user(request):
 def _session_json(row, current):
     return {"id": row["sid"], "current": row["sid"] == current, "device": security.device(row["user_agent"]),
             "ip": row["ip"], "created_at": row["created_at"], "last_used": row["last_used"]}
+
+
+@route("/api/local/account/tour", methods=("POST",))
+async def local_account_tour(request):
+    """Välkomstguiden: markera som sedd (eller osedd, så att den visas igen)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    seen = bool((await body_json(request)).get("seen", True))
+    conn = db.connect()
+    conn.execute("UPDATE users SET tour_seen=? WHERE id=?", (1 if seen else 0, u["id"]))
+    conn.commit()
+    return ok({"tour_seen": seen})
 
 
 @route("/api/local/account", methods=("GET",))

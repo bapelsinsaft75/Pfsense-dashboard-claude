@@ -701,6 +701,7 @@
 
   var LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></svg>';
   var CONN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7H6a5 5 0 0 0 0 10h3"/><path d="M15 7h3a5 5 0 0 1 0 10h-3"/><path d="M8 12h8"/></svg>';
+  var GUIDE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17.5h.01"/></svg>';
   var USERS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg>';
 
   // Byt etikett men behåll ikonen: texten ligger direkt i länken (dator) eller i en <span> (mobil)
@@ -732,6 +733,7 @@
       var mu = me();
       var tiles = [];
       if (mu.is_admin || mu.can_request_movies || mu.can_request_tv || (mu.auth_provider !== "local" && !mu.site_perms)) tiles.push(["/requests", "Önskemål", REQ_ICON]);
+      tiles.push(["#guide", "Guide", GUIDE_ICON]);
       tiles.push(["#random-movie", "Random film", PLAY_ICON], ["#random-tv", "Random tv-serie", PLAY_ICON],
                  ["#random-list", "Random lista", PLAY_ICON]);
       tiles.concat([["/plex", "Plex-bibliotek", PLAY_ICON], ["/senaste/filmer", "Senaste filmer", CLOCK_ICON],
@@ -747,7 +749,8 @@
         setLabel(tile, t[1]);
         tile.addEventListener("click", function (e) {
           e.preventDefault(); e.stopPropagation();
-          if (t[0].indexOf("#random-") === 0) randomGo(t[0].slice(8)); else inAppGo(t[0]);
+          if (t[0] === "#guide") { if (window.fdTour) window.fdTour(); }
+          else if (t[0].indexOf("#random-") === 0) randomGo(t[0].slice(8)); else inAppGo(t[0]);
           var esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });
           document.dispatchEvent(esc);
         }, true);
@@ -778,6 +781,7 @@
     item.addEventListener("click", function (e) {
       e.preventDefault(); e.stopPropagation();
       document.body.click();   // stäng användarmenyn
+      if (href === "#guide") { if (window.fdTour) window.fdTour(); return; }
       inAppGo(href);
     }, true);
     after.insertAdjacentElement("afterend", item);
@@ -793,6 +797,7 @@
     var menu = profile.parentElement && profile.parentElement.parentElement;
     var u = me(), last = profile;
     last = addMenuItem(profile, last, "fd-menu-account", "/konto", "Konto och säkerhet", LOCK_ICON);
+    last = addMenuItem(profile, last, "fd-menu-guide", "#guide", "Guide – så funkar sidan", GUIDE_ICON);
     // E-postkonton kan inte önska (Seerr och watchlist kräver ett Plex-konto)
     // (en admin med e-postkonto ser ändå allas önskningar)
     // Adminsidorna går bara att använda hemifrån (ADMIN_NETWORKS) – visa dem bara där

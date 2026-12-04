@@ -260,4 +260,5 @@ def user_json(row):
         "can_request_tv": accounts.can_request(row, "tv"),
         "site_perms": accounts.site_perms(row),
         "has_password": (row["auth"] or "plex") == "local",
+        "tour_seen": bool(row["tour_seen"]) if "tour_seen" in row.keys() else True,
     }

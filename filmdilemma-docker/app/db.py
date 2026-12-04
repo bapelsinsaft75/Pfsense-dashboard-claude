@@ -290,7 +290,7 @@ MIGRATIONS = [("plex_items", "art", "TEXT"), ("plex_items", "imdb_id", "TEXT"), 
               ("refresh_tokens", "last_used", "INTEGER"), ("refresh_tokens", "ip", "TEXT"),
               ("refresh_tokens", "user_agent", "TEXT"),
               ("users", "req_movies", "INTEGER DEFAULT 0"), ("users", "req_tv", "INTEGER DEFAULT 0"),
-              ("users", "req_week_limit", "INTEGER DEFAULT 3"),
+              ("users", "req_week_limit", "INTEGER DEFAULT 3"), ("users", "tour_seen", "INTEGER DEFAULT 0"),
               ("requests", "backend", "TEXT"), ("movies", "tvdb_id", "INTEGER"), ("requests", "arr_id", "INTEGER"),
               ("users", "plex_owner", "INTEGER DEFAULT 0"), ("users", "admin_granted", "INTEGER DEFAULT 0"),
               ("users", "site_perms", "INTEGER DEFAULT 0")]
@@ -306,6 +306,9 @@ def init():
         cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ctype}")
+            if (table, column) == ("users", "tour_seen"):
+                # Guiden visas bara för den som loggar in för första gången – inte för dem som redan använt sidan
+                conn.execute("UPDATE users SET tour_seen=1 WHERE last_login IS NOT NULL")
     # Plex-konton som redan är admin utan att ha fått det tilldelat är serverns ägare (gällde före admin_granted)
     conn.execute("""UPDATE users SET plex_owner=1 WHERE COALESCE(auth,'plex')='plex' AND is_admin=1
                     AND COALESCE(admin_granted,0)=0 AND COALESCE(plex_owner,0)=0""")
