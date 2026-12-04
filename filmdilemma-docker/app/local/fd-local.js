@@ -108,7 +108,7 @@
     requestAnimationFrame(function () { cleanupQueued = false; cleanup(); });
   }
   new MutationObserver(function () {
-    patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileMenu(); hideExtraLinks(); patchLogo(); addDilemmaScope();
+    patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileChrome(); hideExtraLinks(); patchLogo(); addDilemmaScope();
     addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen();
   })
     .observe(document.documentElement, { childList: true, subtree: true });
@@ -682,7 +682,6 @@
   }
 
   /* ---------- Användarmenyn: "Requests" under Profile, bort med det som inte rör TMDB/Plex ---------- */
-  var USER_MENU_HIDE = /^(play & community|admin|tips:\s*(on|off)|sounds:\s*(on|off)|video tour)$/i;
   var REQ_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" ' +
     'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>';
@@ -695,6 +694,7 @@
       if (r.ok && r.data && r.data.user) {
         var usr = r.data.user; usr.admin_here = !!r.data.admin_here;
         localStorage.setItem("user", JSON.stringify(usr));
+        if (r.data.mobile_theme && r.data.mobile_theme !== mobileTheme()) window.fdSetMobileTheme(r.data.mobile_theme);
       }
     } catch (e) {}
   })();
@@ -716,51 +716,112 @@
     if (!done) item.appendChild(document.createTextNode(label));
   }
 
-  // Mobilmenyn (rutnät med rutor): Plex och Senaste finns inte i menyraden på mobil, så de läggs in här
-  var CLOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+  /* ---------- Mobil: menyraden längst ner (Home · Movies · Shows · Lists) och mobiltema ----------
+     Tema A: snabbval (Vad ska jag se? · Önskemål · Plex · Randomizer) i en rad under sidhuvudet.
+     Tema B: samma snabbval överst i profilmenyn. Admin väljer under Teman. */
   var PLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>';
-  var MOBILE_HIDE = /^(chip in|tips:|sounds:|video tour|play & community)/i;
-  function patchMobileMenu() {
-    var profile = null;
-    document.querySelectorAll('.grid > a[href="/profile"]').forEach(function (a) { if (!profile && visible(a)) profile = a; });
-    if (!profile) return;
-    var grid = profile.parentElement, sheet = grid.parentElement;
-    if (!document.getElementById("fd-mobile-plex")) {
-      var wrap = document.createElement("div");
-      wrap.id = "fd-mobile-plex";
-      wrap.appendChild(el("div", { class: "fd-mobile-head", text: "Önskemål, slump, Plex och senaste" }));
-      var g = document.createElement("div"); g.className = grid.className; wrap.appendChild(g);
-      var mu = me();
-      var tiles = [];
-      if (mu.is_admin || mu.can_request_movies || mu.can_request_tv || (mu.auth_provider !== "local" && !mu.site_perms)) tiles.push(["/requests", "Önskemål", REQ_ICON]);
-      tiles.push(["#guide", "Guide", GUIDE_ICON]);
-      tiles.push(["#random-movie", "Random film", PLAY_ICON], ["#random-tv", "Random tv-serie", PLAY_ICON],
-                 ["#random-list", "Random lista", PLAY_ICON]);
-      tiles.concat([["/plex", "Plex-bibliotek", PLAY_ICON], ["/senaste/filmer", "Senaste filmer", CLOCK_ICON],
-       ["/senaste/serier", "Senaste serier", CLOCK_ICON], ["/senaste/svenska-filmer", "Svenska filmer", CLOCK_ICON],
-       ["/senaste/svenska-serier", "Svenska serier", CLOCK_ICON], ["/senaste/barnfilmer", "Barnfilmer", CLOCK_ICON],
-       ["/senaste/barnserier", "Barnserier", CLOCK_ICON]]).forEach(function (t) {
-        var tile = profile.cloneNode(true);
-        tile.removeAttribute("id");
-        tile.setAttribute("href", t[0]);
-        var svg = tile.querySelector("svg");
-        if (svg) { var tmp = document.createElement("span"); tmp.innerHTML = t[2]; var ic = tmp.firstChild;
-                   ic.setAttribute("class", svg.getAttribute("class") || ""); svg.replaceWith(ic); }
-        setLabel(tile, t[1]);
-        tile.addEventListener("click", function (e) {
-          e.preventDefault(); e.stopPropagation();
-          if (t[0] === "#guide") { if (window.fdTour) window.fdTour(); }
-          else if (t[0].indexOf("#random-") === 0) randomGo(t[0].slice(8)); else inAppGo(t[0]);
-          var esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });
-          document.dispatchEvent(esc);
-        }, true);
-        g.appendChild(tile);
-      });
-      sheet.insertBefore(wrap, grid);
-    }
-    sheet.querySelectorAll("a, button").forEach(function (b) {
-      if (MOBILE_HIDE.test((b.textContent || "").trim().replace(/\s+/g, " "))) hide(b);
+  var TV_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm4.3-4.7L12 4.6l3.7-3.3 1.3 1.5L14.6 5H9.4L7 2.8l1.3-1.5ZM8 21h8v1.5H8z"/></svg>';
+  var THEME_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4.1-4-7.6-9-7.6Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>';
+
+  function mobileTheme() { var t = lsGet("fd_mobile_theme"); return t === "B" ? "B" : "A"; }
+  function applyMobileTheme(t) {
+    if (t) lsSet("fd_mobile_theme", t);
+    document.documentElement.setAttribute("data-fd-mtheme", mobileTheme());
+  }
+  window.fdSetMobileTheme = function (t) { applyMobileTheme(t); var r = document.getElementById("fd-mchips"); if (r) r.remove(); patchMobileChrome(); };
+  applyMobileTheme();
+
+  function canRequest() {
+    var u = me();
+    return u.is_admin || u.can_request_movies || u.can_request_tv || (u.auth_provider !== "local" && !u.site_perms);
+  }
+  function quickItems() {
+    var q = [];
+    q.push(["/dilemma", "Vad ska jag se?"]);
+    if (canRequest()) q.push(["/requests", "Önskemål"]);
+    q.push(["/plex", "Plex"]);
+    return q;
+  }
+
+  // Randomizer som litet val (film / tv-serie / lista)
+  function randomPopup(anchor) {
+    var old = document.getElementById("fd-mrnd");
+    if (old) { old.remove(); return; }
+    var box = el("div", { id: "fd-mrnd", class: "fd-mrnd", role: "menu" });
+    [["movie", "🎬 Random film"], ["tv", "📺 Random tv-serie"], ["list", "📋 Random lista"]].forEach(function (t) {
+      box.appendChild(el("button", { type: "button", role: "menuitem", text: t[1], onclick: function (e) {
+        e.stopPropagation(); box.remove(); closeUserMenu(); randomGo(t[0]); } }));
     });
+    var r = anchor.getBoundingClientRect();
+    box.style.top = Math.round(r.bottom + 6) + "px";
+    box.style.left = Math.max(8, Math.min(innerWidth - 200, Math.round(r.left))) + "px";
+    document.body.appendChild(box);
+    setTimeout(function () {
+      document.addEventListener("click", function off(e) { if (!box.contains(e.target)) { box.remove(); document.removeEventListener("click", off, true); } }, true);
+    }, 0);
+  }
+
+  function chipActive(href) {
+    var p = location.pathname;
+    if (href === "/dilemma") return /^\/(ka\/)?(dilemma|tv-forslag)/.test(p);
+    if (href === "/plex") return /^\/(plex|senaste)(\/|$)/.test(p);
+    return p.indexOf(href) === 0;
+  }
+
+  function patchMobileChrome() {
+    var nav = document.querySelector('nav[aria-label="Primary"]');
+    if (nav) {
+      // Bort med "Menu" (den stora rutmenyn) – allt finns i profilmenyn och snabbvalen
+      nav.querySelectorAll("button").forEach(function (b) { if (/^\s*menu\s*$/i.test(b.textContent || "")) hide(b); });
+      var movies = nav.querySelector('a[href="/movies"]');
+      var shows = document.getElementById("fd-tab-shows");
+      if (movies && !shows) {
+        shows = movies.cloneNode(true);
+        shows.id = "fd-tab-shows";
+        shows.setAttribute("href", "/tv-shows");
+        var svg = shows.querySelector("svg");
+        if (svg) { var tmp = document.createElement("span"); tmp.innerHTML = TV_ICON; var ic = tmp.firstChild;
+                   ic.setAttribute("class", svg.getAttribute("class") || ""); svg.replaceWith(ic); }
+        var spans = shows.querySelectorAll("span"); if (spans.length) spans[spans.length - 1].textContent = "Shows";
+        shows.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); location.href = "/tv-shows"; }, true);
+        movies.insertAdjacentElement("afterend", shows);
+      }
+      var tv = /^\/(ka\/)?tv-(shows|forslag)/.test(location.pathname);
+      if (shows) {
+        [[shows, tv], [movies, tv ? false : null]].forEach(function (d) {
+          var a = d[0], on = d[1];
+          if (!a || on === null) return;
+          a.classList.toggle("fd-nav-tab--on", on); a.classList.toggle("text-accent", on); a.classList.toggle("text-text-2", !on);
+          if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+        });
+      }
+    }
+    // Tema A: snabbvalsrad under sidhuvudet (bara mobil, styrs med CSS)
+    var header = document.querySelector("header.logo-container") || document.querySelector("header");
+    var row = document.getElementById("fd-mchips");
+    if (mobileTheme() === "A" && header && token()) {
+      if (!row) {
+        row = el("div", { id: "fd-mchips", class: "fd-mchips", role: "navigation", "aria-label": "Snabbval" });
+        quickItems().forEach(function (q) {
+          row.appendChild(el("a", { href: q[0], "data-href": q[0], text: q[1], onclick: function (e) {
+            if (e.metaKey || e.ctrlKey) return; e.preventDefault(); e.stopPropagation();
+            if (q[0] === "/dilemma") location.href = "/dilemma"; else inAppGo(q[0]); } }));
+        });
+        row.appendChild(el("button", { type: "button", "aria-haspopup": "menu", text: "Randomizer ▾", onclick: function (e) {
+          e.stopPropagation(); randomPopup(e.currentTarget); } }));
+        header.appendChild(row);
+      }
+      row.querySelectorAll("a").forEach(function (a) { a.classList.toggle("on", chipActive(a.getAttribute("data-href"))); });
+    } else if (row) row.remove();
+  }
+
+  function closeUserMenu() {
+    var box = document.querySelector(".fd-umenu");
+    var btn = box && box.parentElement && Array.prototype.filter.call(box.parentElement.children, function (c) { return c.tagName === "BUTTON"; })[0];
+    if (!btn) btn = document.querySelector('header button[aria-expanded="true"]');
+    if (btn && box && box.offsetParent) { btn.click(); return; }
+    ["mousedown", "pointerdown", "click"].forEach(function (t) { document.body.dispatchEvent(new MouseEvent(t, { bubbles: true })); });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   }
 
   function addMenuItem(profile, after, id, href, label, iconSvg) {
@@ -788,24 +849,68 @@
     return item;
   }
 
+  // Originalets adminmeny och annat som inte används här (vissa val kraschar sidan) – tas bort helt
+  var USER_MENU_HIDE = /^(play & community|admin|tips:\s*(on|off)|sounds:\s*(on|off)|video tour|enable superuser stuff|disable superuser stuff|import movie|db diagnostics|users|widget stats|app downloads|feedback inbox|server cheatsheet|.+'s notes)$/i;
   function patchUserMenu() {
     var profile = null;
     document.querySelectorAll('a[href="/profile"]').forEach(function (a) {
-      if (!profile && visible(a) && (a.textContent || "").trim() === "Profile" && !a.closest("main")) profile = a;
+      if (!profile && visible(a) && (a.textContent || "").trim() === "Profile" && !a.closest("main") && !a.closest(".grid") && !a.closest("nav[aria-label=Primary]")) profile = a;
     });
     if (!profile) return;
     var menu = profile.parentElement && profile.parentElement.parentElement;
     var u = me(), last = profile;
+    // Franchises före Profile (Reviews kraschar här – den bygger på originalets recensionsdatabas) (bara mobil – på datorn finns de i toppmenyn)
+    if (!document.getElementById("fd-menu-franchises")) {
+      [["fd-menu-franchises", "/franchises", "Franchises"]].forEach(function (d) {
+        var it = addMenuItem(profile, profile, d[0], d[1], d[2], PLAY_ICON);
+        it.classList.add("fd-mob-only"); profile.insertAdjacentElement("beforebegin", it);
+      });
+    }
     last = addMenuItem(profile, last, "fd-menu-account", "/konto", "Konto och säkerhet", LOCK_ICON);
     last = addMenuItem(profile, last, "fd-menu-guide", "#guide", "Guide – så funkar sidan", GUIDE_ICON);
-    // E-postkonton kan inte önska (Seerr och watchlist kräver ett Plex-konto)
-    // (en admin med e-postkonto ser ändå allas önskningar)
     // Adminsidorna går bara att använda hemifrån (ADMIN_NETWORKS) – visa dem bara där
     if (u.is_admin && u.admin_here !== false) {
       last = addMenuItem(profile, last, "fd-menu-users", "/anvandare", "Användare", USERS_ICON);
-      addMenuItem(profile, last, "fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON);
+      last = addMenuItem(profile, last, "fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON);
+      last = addMenuItem(profile, last, "fd-menu-themes", "/teman", "Teman", THEME_ICON);
     }
+    [["fd-menu-app", "/app", "Get the app"], ["fd-menu-about", "/about", "About"], ["fd-menu-contact", "/contact", "Contact"]].forEach(function (d) {
+      if (document.getElementById(d[0])) { last = document.getElementById(d[0]); return; }
+      last = addMenuItem(profile, last, d[0], d[1], d[2], d[0] === "fd-menu-about" ? GUIDE_ICON : PLAY_ICON);
+      last.classList.add("fd-mob-only");
+    });
+    // Själva menyrutan: närmaste förälder som är absolut/fast placerad
+    var boxEl = profile;
+    while (boxEl && boxEl !== document.body && !/^(absolute|fixed)$/.test(getComputedStyle(boxEl).position)) boxEl = boxEl.parentElement;
+    if (!boxEl || boxEl === document.body) boxEl = null;
+    if (boxEl && !boxEl.querySelector(".fd-menu-close")) {
+      // Stängknapp (mobil)
+      var x = el("button", { type: "button", class: "fd-menu-close fd-mob-only", "aria-label": "Stäng menyn", text: "✕",
+        onclick: function (e) { e.preventDefault(); e.stopPropagation(); closeUserMenu(); } });
+      boxEl.classList.add("fd-umenu");
+      boxEl.insertBefore(x, boxEl.firstChild);
+    }
+    // Tema B: snabbval överst i profilmenyn (mobil)
+    var quick = boxEl && boxEl.querySelector(".fd-mquick");
+    if (boxEl && mobileTheme() === "B" && !quick) {
+      quick = el("div", { class: "fd-mquick fd-mob-only" });
+      quickItems().filter(function (q) { return q[0] !== "/dilemma"; }).forEach(function (q) {
+        quick.appendChild(el("a", { href: q[0], text: (q[0] === "/plex" ? "▶ " : "🙋 ") + q[1], onclick: function (e) {
+          e.preventDefault(); e.stopPropagation(); closeUserMenu(); inAppGo(q[0]); } }));
+      });
+      var rr = el("div", { class: "fd-mquick-rnd" });
+      rr.appendChild(el("span", { text: "🎲 Random" }));
+      [["movie", "film"], ["tv", "serie"], ["list", "lista"]].forEach(function (t) {
+        rr.appendChild(el("button", { type: "button", text: t[1], onclick: function (e) {
+          e.preventDefault(); e.stopPropagation(); closeUserMenu(); randomGo(t[0]); } }));
+      });
+      quick.appendChild(rr);
+      // Under rutan med namnet (✕ ligger uppe till höger bredvid namnet)
+      var first = Array.prototype.filter.call(boxEl.children, function (c) { return !c.classList.contains("fd-menu-close"); })[0];
+      if (first) first.insertAdjacentElement("afterend", quick); else boxEl.appendChild(quick);
+    } else if (quick && mobileTheme() !== "B") quick.remove();
     (menu || document).querySelectorAll("button, a").forEach(function (b) {
+      if (b.id && b.id.indexOf("fd-") === 0) return;
       var t = (b.textContent || "").trim().replace(/\s+/g, " ");
       if (USER_MENU_HIDE.test(t)) hide(b.parentElement && b.parentElement.childElementCount === 1 ? b.parentElement : b);
     });

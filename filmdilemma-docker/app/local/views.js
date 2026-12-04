@@ -1655,7 +1655,7 @@
     var onBox = el("div"); root.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
       [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"],
-      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
+      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
     var showAll = false;
@@ -1780,6 +1780,42 @@
       } catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
       save.disabled = false;
     });
+  }
+
+  // Teman (admin): mobilmenyns utseende. Påverkar inte Önskemål-temat under Anslutningar.
+  async function themesView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Teman | Filmkväll";
+    var head = el("div", "req-head"); head.appendChild(el("h1", null, "Teman")); root.appendChild(head);
+    root.appendChild(el("p", "lead", "Bestäm hur menyn ser ut i mobilen för alla användare. På datorn ändras ingenting."));
+    var card = el("section", "adm-card rq-theme-card");
+    card.appendChild(el("h2", null, "Mobilmenyn"));
+    card.appendChild(el("p", "small", "Menyraden längst ner är alltid Home · Movies · Shows · Lists, och profilmenyn (din bild uppe till höger) har resten. Temat avgör var Vad ska jag se?, Önskemål, Plex och Randomizer ligger."));
+    var OPTS = [["A", "Snabbval under sidhuvudet", "En rad knappar direkt under sidhuvudet: Vad ska jag se? · Önskemål · Plex · Randomizer. Alltid ett tryck bort. (Standard)"],
+                ["B", "Snabbval i profilmenyn", "Sidan hålls ren. Önskemål, Plex och Random film/serie/lista ligger som stora knappar överst i profilmenyn."]];
+    var grid = el("div", "rq-theme-grid"), msg = el("p", "msg"); msg.setAttribute("role", "status");
+    var radios = OPTS.map(function (t) {
+      var l = el("label", "rq-theme-opt"), r = el("input"); r.type = "radio"; r.name = "mob-theme"; r.value = t[0];
+      l.appendChild(r);
+      var tx = el("span"); tx.appendChild(el("strong", null, t[0] + " · " + t[1])); tx.appendChild(el("span", "small", t[2]));
+      l.appendChild(tx); grid.appendChild(l);
+      r.addEventListener("change", async function () {
+        msg.className = "msg"; msg.textContent = "Sparar …";
+        try {
+          var d = await api("/api/local/admin/settings/mobile-theme", { method: "PUT", body: JSON.stringify({ theme: r.value }) });
+          if (window.fdSetMobileTheme) window.fdSetMobileTheme(d.theme);
+          msg.textContent = "Tema " + d.theme + " gäller nu i mobilen för alla (de ser det nästa gång sidan laddas).";
+        } catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
+      });
+      return r;
+    });
+    card.appendChild(grid); card.appendChild(msg);
+    var note = el("p", "small"); note.appendChild(document.createTextNode("Temat för sidan Önskemål väljs separat under "));
+    var a = el("a", null, "Anslutningar"); a.href = "/anslutningar#requests-tema"; note.appendChild(a);
+    note.appendChild(document.createTextNode(".")); card.appendChild(note);
+    root.appendChild(card);
+    var d = await api("/api/local/admin/settings/mobile-theme");
+    radios.forEach(function (r) { r.checked = r.value === d.theme; });
   }
 
   async function connectionsView(root) {
@@ -1988,7 +2024,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|konto)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|konto)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -2031,6 +2067,7 @@
     else if (p === "/requests") job = requestsView(root);
     else if (p === "/anvandare") job = adminView(root);
     else if (p === "/anslutningar") job = connectionsView(root);
+    else if (p === "/teman") job = themesView(root);
     else if (p === "/konto") job = accountView(root);
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);
     else return;

@@ -357,3 +357,25 @@ html.fd-rnd-busy, html.fd-rnd-busy * { cursor: progress !important; }
 
 .fd-local-root .adm-tour { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2, #b3b0aa); cursor: pointer; white-space: nowrap; }
 .fd-local-root .adm-tour input { width: 16px; height: 16px; accent-color: var(--accent, #ffc800); margin: 0; }
+
+/* ---------- Mobil: snabbval (tema A/B), profilmenyns stängknapp ---------- */
+.fd-mchips{display:none}
+.fd-mquick,.fd-menu-close{display:none}
+@media (max-width:767px){
+  html[data-fd-mtheme="A"] .fd-mchips{display:flex;gap:6px;padding:6px 14px 10px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .fd-mchips::-webkit-scrollbar{display:none}
+  .fd-mchips a,.fd-mchips button{flex:none;white-space:nowrap;padding:7px 13px;border-radius:999px;border:1px solid #3a3a45;background:#1d1d23;color:#ececf1;font:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}
+  .fd-mchips a.on{background:#f5c400;border-color:#f5c400;color:#111}
+  html[data-fd-mtheme="A"] main{padding-top:calc(4rem + 48px + env(safe-area-inset-top))!important}
+  .fd-menu-close{display:flex;align-items:center;justify-content:center;position:absolute;top:8px;right:8px;z-index:2;width:34px;height:34px;border-radius:50%;border:1px solid #3a3a45;background:#22222a;color:#ececf1;font-size:15px;cursor:pointer}
+
+  .fd-mquick{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.08)}
+  .fd-mquick a{background:#2a2a31;border-radius:9px;padding:10px;font-size:14px;font-weight:700;color:#f5c400;text-decoration:none;text-align:center}
+  .fd-mquick-rnd{grid-column:1/-1;display:flex;align-items:center;gap:6px;background:#2a2a31;border-radius:9px;padding:6px 8px}
+  .fd-mquick-rnd span{font-weight:700;color:#f5c400;font-size:14px;margin-right:auto}
+  .fd-mquick-rnd button{border:1px solid #444;background:#1d1d23;color:#ececf1;border-radius:7px;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
+}
+@media (min-width:768px){.fd-mob-only{display:none!important}}
+.fd-mrnd{position:fixed;z-index:2147480000;display:flex;flex-direction:column;min-width:190px;background:#1d1d23;border:1px solid #33333d;border-radius:12px;padding:6px;box-shadow:0 14px 34px rgba(0,0,0,.6)}
+.fd-mrnd button{text-align:left;background:none;border:0;color:#ececf1;font:inherit;font-size:14px;padding:10px 12px;border-radius:8px;cursor:pointer}
+.fd-mrnd button:hover{background:#2a2a31}

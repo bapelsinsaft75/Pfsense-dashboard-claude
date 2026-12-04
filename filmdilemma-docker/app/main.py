@@ -1573,6 +1573,7 @@ async def local_config(request):
         "movie_count": db.connect().execute("SELECT COUNT(*) FROM movies").fetchone()[0],
         "plex_library_count": db.connect().execute("SELECT COUNT(*) FROM plex_library").fetchone()[0],
         "tvdb": tvdb.configured(),
+        "mobile_theme": _mobile_theme(),
     })
 
 
@@ -2044,6 +2045,28 @@ async def admin_tour_texts(request):
                 out[k] = {k2: v2 for k2, v2 in (("title", t), ("text", x)) if v2}
         db.set_meta("tour_texts", json.dumps(out, ensure_ascii=False))
     return ok({"texts": _tour_texts()})
+
+
+MOBILE_THEMES = ("A", "B")
+
+
+def _mobile_theme():
+    t = (db.get_meta("mobile_theme") or "A").upper()
+    return t if t in MOBILE_THEMES else "A"
+
+
+@route("/api/local/admin/settings/mobile-theme", methods=("GET", "PUT"))
+async def admin_mobile_theme(request):
+    """Mobilmenyns tema (A = snabbval under sidhuvudet, B = snabbval i profilmenyn), gäller alla."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if request.method == "PUT":
+        t = str((await body_json(request)).get("theme") or "").upper()
+        if t not in MOBILE_THEMES:
+            return err("Okänt tema.", 400)
+        db.set_meta("mobile_theme", t)
+    return ok({"theme": _mobile_theme()})
 
 
 @route("/api/local/admin/settings/requests-theme", methods=("GET", "PUT"))
