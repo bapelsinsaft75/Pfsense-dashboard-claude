@@ -1655,7 +1655,7 @@
     var onBox = el("div"); root.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
       [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"],
-      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
+      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
     var showAll = false;
@@ -1780,6 +1780,121 @@
       } catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
       save.disabled = false;
     });
+  }
+
+  // Kontakt: skicka ett meddelande till admin och se svaren
+  function msgCard(m, admin, onChange) {
+    var c = el("article", "msg-card" + (admin && !m.read ? " msg-unread" : "") + (!admin && m.reply_new ? " msg-unread" : ""));
+    var h = el("div", "msg-head");
+    h.appendChild(el("span", "msg-cat msg-cat-" + m.category, m.category_label));
+    if (admin) h.appendChild(el("strong", null, m.username || "?"));
+    h.appendChild(el("span", "msg-time", fmtTime(m.created_at)));
+    if (admin && !m.read) h.appendChild(el("span", "msg-new", "Ny"));
+    if (!admin && m.reply_new) h.appendChild(el("span", "msg-new", "Nytt svar"));
+    c.appendChild(h);
+    c.appendChild(el("p", "msg-body", m.body));
+    if (m.reply) {
+      var r = el("div", "msg-reply");
+      r.appendChild(el("span", "msg-reply-h", (admin ? "Ditt svar" : "Svar från admin") + " · " + fmtTime(m.replied_at)));
+      r.appendChild(el("p", null, m.reply));
+      c.appendChild(r);
+    } else if (!admin) c.appendChild(el("p", "small msg-wait", "Inget svar ännu."));
+    if (admin) {
+      var act = el("div", "msg-act");
+      var rb = el("button", "btn small-btn", m.reply ? "Ändra svar" : "Svara"); rb.type = "button";
+      var lb = el("button", "btn small-btn", m.read ? "Markera som oläst" : "Markera som läst"); lb.type = "button";
+      var db_ = el("button", "btn small-btn msg-del", "Ta bort"); db_.type = "button";
+      act.appendChild(rb); act.appendChild(lb); act.appendChild(db_); c.appendChild(act);
+      var em = el("p", "msg"); c.appendChild(em);
+      async function upd(body, method) {
+        try { var d = await api("/api/local/admin/messages/" + m.id, { method: method || "POST", body: body ? JSON.stringify(body) : undefined });
+              onChange(d.messages); }
+        catch (e) { em.className = "msg error"; em.textContent = e.message; }
+      }
+      lb.addEventListener("click", function () { upd({ read: !m.read }); });
+      db_.addEventListener("click", function () { if (confirm("Ta bort meddelandet från " + (m.username || "?") + "?")) upd(null, "DELETE"); });
+      rb.addEventListener("click", function () {
+        if (c.querySelector(".msg-replyform")) return;
+        var f = el("form", "msg-replyform");
+        var ta = el("textarea"); ta.rows = 3; ta.maxLength = 2000; ta.value = m.reply || ""; ta.placeholder = "Skriv ditt svar – " + (m.username || "användaren") + " ser det under Kontakt.";
+        var sb = el("button", "btn", "Skicka svar"); sb.type = "submit";
+        var cb = el("button", "btn small-btn", "Avbryt"); cb.type = "button";
+        var row = el("div", "msg-act"); row.appendChild(sb); row.appendChild(cb);
+        f.appendChild(ta); f.appendChild(row); act.insertAdjacentElement("afterend", f); ta.focus();
+        cb.addEventListener("click", function () { f.remove(); });
+        f.addEventListener("submit", function (e) { e.preventDefault(); upd({ reply: ta.value }); });
+      });
+      if (!m.read) c.addEventListener("click", function once(e) {
+        if (e.target.closest("button,textarea")) return;
+        c.removeEventListener("click", once); upd({ read: true });
+      });
+    }
+    return c;
+  }
+
+  async function contactView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Kontakt | Filmkväll";
+    var head = el("div", "req-head"); head.appendChild(el("h1", null, "Kontakt")); root.appendChild(head);
+    root.appendChild(el("p", "lead", "Hittat ett fel, har en idé eller en fråga? Skriv här så hamnar det hos den som sköter Filmkväll. Svaret dyker upp längre ner på den här sidan."));
+    var d = await api("/api/local/messages?seen=1");
+    var form = el("form", "adm-card msg-form");
+    var cats = el("div", "msg-cats");
+    Object.keys(d.categories).forEach(function (k, i) {
+      var l = el("label", "msg-catopt"), r = el("input"); r.type = "radio"; r.name = "msg-cat"; r.value = k; if (i === 0) r.checked = true;
+      l.appendChild(r); l.appendChild(el("span", null, d.categories[k])); cats.appendChild(l);
+    });
+    var ta = el("textarea"); ta.rows = 5; ta.maxLength = 2000; ta.required = true; ta.placeholder = "Skriv ditt meddelande …"; ta.setAttribute("aria-label", "Meddelande");
+    var cnt = el("span", "small msg-count", "0 / 2000");
+    ta.addEventListener("input", function () { cnt.textContent = ta.value.length + " / 2000"; });
+    var send = el("button", "btn msg-send", "Skicka"); send.type = "submit";
+    var fm = el("p", "msg"); fm.setAttribute("role", "status");
+    var foot = el("div", "msg-foot"); foot.appendChild(cnt); foot.appendChild(send);
+    form.appendChild(cats); form.appendChild(ta); form.appendChild(foot); form.appendChild(fm);
+    root.appendChild(form);
+    var lh = el("h2", "adm-h2", "Dina meddelanden"); root.appendChild(lh);
+    var list = el("div", "msg-list"); root.appendChild(list);
+    function draw(msgs) {
+      list.innerHTML = "";
+      if (!msgs.length) list.appendChild(el("p", "small", "Du har inte skickat något än."));
+      msgs.forEach(function (m) { list.appendChild(msgCard(m, false)); });
+    }
+    draw(d.messages);
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      var cat = (form.querySelector("input[name=msg-cat]:checked") || {}).value;
+      send.disabled = true; fm.className = "msg"; fm.textContent = "Skickar …";
+      try {
+        var r = await api("/api/local/messages", { method: "POST", body: JSON.stringify({ category: cat, body: ta.value }) });
+        ta.value = ""; cnt.textContent = "0 / 2000"; fm.textContent = "Tack! Meddelandet är skickat.";
+        draw(r.messages);
+      } catch (err) { fm.className = "msg error"; fm.textContent = err.message; }
+      send.disabled = false;
+    });
+    if (window.fdMsgBadges) window.fdMsgBadges();
+  }
+
+  async function inboxView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Meddelanden | Filmkväll";
+    var head = el("div", "req-head"); head.appendChild(el("h1", null, "Meddelanden")); root.appendChild(head);
+    root.appendChild(el("p", "lead", "Det användarna skickat via Kontakt. Olästa ligger överst. Ditt svar syns för användaren under Kontakt."));
+    var filt = el("div", "msg-filter"), list = el("div", "msg-list"), mode = "all";
+    [["all", "Alla"], ["unread", "Olästa"], ["bug", "Fel"], ["idea", "Idéer"], ["question", "Frågor"]].forEach(function (f) {
+      var b = el("button", "chip" + (f[0] === "all" ? " on" : ""), f[1]); b.type = "button"; b.setAttribute("data-f", f[0]);
+      b.addEventListener("click", function () { mode = f[0]; filt.querySelectorAll("button").forEach(function (x) { x.classList.toggle("on", x === b); }); draw(cur); });
+      filt.appendChild(b);
+    });
+    root.appendChild(filt); root.appendChild(list);
+    var cur = [];
+    function draw(msgs) {
+      cur = msgs; list.innerHTML = "";
+      var shown = msgs.filter(function (m) { return mode === "all" || (mode === "unread" ? !m.read : m.category === mode); });
+      if (!shown.length) list.appendChild(el("p", "small", "Inga meddelanden här."));
+      shown.forEach(function (m) { list.appendChild(msgCard(m, true, function (ms) { draw(ms); if (window.fdMsgBadges) window.fdMsgBadges(); })); });
+    }
+    var d = await api("/api/local/admin/messages");
+    draw(d.messages);
   }
 
   // Importera (admin): hämta en film eller serie från TMDB som saknas
@@ -2081,7 +2196,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|konto)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -2104,6 +2219,8 @@
   }
 
   function route() {
+    // Originalets Contact-sida skickar ingenstans – använd vårt eget kontaktformulär
+    if (/^\/contact\/?$/.test(location.pathname)) history.replaceState(history.state, "", "/kontakt");
     var root = ensureRoot();
     if (!root) { rendered = null; return; }
     // Håll appens "sidan finns inte"-innehåll dolt även om den ritar om
@@ -2126,6 +2243,8 @@
     else if (p === "/anslutningar") job = connectionsView(root);
     else if (p === "/teman") job = themesView(root);
     else if (p === "/importera") job = importView(root);
+    else if (p === "/kontakt") job = contactView(root);
+    else if (p === "/meddelanden") job = inboxView(root);
     else if (p === "/konto") job = accountView(root);
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);
     else return;

@@ -721,6 +721,26 @@
      Tema B: samma snabbval överst i profilmenyn. Admin väljer under Teman. */
   var PLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>';
   var TV_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm4.3-4.7L12 4.6l3.7-3.3 1.3 1.5L14.6 5H9.4L7 2.8l1.3-1.5ZM8 21h8v1.5H8z"/></svg>';
+  var MAIL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>';
+  // Kontakt: antal nya svar (alla) och olästa meddelanden (admin)
+  var msgCounts = { replies: 0, inbox: 0 };
+  function paintMsgBadges() {
+    [["fd-menu-kontakt", msgCounts.replies], ["fd-menu-inbox", msgCounts.inbox]].forEach(function (d) {
+      var it = document.getElementById(d[0]); if (!it) return;
+      var b = it.querySelector(".fd-msg-badge");
+      if (!d[1]) { if (b) b.remove(); return; }
+      if (!b) { b = el("span", { class: "fd-msg-badge" }); it.appendChild(b); }
+      if (b.textContent !== String(d[1])) b.textContent = String(d[1]);
+    });
+    var av = document.querySelector("header button.rounded-card");
+    if (av) av.classList.toggle("fd-has-msg", !!(msgCounts.replies || msgCounts.inbox));
+  }
+  window.fdMsgBadges = async function () {
+    if (!token()) return;
+    try { var r = await api("/api/local/messages/unread"); if (r && r.ok && r.data) { msgCounts = { replies: r.data.replies || 0, inbox: r.data.inbox || 0 }; paintMsgBadges(); } } catch (e) {}
+  };
+  setTimeout(window.fdMsgBadges, 1500);
+  setInterval(function () { if (!document.hidden) window.fdMsgBadges(); }, 120000);
   var IMPORT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
   var THEME_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4.1-4-7.6-9-7.6Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>';
 
@@ -851,7 +871,7 @@
   }
 
   // Originalets adminmeny och annat som inte används här (vissa val kraschar sidan) – tas bort helt
-  var USER_MENU_HIDE = /^(about|play & community|admin|tips:\s*(on|off)|sounds:\s*(on|off)|video tour|enable superuser stuff|disable superuser stuff|import movie|db diagnostics|users|widget stats|app downloads|feedback inbox|server cheatsheet|.+'s notes)$/i;
+  var USER_MENU_HIDE = /^(about|contact|play & community|admin|tips:\s*(on|off)|sounds:\s*(on|off)|video tour|enable superuser stuff|disable superuser stuff|import movie|db diagnostics|users|widget stats|app downloads|feedback inbox|server cheatsheet|.+'s notes)$/i;
   function patchUserMenu() {
     var profile = null;
     document.querySelectorAll('a[href="/profile"]').forEach(function (a) {
@@ -869,14 +889,16 @@
     }
     last = addMenuItem(profile, last, "fd-menu-account", "/konto", "Konto och säkerhet", LOCK_ICON);
     last = addMenuItem(profile, last, "fd-menu-guide", "#guide", "Guide – så funkar sidan", GUIDE_ICON);
+    last = addMenuItem(profile, last, "fd-menu-kontakt", "/kontakt", "Kontakt", MAIL_ICON);
     // Adminsidorna går bara att använda hemifrån (ADMIN_NETWORKS) – visa dem bara där
     if (u.is_admin && u.admin_here !== false) {
       last = addMenuItem(profile, last, "fd-menu-users", "/anvandare", "Användare", USERS_ICON);
       last = addMenuItem(profile, last, "fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON);
       last = addMenuItem(profile, last, "fd-menu-themes", "/teman", "Teman", THEME_ICON);
       last = addMenuItem(profile, last, "fd-menu-import", "/importera", "Importera titel", IMPORT_ICON);
+      last = addMenuItem(profile, last, "fd-menu-inbox", "/meddelanden", "Meddelanden", MAIL_ICON);
     }
-    [["fd-menu-app", "/app", "Get the app"], ["fd-menu-contact", "/contact", "Contact"]].forEach(function (d) {
+    [["fd-menu-app", "/app", "Get the app"]].forEach(function (d) {
       if (document.getElementById(d[0])) { last = document.getElementById(d[0]); return; }
       last = addMenuItem(profile, last, d[0], d[1], d[2], PLAY_ICON);
       last.classList.add("fd-mob-only");
@@ -911,6 +933,7 @@
       var first = Array.prototype.filter.call(boxEl.children, function (c) { return !c.classList.contains("fd-menu-close"); })[0];
       if (first) first.insertAdjacentElement("afterend", quick); else boxEl.appendChild(quick);
     } else if (quick && mobileTheme() !== "B") quick.remove();
+    paintMsgBadges();
     (menu || document).querySelectorAll("button, a").forEach(function (b) {
       if (b.id && b.id.indexOf("fd-") === 0) return;
       var t = (b.textContent || "").trim().replace(/\s+/g, " ");
@@ -920,7 +943,7 @@
 
   /* Länkar till Discover/Famous Fans/Coffee var de än dyker upp (t.ex. i "More"-menyn) */
   function hideExtraLinks() {
-    document.querySelectorAll('a[href="/discover"], a[href="/famous-fans"], a[href="/recommended-by"], a[href="/about"]').forEach(function (a) {
+    document.querySelectorAll('a[href="/discover"], a[href="/famous-fans"], a[href="/recommended-by"], a[href="/about"], a[href="/contact"]').forEach(function (a) {
       if (!a.closest("main")) hide(a.parentElement && a.parentElement.tagName === "LI" ? a.parentElement : a);
     });
     document.querySelectorAll("header ~ * a, header ~ * button, [role=menu] a, [role=menu] button").forEach(function (b) {

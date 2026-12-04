@@ -2047,6 +2047,99 @@ async def admin_tour_texts(request):
     return ok({"texts": _tour_texts()})
 
 
+MSG_CATEGORIES = {"bug": "Fel på sidan", "idea": "Idé eller önskemål", "question": "Fråga", "other": "Annat"}
+
+
+def _msg_json(r, admin=False):
+    d = {"id": r["id"], "category": r["category"], "category_label": MSG_CATEGORIES.get(r["category"], "Annat"),
+         "body": r["body"], "created_at": r["created_at"], "reply": r["reply"], "replied_at": r["replied_at"],
+         "read": bool(r["read_at"])}
+    if admin:
+        d["username"] = r["username"]
+        d["user_id"] = r["user_id"]
+    else:
+        d["reply_new"] = bool(r["reply"]) and not r["reply_seen"]
+    return d
+
+
+@route("/api/local/messages", methods=("GET", "POST"))
+async def local_messages(request):
+    """Kontaktformuläret: skicka ett meddelande till admin / se sina egna meddelanden och svar."""
+    u, e = require_user(request)
+    if e:
+        return e
+    conn = db.connect()
+    if request.method == "POST":
+        b = await body_json(request)
+        body = str(b.get("body") or "").strip()
+        cat = b.get("category") if b.get("category") in MSG_CATEGORIES else "other"
+        if len(body) < 3:
+            return err("Skriv ett meddelande.", 400)
+        if len(body) > 2000:
+            return err("Meddelandet får vara högst 2000 tecken.", 400)
+        n = conn.execute("SELECT COUNT(*) FROM messages WHERE user_id=? AND created_at>?",
+                         (u["id"], int(time.time()) - 86400)).fetchone()[0]
+        if n >= 10:
+            return err("Du har skickat många meddelanden i dag. Försök igen i morgon.", 429)
+        conn.execute("INSERT INTO messages(user_id,username,category,body,created_at) VALUES(?,?,?,?,?)",
+                     (u["id"], u["username"], cat, body, int(time.time())))
+        conn.commit()
+        log.info("Nytt meddelande från %s (%s)", u["username"], cat)
+    rows = conn.execute("SELECT * FROM messages WHERE user_id=? ORDER BY created_at DESC LIMIT 50", (u["id"],)).fetchall()
+    out = [_msg_json(r) for r in rows]
+    if request.method == "GET" and request.query_params.get("seen") == "1":
+        conn.execute("UPDATE messages SET reply_seen=1 WHERE user_id=? AND reply IS NOT NULL", (u["id"],))
+        conn.commit()
+    return ok({"messages": out, "categories": MSG_CATEGORIES})
+
+
+@route("/api/local/messages/unread", methods=("GET",))
+async def local_messages_unread(request):
+    """Antal nya: svar till användaren, och för admin olästa meddelanden."""
+    u, e = require_user(request)
+    if e:
+        return e
+    conn = db.connect()
+    replies = conn.execute("SELECT COUNT(*) FROM messages WHERE user_id=? AND reply IS NOT NULL AND reply_seen=0",
+                           (u["id"],)).fetchone()[0]
+    inbox = conn.execute("SELECT COUNT(*) FROM messages WHERE read_at IS NULL").fetchone()[0] if u["is_admin"] else 0
+    return ok({"replies": replies, "inbox": inbox})
+
+
+@route("/api/local/admin/messages", methods=("GET",))
+async def admin_messages(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    rows = db.connect().execute("SELECT * FROM messages ORDER BY (read_at IS NOT NULL), created_at DESC LIMIT 300").fetchall()
+    return ok({"messages": [_msg_json(r, True) for r in rows], "categories": MSG_CATEGORIES})
+
+
+@route("/api/local/admin/messages/{mid:int}", methods=("POST", "DELETE"))
+async def admin_message_update(request):
+    """Admin: markera läst/oläst, svara, eller ta bort ett meddelande."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    mid = request.path_params["mid"]
+    conn = db.connect()
+    if not conn.execute("SELECT 1 FROM messages WHERE id=?", (mid,)).fetchone():
+        return err("Meddelandet finns inte.", 404)
+    if request.method == "DELETE":
+        conn.execute("DELETE FROM messages WHERE id=?", (mid,))
+    else:
+        b = await body_json(request)
+        if "read" in b:
+            conn.execute("UPDATE messages SET read_at=? WHERE id=?", (int(time.time()) if b["read"] else None, mid))
+        if "reply" in b:
+            rep = str(b.get("reply") or "").strip()[:2000]
+            conn.execute("UPDATE messages SET reply=?, replied_at=?, reply_seen=0, read_at=COALESCE(read_at, ?) WHERE id=?",
+                         (rep or None, int(time.time()) if rep else None, int(time.time()), mid))
+    conn.commit()
+    rows = conn.execute("SELECT * FROM messages ORDER BY (read_at IS NOT NULL), created_at DESC LIMIT 300").fetchall()
+    return ok({"messages": [_msg_json(r, True) for r in rows]})
+
+
 @route("/api/local/admin/import/search", methods=("GET",))
 async def admin_import_search(request):
     """Admin: sök filmer/serier i TMDB för import (namn, TMDB-länk, TMDB-id eller IMDb-id)."""

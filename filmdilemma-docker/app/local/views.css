@@ -367,3 +367,35 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .imp-new{background:#f5c400;border-color:#f5c400;color:#111}
 .fd-local-root .imp-open{color:#f5c400;font-size:13px}
 @media (max-width:560px){.fd-local-root .imp-item{flex-wrap:wrap}.fd-local-root .imp-act{flex-direction:row;align-items:center;width:100%;justify-content:flex-end}}
+
+/* Kontakt och Meddelanden */
+.fd-local-root .msg-form{display:flex;flex-direction:column;gap:10px;margin-bottom:22px}
+.fd-local-root .msg-cats{display:flex;flex-wrap:wrap;gap:6px}
+.fd-local-root .msg-catopt{display:flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid #3a3a45;border-radius:999px;cursor:pointer;font-size:13.5px}
+.fd-local-root .msg-catopt input{accent-color:#f5c400;margin:0}
+.fd-local-root .msg-catopt:has(input:checked){border-color:#f5c400;color:#f5c400}
+.fd-local-root .msg-form textarea,.fd-local-root .msg-replyform textarea{width:100%;box-sizing:border-box;font:inherit;font-size:15px;padding:10px 12px;border-radius:10px;border:1px solid #3a3a45;background:#16161b;color:#ececf1;resize:vertical}
+.fd-local-root .msg-form textarea:focus,.fd-local-root .msg-replyform textarea:focus{outline:none;border-color:#f5c400}
+.fd-local-root .msg-foot{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.fd-local-root .msg-send{background:#f5c400;border-color:#f5c400;color:#111}
+.fd-local-root .msg-list{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.fd-local-root .msg-card{border:1px solid #33333d;border-radius:12px;padding:12px 14px;background:rgba(255,255,255,.02)}
+.fd-local-root .msg-card.msg-unread{border-color:#f5c400}
+.fd-local-root .msg-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.fd-local-root .msg-time{color:#9a9aa5;margin-left:auto}
+.fd-local-root .msg-cat{padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;background:#2a2a31;color:#ddd}
+.fd-local-root .msg-cat-bug{background:rgba(255,99,99,.15);color:#ff8a8a}
+.fd-local-root .msg-cat-idea{background:rgba(245,196,0,.15);color:#f5c400}
+.fd-local-root .msg-cat-question{background:rgba(78,162,255,.15);color:#7db8ff}
+.fd-local-root .msg-new{padding:2px 8px;border-radius:999px;background:#f5c400;color:#111;font-size:11px;font-weight:800}
+.fd-local-root .msg-body{margin:8px 0 0;white-space:pre-wrap;line-height:1.5}
+.fd-local-root .msg-reply{margin-top:10px;padding:10px 12px;border-left:3px solid #f5c400;background:#1d1d23;border-radius:0 8px 8px 0}
+.fd-local-root .msg-reply p{margin:4px 0 0;white-space:pre-wrap;line-height:1.5}
+.fd-local-root .msg-reply-h{font-size:12px;color:#f5c400;font-weight:700}
+.fd-local-root .msg-wait{margin:8px 0 0}
+.fd-local-root .msg-act{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.fd-local-root .msg-del{color:#ff8a8a}
+.fd-local-root .msg-replyform{margin-top:10px}
+.fd-local-root .msg-filter{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.fd-local-root .msg-filter .chip{padding:6px 12px;border-radius:999px;border:1px solid #3a3a45;background:transparent;color:#ececf1;font:inherit;font-size:13px;cursor:pointer}
+.fd-local-root .msg-filter .chip.on{background:#f5c400;border-color:#f5c400;color:#111}

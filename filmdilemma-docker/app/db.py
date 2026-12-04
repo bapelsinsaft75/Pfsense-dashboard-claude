@@ -142,6 +142,19 @@ CREATE TABLE IF NOT EXISTS plex_library (
     year INTEGER,
     added_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS messages (     -- kontaktformuläret: meddelanden från användare till admin
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    username TEXT,
+    category TEXT,
+    body TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    read_at INTEGER,
+    reply TEXT,
+    replied_at INTEGER,
+    reply_seen INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS messages_user ON messages(user_id);
 CREATE TABLE IF NOT EXISTS plex_links (   -- admin har kopplat en Plex-titel till en titel på sidan för hand
     rating_key TEXT PRIMARY KEY,
     tmdb_id INTEGER NOT NULL,
