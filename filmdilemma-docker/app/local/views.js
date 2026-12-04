@@ -256,14 +256,31 @@
     function kindWord(t, n) { return t === "show" ? (n === 1 ? "serie" : "serier") : (n === 1 ? "film" : "filmer"); }
     function base() { return "/plex/" + encodeURIComponent(key); }
 
+    // Två nivåer: Filmer / Serier överst, sedan bara den valda sortens bibliotek
+    var group = el("div", "plib-group");
+    chips.parentNode.insertBefore(group, chips);
     function renderChips(sections) {
-      chips.innerHTML = "";
-      var all = el("a", "plib-chip" + (key ? "" : " on"), "Alla bibliotek"); all.href = "/plex";
-      if (!key) all.setAttribute("aria-current", "page");
-      chips.appendChild(all);
-      sections.forEach(function (s) {
+      group.innerHTML = ""; chips.innerHTML = "";
+      var cur = sections.filter(function (s) { return s.key === key; })[0];
+      var curType = cur ? cur.type : null;
+      var tail = sub && sub !== "senaste" ? "/" + sub : "";
+      var big = el("nav", "plib-big"); big.setAttribute("aria-label", "Filmer eller serier");
+      [["movie", "Filmer"], ["show", "Serier"]].forEach(function (t) {
+        var of = sections.filter(function (s) { return s.type === t[0]; });
+        if (!of.length) return;
+        var a = el("a", t[0] === curType ? "on" : null);
+        a.href = "/plex/" + encodeURIComponent((t[0] === curType ? cur : of[0]).key) + (t[0] === curType ? "" : tail);
+        a.appendChild(document.createTextNode(t[1]));
+        a.appendChild(el("em", null, of.length + (of.length === 1 ? " bibliotek" : " bibliotek")));
+        if (t[0] === curType) a.setAttribute("aria-current", "true");
+        big.appendChild(a);
+      });
+      group.appendChild(big);
+      if (key) { var all = el("a", "plib-all", "Alla bibliotek"); all.href = "/plex"; group.appendChild(all); }
+      chips.hidden = !curType;
+      sections.filter(function (s) { return s.type === curType; }).forEach(function (s) {
         var a = el("a", "plib-chip" + (s.key === key ? " on" : ""));
-        a.href = "/plex/" + encodeURIComponent(s.key) + (sub && sub !== "senaste" ? "/" + sub : "");
+        a.href = "/plex/" + encodeURIComponent(s.key) + tail;
         a.appendChild(document.createTextNode(s.title));
         a.appendChild(el("em", null, String(s.count || 0)));
         if (s.key === key) a.setAttribute("aria-current", "page");
@@ -282,15 +299,20 @@
       content.innerHTML = "";
       lead.textContent = sections.length ? "Välj ett bibliotek."
         : "Inga bibliotek hittades. Biblioteken synkas en stund efter inloggningen – ladda om sidan om en minut.";
-      var libs = el("div", "libcards");
-      sections.forEach(function (s) {
-        var a = el("a", "libcard");
-        a.href = "/plex/" + encodeURIComponent(s.key);
-        a.appendChild(el("span", "libname", s.title));
-        a.appendChild(el("span", "small", (s.count || 0) + " " + kindWord(s.type, s.count)));
-        libs.appendChild(a);
+      [["movie", "Filmer"], ["show", "Serier"]].forEach(function (t) {
+        var of = sections.filter(function (s) { return s.type === t[0]; });
+        if (!of.length) return;
+        content.appendChild(el("h2", "plib-h", t[1]));
+        var libs = el("div", "libcards");
+        of.forEach(function (s) {
+          var a = el("a", "libcard");
+          a.href = "/plex/" + encodeURIComponent(s.key);
+          a.appendChild(el("span", "libname", s.title));
+          a.appendChild(el("span", "small", (s.count || 0) + " " + kindWord(s.type, s.count)));
+          libs.appendChild(a);
+        });
+        content.appendChild(libs);
       });
-      content.appendChild(libs);
     }
 
     var timer = null;

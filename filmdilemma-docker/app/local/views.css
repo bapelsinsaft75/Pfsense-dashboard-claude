@@ -317,3 +317,16 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .pgenre-n{font-size:12px;opacity:.9}
 @media (max-width:900px){.fd-local-root .pgenres{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:560px){.fd-local-root .pgenres{grid-template-columns:repeat(2,1fr);gap:10px}.fd-local-root .prow-list{grid-auto-columns:118px;gap:10px}.fd-local-root .prow-arrow{display:none}.fd-local-root .plib-seg{display:flex}.fd-local-root .plib-seg a{flex:1;text-align:center;padding:7px 8px}}
+
+/* Plex: Filmer / Serier överst, sedan den valda sortens bibliotek */
+.fd-local-root .plib-group{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:4px 0 10px}
+.fd-local-root .plib-big{display:inline-flex;gap:5px;padding:5px;border-radius:12px;background:var(--surface-2)}
+.fd-local-root .plib-big a{padding:9px 26px;border-radius:9px;font-weight:700;font-size:16px;color:var(--text-2,#a6a6b0);text-decoration:none}
+.fd-local-root .plib-big a:hover{color:var(--text)}
+.fd-local-root .plib-big a em{font-style:normal;font-weight:500;font-size:12px;margin-left:6px;opacity:.75}
+.fd-local-root .plib-big a.on{background:var(--accent);color:var(--accent-ink)}
+.fd-local-root .plib-all{font-size:14px;color:var(--text-2,#a6a6b0)}
+.fd-local-root .plib-chips[hidden]{display:none}
+.fd-local-root .plib-chip.on{background:rgba(245,196,0,.14);border-color:var(--accent);color:var(--accent)}
+.fd-local-root .plib-h{margin:18px 0 10px;font-size:20px}
+@media (max-width:560px){.fd-local-root .plib-big{display:flex;width:100%}.fd-local-root .plib-big a{flex:1;text-align:center;padding:9px 6px}}
