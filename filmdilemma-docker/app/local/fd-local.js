@@ -851,7 +851,7 @@
   }
 
   // Originalets adminmeny och annat som inte används här (vissa val kraschar sidan) – tas bort helt
-  var USER_MENU_HIDE = /^(play & community|admin|tips:\s*(on|off)|sounds:\s*(on|off)|video tour|enable superuser stuff|disable superuser stuff|import movie|db diagnostics|users|widget stats|app downloads|feedback inbox|server cheatsheet|.+'s notes)$/i;
+  var USER_MENU_HIDE = /^(about|play & community|admin|tips:\s*(on|off)|sounds:\s*(on|off)|video tour|enable superuser stuff|disable superuser stuff|import movie|db diagnostics|users|widget stats|app downloads|feedback inbox|server cheatsheet|.+'s notes)$/i;
   function patchUserMenu() {
     var profile = null;
     document.querySelectorAll('a[href="/profile"]').forEach(function (a) {
@@ -876,9 +876,9 @@
       last = addMenuItem(profile, last, "fd-menu-themes", "/teman", "Teman", THEME_ICON);
       last = addMenuItem(profile, last, "fd-menu-import", "/importera", "Importera titel", IMPORT_ICON);
     }
-    [["fd-menu-app", "/app", "Get the app"], ["fd-menu-about", "/about", "About"], ["fd-menu-contact", "/contact", "Contact"]].forEach(function (d) {
+    [["fd-menu-app", "/app", "Get the app"], ["fd-menu-contact", "/contact", "Contact"]].forEach(function (d) {
       if (document.getElementById(d[0])) { last = document.getElementById(d[0]); return; }
-      last = addMenuItem(profile, last, d[0], d[1], d[2], d[0] === "fd-menu-about" ? GUIDE_ICON : PLAY_ICON);
+      last = addMenuItem(profile, last, d[0], d[1], d[2], PLAY_ICON);
       last.classList.add("fd-mob-only");
     });
     // Själva menyrutan: närmaste förälder som är absolut/fast placerad
@@ -920,7 +920,7 @@
 
   /* Länkar till Discover/Famous Fans/Coffee var de än dyker upp (t.ex. i "More"-menyn) */
   function hideExtraLinks() {
-    document.querySelectorAll('a[href="/discover"], a[href="/famous-fans"], a[href="/recommended-by"]').forEach(function (a) {
+    document.querySelectorAll('a[href="/discover"], a[href="/famous-fans"], a[href="/recommended-by"], a[href="/about"]').forEach(function (a) {
       if (!a.closest("main")) hide(a.parentElement && a.parentElement.tagName === "LI" ? a.parentElement : a);
     });
     document.querySelectorAll("header ~ * a, header ~ * button, [role=menu] a, [role=menu] button").forEach(function (b) {
