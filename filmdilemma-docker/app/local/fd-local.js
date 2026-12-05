@@ -746,7 +746,7 @@
   function alertText(a) {
     var who = a.username || a.ident || "Okänt konto";
     var from = (a.ip ? " från " + a.ip : "") + (a.device ? " (" + a.device + ")" : "");
-    if (a.kind === "new_ip") return ["🌍", "Ny IP-adress", "<b>" + escH(who) + "</b> loggade in" + escH(from) + (a.detail ? " " + escH(a.detail) : "") + "."];
+    if (a.kind === "new_ip") return ["🌍", "Inloggning från nytt nät", "<b>" + escH(who) + "</b> loggade in utifrån" + escH(from) + (a.detail ? " " + escH(a.detail) : "") + "."];
     if (a.kind === "locked") return ["🔒", "Konto spärrat", "<b>" + escH(who) + "</b> " + escH(a.detail || "spärrades efter för många felaktiga lösenord") + escH(from ? " – senaste försöket" + from : "") + "."];
     if (a.kind === "blocked_attempt") return ["⛔", "Blockerat konto", "<b>" + escH(who) + "</b> är blockerad men försökte logga in" + escH(from) + (a.detail ? " " + escH(a.detail) : "") + "."];
     return ["⚠️", "Varning", escH(who + from)];

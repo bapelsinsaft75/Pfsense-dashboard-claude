@@ -1663,9 +1663,9 @@
 
     // Säkerhetsvarningar (samma som visas som banners) – historik
     var vh = el("div", "req-head"); vh.id = "varningar"; vh.appendChild(el("h2", "adm-h2", "Säkerhetsvarningar")); root.appendChild(vh);
-    root.appendChild(el("p", "small", "Inloggning från en ny IP-adress, konton som spärrats efter för många felaktiga lösenord och blockerade konton som försökt logga in. Nya varningar visas som banners för alla administratörer tills någon trycker OK. Sparas i 90 dagar."));
+    root.appendChild(el("p", "small", "Inloggning utifrån från ett helt nytt nät (inte hemifrån eller via VPN), konton som spärrats efter för många felaktiga lösenord och blockerade konton som försökt logga in. Nya varningar visas som banners för alla administratörer tills någon trycker OK. Sparas i 90 dagar."));
     var alBox = el("div", "adm-alerts"); root.appendChild(alBox);
-    var AL = { new_ip: ["🌍", "Ny IP-adress"], locked: ["🔒", "Konto spärrat"], blocked_attempt: ["⛔", "Blockerat konto försökte logga in"] };
+    var AL = { new_ip: ["🌍", "Inloggning utifrån från nytt nät"], locked: ["🔒", "Konto spärrat"], blocked_attempt: ["⛔", "Blockerat konto försökte logga in"] };
     async function loadAlerts() {
       try {
         var d = await api("/api/local/admin/alerts?all=1");

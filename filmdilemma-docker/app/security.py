@@ -1,8 +1,9 @@
 """Inloggningsskydd: spärr per konto, inloggningslogg och lösenordsregler."""
+import ipaddress
 import re
 import time
 
-from . import db
+from . import config, db
 
 MAX_FAILS = 5                 # felaktiga försök innan kontot spärras
 BASE_LOCK = 15 * 60           # första spärren: 15 min, sedan dubbelt så lång varje gång (högst 24 h)
@@ -78,9 +79,7 @@ def log_event(request, method, ok, user_id=None, ident=None, reason=None):
     conn = db.connect()
     if ok and user_id and ip:
         # Ny IP-adress för ett konto som loggat in förut (inom loggens 90 dagar) → varning till admin
-        seen_before = conn.execute("SELECT 1 FROM login_events WHERE user_id=? AND ok=1 LIMIT 1", (user_id,)).fetchone()
-        same_ip = conn.execute("SELECT 1 FROM login_events WHERE user_id=? AND ok=1 AND ip=? LIMIT 1", (user_id, ip)).fetchone()
-        if seen_before and not same_ip:
+        if not is_home_ip(ip) and new_network(conn, user_id, ip):
             add_alert("new_ip", user_id=user_id, ident=ident, ip=ip, device=device(ua),
                       detail="via Plex" if method == "plex" else "med e-post och lösenord")
     conn.execute("INSERT INTO login_events (at, user_id, ident, method, ok, reason, ip, user_agent) VALUES (?,?,?,?,?,?,?,?)",
@@ -90,6 +89,52 @@ def log_event(request, method, ok, user_id=None, ident=None, reason=None):
 
 
 # ---------- Varningar till admin (banners) ----------
+
+_PRIVATE = "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,127.0.0.0/8,::1/128,fc00::/7"
+_home_nets = None
+
+
+def is_home_ip(ip):
+    """Hemifrån = ADMIN_NETWORKS (hemnät och VPN). Med ADMIN_NETWORKS=any räknas privata nät som hemma."""
+    global _home_nets
+    if _home_nets is None:
+        raw = config.ADMIN_NETWORKS.strip().lower()
+        if raw in ("any", "*", "all"):
+            raw = _PRIVATE
+        _home_nets = []
+        for part in raw.split(","):
+            try:
+                _home_nets.append(ipaddress.ip_network(part.strip(), strict=False))
+            except ValueError:
+                pass
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a in n for n in _home_nets)
+
+
+def _net(ip):
+    """Nätet en adress hör till: IPv4 /16, IPv6 /48 (mobiloperatörer byter adress inom sådana block)."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    return ipaddress.ip_network(f"{a}/{16 if a.version == 4 else 48}", strict=False)
+
+
+def new_network(conn, user_id, ip):
+    """Sant om kontot loggat in förut (utifrån) men aldrig från det här nätet. Första inloggningen utifrån räknas också."""
+    net = _net(ip)
+    if net is None:
+        return False
+    for r in conn.execute("SELECT DISTINCT ip FROM login_events WHERE user_id=? AND ok=1 AND ip IS NOT NULL", (user_id,)):
+        try:
+            if ipaddress.ip_address(r["ip"]) in net:
+                return False
+        except ValueError:
+            continue
+    return True
 
 def add_alert(kind, user_id=None, ident=None, ip=None, device=None, detail=None, request=None, dedupe=0):
     """Sparar en varning. dedupe = sekunder: hoppa över om samma sorts varning för samma konto redan finns så nyligen."""
