@@ -1401,34 +1401,82 @@
     root.appendChild(msg);
 
     var listHead = el("h2", "adm-h2", "Konton");
-    var pickWrap = el("label", "adm-pick");
+    var pickWrap = el("div", "adm-pick");
     pickWrap.appendChild(el("span", "small", "Välj ett konto för att se och ändra behörigheter"));
-    var pickSel = el("select", "adm-pick-sel"); pickSel.setAttribute("aria-label", "Välj konto");
-    pickWrap.appendChild(pickSel);
+    var pickBtn = el("button", "adm-pick-btn"); pickBtn.type = "button";
+    pickBtn.setAttribute("aria-haspopup", "listbox"); pickBtn.setAttribute("aria-expanded", "false");
+    var pickMenu = el("div", "adm-pick-menu"); pickMenu.hidden = true;
+    var pickQ = el("input", "adm-pick-q"); pickQ.type = "search"; pickQ.placeholder = "Sök namn eller e-post…"; pickQ.autocomplete = "off";
+    var pickOpts = el("div", "adm-pick-opts"); pickOpts.setAttribute("role", "listbox");
+    pickMenu.appendChild(pickQ); pickMenu.appendChild(pickOpts);
+    pickWrap.appendChild(pickBtn); pickWrap.appendChild(pickMenu);
     var list = el("ul", "adm-list");
     root.appendChild(listHead); root.appendChild(pickWrap); root.appendChild(list);
-    var selUid = "";
+    var selUid = "", pickUsers = [];
     try { selUid = sessionStorage.getItem("fd_adm_uid") || ""; } catch (e) {}
     function showSel() {
       try { sessionStorage.setItem("fd_adm_uid", selUid); } catch (e) {}
       Array.prototype.forEach.call(list.children, function (li) { li.hidden = li.getAttribute("data-uid") !== selUid; });
+      paintPickBtn();
     }
-    pickSel.addEventListener("change", function () { selUid = pickSel.value; showSel(); });
+    function userTags(u) {
+      var t = [[u.type === "local" ? "E-post" : "Plex", u.type === "local" ? "is-mail" : "is-plex"]];
+      if (u.is_admin) t.push(["Admin", "is-admin"]);
+      if (u.blocked) t.push(["Blockerad", "is-off"]);
+      else if (u.locked_until) t.push(["Spärrad", "is-off"]);
+      else if (u.disabled) t.push([u.type === "local" ? "Avstängd" : "Ingen åtkomst", "is-off"]);
+      if (u.id === data.me) t.push(["Du", "is-admin"]);
+      return t;
+    }
+    function warn(u) { return !!(u.blocked || u.locked_until); }
+    function paintPickBtn() {
+      pickBtn.innerHTML = "";
+      var u = pickUsers.filter(function (x) { return String(x.id) === selUid; })[0];
+      var lab = el("span", "adm-pick-cur");
+      if (u) {
+        lab.appendChild(el("strong", null, (warn(u) ? "⚠ " : "") + u.name));
+        if (u.email) lab.appendChild(el("span", "adm-pick-mail", " · " + u.email));
+      } else lab.appendChild(el("span", "adm-pick-ph", "— Välj användare (" + pickUsers.length + ") —"));
+      pickBtn.appendChild(lab);
+      pickBtn.appendChild(el("span", "adm-pick-car", pickMenu.hidden ? "⌄" : "⌃"));
+    }
+    function renderOpts() {
+      var q = pickQ.value.trim().toLowerCase();
+      pickOpts.innerHTML = "";
+      var hits = pickUsers.filter(function (u) { return !q || String(u.name).toLowerCase().indexOf(q) >= 0 || String(u.email || "").toLowerCase().indexOf(q) >= 0; });
+      if (!hits.length) { pickOpts.appendChild(el("div", "adm-pick-none small", "Inga konton matchar.")); return; }
+      hits.forEach(function (u) {
+        var o = el("button", "adm-pick-opt" + (String(u.id) === selUid ? " is-on" : "")); o.type = "button";
+        o.setAttribute("role", "option"); o.setAttribute("aria-selected", String(u.id) === selUid ? "true" : "false");
+        var l1 = el("div", "adm-pick-l1");
+        l1.appendChild(el("strong", null, (warn(u) ? "⚠ " : "") + u.name));
+        userTags(u).forEach(function (t) { l1.appendChild(el("span", "adm-tag " + t[1], t[0])); });
+        o.appendChild(l1);
+        o.appendChild(el("div", "adm-pick-mail", u.email || "Ingen e-postadress"));
+        o.addEventListener("click", function () { selUid = String(u.id); closePick(); showSel(); });
+        pickOpts.appendChild(o);
+      });
+    }
+    function openPick() { pickMenu.hidden = false; pickBtn.setAttribute("aria-expanded", "true"); pickBtn.classList.add("is-open"); pickQ.value = ""; renderOpts(); paintPickBtn();
+      if (window.matchMedia("(hover: hover)").matches) pickQ.focus();
+      setTimeout(function () { try { pickMenu.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {} }, 30); }
+    function closePick() { pickMenu.hidden = true; pickBtn.setAttribute("aria-expanded", "false"); pickBtn.classList.remove("is-open"); paintPickBtn(); }
+    pickBtn.addEventListener("click", function () { if (pickMenu.hidden) openPick(); else closePick(); });
+    pickQ.addEventListener("input", renderOpts);
+    pickQ.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { closePick(); pickBtn.focus(); }
+      if (e.key === "Enter") { e.preventDefault(); var f = pickOpts.querySelector(".adm-pick-opt"); if (f) f.click(); }
+    });
+    document.addEventListener("click", function (e) {
+      if (pickMenu.hidden || !pickWrap.isConnected) return;
+      var path = e.composedPath ? e.composedPath() : [e.target];
+      if (path.indexOf(pickWrap) < 0) closePick();
+    });
     function fillPicker(users) {
       if (selUid && !users.some(function (u) { return String(u.id) === selUid; })) selUid = "";
-      pickSel.innerHTML = "";
-      var o0 = el("option", null, "— Välj användare (" + users.length + ") —"); o0.value = ""; pickSel.appendChild(o0);
-      users.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), "sv"); }).forEach(function (u) {
-        var f = [u.type === "local" ? "E-post" : "Plex"];
-        if (u.is_admin) f.push("admin");
-        if (u.blocked) f.push("blockerad");
-        else if (u.locked_until) f.push("spärrad");
-        else if (u.disabled) f.push(u.type === "local" ? "avstängd" : "ingen åtkomst");
-        if (u.id === data.me) f.push("du");
-        var o = el("option", null, (u.blocked || u.locked_until ? "⚠ " : "") + u.name + " · " + f.join(", "));
-        o.value = String(u.id); pickSel.appendChild(o);
-      });
-      pickSel.value = selUid;
+      pickUsers = users.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), "sv"); });
+      if (!pickMenu.hidden) renderOpts();
+      paintPickBtn();
     }
 
     form.addEventListener("submit", async function (e) {
