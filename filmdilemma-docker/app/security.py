@@ -152,6 +152,16 @@ def add_alert(kind, user_id=None, ident=None, ip=None, device=None, detail=None,
         name = r["username"] if r else None
     conn.execute("INSERT INTO admin_alerts (at, kind, user_id, username, ident, ip, device, detail) VALUES (?,?,?,?,?,?,?,?)",
                  (now, kind, user_id, name, (ident or "")[:200] or None, ip, device, detail))
+    # Push-notis till admins enheter
+    who = name or ident or "Okänt konto"
+    frm = (f" från {ip}" if ip else "") + (f" ({device})" if device else "")
+    title, text = {
+        "new_ip": ("Inloggning från nytt nät", f"{who} loggade in utifrån{frm}" + (f" {detail}" if detail else "") + "."),
+        "locked": ("Konto spärrat", f"{who} {detail or 'spärrades efter för många felaktiga lösenord'}{frm}."),
+        "blocked_attempt": ("Blockerat konto", f"{who} är blockerad men försökte logga in{frm}."),
+    }.get(kind, ("Varning", who + frm))
+    from . import webpush
+    webpush.notify_admins_bg("Filmkväll: " + title, text, "/anvandare#varningar", f"fk-{kind}-{user_id or ident or ''}")
     conn.execute("DELETE FROM admin_alerts WHERE at < ?", (now - KEEP_EVENTS_DAYS * 86400,))
     conn.commit()
 

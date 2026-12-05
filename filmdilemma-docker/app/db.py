@@ -156,6 +156,15 @@ CREATE TABLE IF NOT EXISTS admin_alerts (   -- varningar som visas som banners f
     dismissed_by INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_admin_alerts_open ON admin_alerts (dismissed_at, at);
+CREATE TABLE IF NOT EXISTS push_subs (      -- admins enheter som får push-notiser vid varningar
+    endpoint TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT,
+    created_at INTEGER,
+    last_ok INTEGER
+);
 CREATE TABLE IF NOT EXISTS messages (     -- kontaktformuläret: meddelanden från användare till admin
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,

@@ -1664,6 +1664,77 @@
     // Säkerhetsvarningar (samma som visas som banners) – historik
     var vh = el("div", "req-head"); vh.id = "varningar"; vh.appendChild(el("h2", "adm-h2", "Säkerhetsvarningar")); root.appendChild(vh);
     root.appendChild(el("p", "small", "Inloggning utifrån från ett helt nytt nät (inte hemifrån eller via VPN), konton som spärrats efter för många felaktiga lösenord och blockerade konton som försökt logga in. Nya varningar visas som banners för alla administratörer tills någon trycker OK. Sparas i 90 dagar."));
+    // Push-notiser vid varningar (per enhet)
+    var pCard = el("div", "adm-card push-card");
+    pCard.appendChild(el("h3", null, "🔔 Push-notiser vid varningar"));
+    var pTxt = el("p", "small"); pCard.appendChild(pTxt);
+    var pBtns = el("div", "adm-acts"); pCard.appendChild(pBtns);
+    var pMsg = el("p", "msg"); pMsg.setAttribute("role", "status"); pCard.appendChild(pMsg);
+    var pDev = el("div", "push-devs"); pCard.appendChild(pDev);
+    root.appendChild(pCard);
+    function b64ToBytes(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); s += "===".slice((s.length + 3) % 4); var r = atob(s), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+    var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    var standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+    async function pushSetup() {
+      pBtns.innerHTML = ""; pDev.innerHTML = "";
+      var info;
+      try { info = await api("/api/local/admin/push"); } catch (e) { pTxt.textContent = e.message; return; }
+      var supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+      var sub = null, reg = null;
+      if (supported) {
+        try { reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" }); await navigator.serviceWorker.ready; sub = await reg.pushManager.getSubscription(); } catch (e) { supported = false; }
+      }
+      var onHere = !!(sub && info.devices.some(function (d) { return d.endpoint === sub.endpoint; }));
+      if (!supported) {
+        pTxt.textContent = isIOS && !standalone
+          ? "På iPhone och iPad fungerar push bara när Filmkväll ligger på hemskärmen: tryck Dela (rutan med pilen) → Lägg till på hemskärmen, öppna Filmkväll från ikonen och slå på notiserna här."
+          : "Den här webbläsaren kan inte ta emot push-notiser.";
+      } else if (Notification.permission === "denied") {
+        pTxt.textContent = "Notiser är blockerade för Filmkväll i webbläsarens eller telefonens inställningar. Tillåt dem där och ladda om sidan.";
+      } else {
+        pTxt.textContent = onHere ? "Den här enheten får en notis direkt när en ny säkerhetsvarning kommer – även när sidan är stängd."
+          : "Få en notis på den här enheten direkt när någon loggar in från ett nytt nät, ett konto spärras eller ett blockerat konto försöker logga in.";
+        var tg = el("button", "btn small-btn" + (onHere ? "" : " primary"), onHere ? "Stäng av på den här enheten" : "Slå på på den här enheten"); tg.type = "button";
+        tg.addEventListener("click", async function () {
+          tg.disabled = true; pMsg.className = "msg"; pMsg.textContent = "";
+          try {
+            if (onHere) {
+              await api("/api/local/admin/push/subscribe", json("DELETE", { endpoint: sub.endpoint }));
+              await sub.unsubscribe();
+            } else {
+              if (await Notification.requestPermission() !== "granted") throw new Error("Notiser tilläts inte.");
+              if (sub) await sub.unsubscribe();
+              sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.public_key) });
+              await api("/api/local/admin/push/subscribe", json("POST", sub.toJSON()));
+              pMsg.textContent = "Klart! Tryck Skicka testnotis för att prova.";
+            }
+          } catch (e) { pMsg.className = "msg error"; pMsg.textContent = e.message || String(e); }
+          pushSetup();
+        });
+        pBtns.appendChild(tg);
+      }
+      if (info.devices.length) {
+        var tb = el("button", "btn small-btn", "Skicka testnotis"); tb.type = "button";
+        tb.addEventListener("click", async function () {
+          tb.disabled = true;
+          try { var d = await api("/api/local/admin/push/test", json("POST", {}));
+                pMsg.className = "msg"; pMsg.textContent = d.sent ? "Testnotis skickad till " + d.sent + (d.sent === 1 ? " enhet." : " enheter.") : "Ingen enhet tog emot notisen."; }
+          catch (e) { pMsg.className = "msg error"; pMsg.textContent = e.message; }
+          tb.disabled = false;
+        });
+        pBtns.appendChild(tb);
+        pDev.appendChild(el("span", "small", "Dina enheter med notiser:"));
+        info.devices.forEach(function (d) {
+          var row = el("div", "push-dev");
+          row.appendChild(el("span", null, d.device + (sub && d.endpoint === sub.endpoint ? " (den här)" : "") + " · sedan " + fmtTs(d.created_at)));
+          var rm = el("button", "btn small-btn", "Ta bort"); rm.type = "button";
+          rm.addEventListener("click", async function () { await api("/api/local/admin/push/subscribe", json("DELETE", { endpoint: d.endpoint })); pushSetup(); });
+          row.appendChild(rm); pDev.appendChild(row);
+        });
+      }
+    }
+    pushSetup();
+
     var alBox = el("div", "adm-alerts"); root.appendChild(alBox);
     var AL = { new_ip: ["🌍", "Inloggning utifrån från nytt nät"], locked: ["🔒", "Konto spärrat"], blocked_attempt: ["⛔", "Blockerat konto försökte logga in"] };
     async function loadAlerts() {

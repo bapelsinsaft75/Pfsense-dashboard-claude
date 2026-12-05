@@ -23,6 +23,7 @@ from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, Plain
 from starlette.middleware import Middleware
 from starlette.routing import Route
 
+from . import webpush
 from . import accounts, arr, auth, config, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
@@ -837,6 +838,64 @@ async def admin_alerts_dismiss(request):
                      (now, u["id"], int(b.get("id") or 0)))
     conn.commit()
     return ok({"alerts": security.alerts()})
+
+
+@route("/sw.js", methods=("GET",))
+async def service_worker(request):
+    """Service worker för push-notiser (ligger i roten så att den gäller hela sidan; fångar inga sidanrop)."""
+    return FileResponse(os.path.join(LOCAL, "sw.js"), media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@route("/api/local/admin/push", methods=("GET",))
+async def admin_push_info(request):
+    """VAPID-nyckeln och vilka enheter som får push (för admin)."""
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    rows = db.connect().execute("SELECT endpoint, user_agent, created_at, last_ok FROM push_subs WHERE user_id=? ORDER BY created_at",
+                                (u["id"],)).fetchall()
+    return ok({"public_key": webpush.public_key(),
+               "devices": [{"endpoint": r["endpoint"], "device": security.device(r["user_agent"]),
+                            "created_at": r["created_at"], "last_ok": r["last_ok"]} for r in rows]})
+
+
+@route("/api/local/admin/push/subscribe", methods=("POST", "DELETE"))
+async def admin_push_subscribe(request):
+    """Slå på (POST {endpoint, keys:{p256dh, auth}}) eller av (DELETE {endpoint}) push på en enhet."""
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    b = await body_json(request)
+    ep = str(b.get("endpoint") or "")
+    if not ep.startswith("https://") or len(ep) > 1000:
+        return err("Ogiltig prenumeration.", 400)
+    conn = db.connect()
+    if request.method == "DELETE":
+        conn.execute("DELETE FROM push_subs WHERE endpoint=? AND user_id=?", (ep, u["id"]))
+    else:
+        keys = b.get("keys") or {}
+        p256, au = str(keys.get("p256dh") or ""), str(keys.get("auth") or "")
+        try:
+            if len(webpush.unb64u(p256)) != 65 or len(webpush.unb64u(au)) != 16:
+                raise ValueError
+        except ValueError:
+            return err("Ogiltig prenumeration.", 400)
+        conn.execute("""INSERT INTO push_subs(endpoint,user_id,p256dh,auth,user_agent,created_at) VALUES(?,?,?,?,?,?)
+                        ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, p256dh=excluded.p256dh,
+                        auth=excluded.auth, user_agent=excluded.user_agent""",
+                     (ep, u["id"], p256, au, (request.headers.get("user-agent") or "")[:300], int(time.time())))
+    conn.commit()
+    return await admin_push_info(request)
+
+
+@route("/api/local/admin/push/test", methods=("POST",))
+async def admin_push_test(request):
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    n = await webpush.notify_admins("Filmkväll", "Testnotis – push-notiserna fungerar 🎉", "/anvandare#varningar", "filmkvall-test")
+    return ok({"sent": n})
 
 
 @route("/api/local/admin/users/{uid:int}/unlock", methods=("POST",))
@@ -3147,7 +3206,7 @@ async def lifespan(app):
 
 PUBLIC_EXACT = {"/healthz", "/plex-login", "/api/local/plex/pin", "/api/local/session", "/api/local/login-art", "/api/local/login/email", "/api/v1/auth/refresh",
                 "/api/v1/auth/logout", "/__fd/pass", "/api/v1/pass-trade", "/favicon.svg", "/favicon.ico",
-                "/manifest.json", "/robots.txt", "/apple-touch-icon.png"}
+                "/manifest.json", "/robots.txt", "/apple-touch-icon.png", "/sw.js"}
 PUBLIC_PREFIX = ("/api/local/plex/pin/", "/local/", "/static/", "/v/", "/fonts/", "/icon-")
 
 
