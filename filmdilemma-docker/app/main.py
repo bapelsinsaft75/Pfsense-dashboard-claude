@@ -874,6 +874,7 @@ async def admin_push_subscribe(request):
     if request.method == "DELETE":
         conn.execute("DELETE FROM push_subs WHERE endpoint=? AND user_id=?", (ep, u["id"]))
     else:
+        webpush.remember_origin(b.get("origin"))
         keys = b.get("keys") or {}
         p256, au = str(keys.get("p256dh") or ""), str(keys.get("auth") or "")
         try:
@@ -894,8 +895,12 @@ async def admin_push_test(request):
     u, e = _alerts_admin(request)
     if e:
         return e
-    n = await webpush.notify_admins("Filmkväll", "Testnotis – push-notiserna fungerar 🎉", "/anvandare#varningar", "filmkvall-test")
-    return ok({"sent": n})
+    b = await body_json(request)
+    webpush.remember_origin(b.get("origin"))
+    errors = []
+    n = await webpush.notify_admins("Filmkväll", "Testnotis – push-notiserna fungerar 🎉", "/anvandare#varningar",
+                                    "filmkvall-test", errors=errors)
+    return ok({"sent": n, "errors": errors, "subject": webpush.subject()})
 
 
 @route("/api/local/admin/users/{uid:int}/unlock", methods=("POST",))

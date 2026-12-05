@@ -1705,7 +1705,8 @@
               if (await Notification.requestPermission() !== "granted") throw new Error("Notiser tilläts inte.");
               if (sub) await sub.unsubscribe();
               sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.public_key) });
-              await api("/api/local/admin/push/subscribe", json("POST", sub.toJSON()));
+              var sj = sub.toJSON(); sj.origin = location.origin;
+              await api("/api/local/admin/push/subscribe", json("POST", sj));
               pMsg.textContent = "Klart! Tryck Skicka testnotis för att prova.";
             }
           } catch (e) { pMsg.className = "msg error"; pMsg.textContent = e.message || String(e); }
@@ -1717,8 +1718,10 @@
         var tb = el("button", "btn small-btn", "Skicka testnotis"); tb.type = "button";
         tb.addEventListener("click", async function () {
           tb.disabled = true;
-          try { var d = await api("/api/local/admin/push/test", json("POST", {}));
-                pMsg.className = "msg"; pMsg.textContent = d.sent ? "Testnotis skickad till " + d.sent + (d.sent === 1 ? " enhet." : " enheter.") : "Ingen enhet tog emot notisen."; }
+          try { var d = await api("/api/local/admin/push/test", json("POST", { origin: location.origin }));
+                var t = d.sent ? "Testnotis skickad till " + d.sent + (d.sent === 1 ? " enhet." : " enheter.") : "Ingen enhet tog emot notisen.";
+                (d.errors || []).forEach(function (x) { t += "\n" + x.host + ": " + (x.status ? "HTTP " + x.status : "nådde inte fram") + (x.reason ? " – " + x.reason : ""); });
+                pMsg.className = d.sent ? "msg" : "msg error"; pMsg.style.whiteSpace = "pre-line"; pMsg.textContent = t; pushSetup(); }
           catch (e) { pMsg.className = "msg error"; pMsg.textContent = e.message; }
           tb.disabled = false;
         });

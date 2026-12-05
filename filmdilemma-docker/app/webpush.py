@@ -79,9 +79,33 @@ def encrypt(payload, p256dh, auth, salt=None, as_key=None):
     return salt + struct.pack(">I", 4096) + bytes([len(as_pub)]) + as_pub + ct
 
 
+def subject():
+    """VAPID 'sub': VAPID_SUBJECT, annars PUBLIC_URL om https, annars sidans https-adress som sparats när
+    en enhet slog på push. Apple nekar påhittade mailto-adresser (BadJwtToken)."""
+    v = (os.environ.get("VAPID_SUBJECT") or "").strip()
+    if v.startswith(("https://", "mailto:")):
+        return v
+    if config.PUBLIC_URL.startswith("https://"):
+        return config.PUBLIC_URL
+    seen = db.get_meta("push_origin") or ""
+    return seen if seen.startswith("https://") else "mailto:filmkvall@example.invalid"
+
+
+def remember_origin(origin):
+    """Sparar sidans publika https-adress (t.ex. https://blomback.me) som VAPID-subject."""
+    try:
+        u = urlparse(str(origin or ""))
+    except ValueError:
+        return
+    if u.scheme == "https" and u.hostname and "." in u.hostname and not u.path.strip("/"):
+        o = f"https://{u.netloc}"
+        if db.get_meta("push_origin") != o:
+            db.set_meta("push_origin", o)
+
+
 def _vapid_header(endpoint):
     u = urlparse(endpoint)
-    sub = config.PUBLIC_URL if config.PUBLIC_URL.startswith("https://") else "mailto:filmkvall@example.invalid"
+    sub = subject()
     header = b64u(json.dumps({"typ": "JWT", "alg": "ES256"}, separators=(",", ":")).encode())
     claims = b64u(json.dumps({"aud": f"{u.scheme}://{u.netloc}", "exp": int(time.time()) + 12 * 3600, "sub": sub},
                              separators=(",", ":")).encode())
@@ -91,7 +115,7 @@ def _vapid_header(endpoint):
     return f"vapid t={jwt}, k={public_key()}"
 
 
-async def send(sub, data, client=None):
+async def send(sub, data, client=None, detail=False):
     """Skickar till en prenumeration. Returnerar HTTP-status (404/410 = prenumerationen finns inte längre)."""
     body = encrypt(json.dumps(data, ensure_ascii=False).encode(), sub["p256dh"], sub["auth"])
     headers = {"Authorization": _vapid_header(sub["endpoint"]), "Content-Encoding": "aes128gcm",
@@ -100,13 +124,22 @@ async def send(sub, data, client=None):
     client = client or httpx.AsyncClient(timeout=15)
     try:
         r = await client.post(sub["endpoint"], content=body, headers=headers)
-        return r.status_code
+        if r.status_code >= 300:
+            reason = ""
+            try:
+                j = r.json()
+                reason = str(j.get("reason") or j.get("message") or j.get("error") or "")
+            except Exception:  # noqa: BLE001
+                reason = (r.text or "")[:120]
+            log.warning("Push till %s gav HTTP %s %s", urlparse(sub["endpoint"]).netloc, r.status_code, reason)
+            return (r.status_code, reason[:160]) if detail else r.status_code
+        return (r.status_code, "") if detail else r.status_code
     finally:
         if own:
             await client.aclose()
 
 
-async def notify_admins(title, body, url="/anvandare#varningar", tag=None):
+async def notify_admins(title, body, url="/anvandare#varningar", tag=None, errors=None):
     """Push till alla administratörers enheter som slagit på notiser."""
     conn = db.connect()
     subs = conn.execute("""SELECT s.* FROM push_subs s JOIN users u ON u.id=s.user_id
@@ -118,17 +151,19 @@ async def notify_admins(title, body, url="/anvandare#varningar", tag=None):
     async with httpx.AsyncClient(timeout=15) as client:
         for s in subs:
             try:
-                st = await send(s, data, client)
+                st, why = await send(s, data, client, detail=True)
             except Exception as e:  # noqa: BLE001
                 log.warning("Push till %s misslyckades: %s", urlparse(s["endpoint"]).netloc, e)
+                if errors is not None:
+                    errors.append({"host": urlparse(s["endpoint"]).netloc, "status": 0, "reason": type(e).__name__ + ": " + str(e)[:120]})
                 continue
+            if st >= 300 and errors is not None:
+                errors.append({"host": urlparse(s["endpoint"]).netloc, "status": st, "reason": why})
             if st in (404, 410):
                 conn.execute("DELETE FROM push_subs WHERE endpoint=?", (s["endpoint"],))
             elif 200 <= st < 300:
                 sent += 1
                 conn.execute("UPDATE push_subs SET last_ok=? WHERE endpoint=?", (int(time.time()), s["endpoint"]))
-            else:
-                log.warning("Push till %s gav HTTP %s", urlparse(s["endpoint"]).netloc, st)
     conn.commit()
     return sent
 
