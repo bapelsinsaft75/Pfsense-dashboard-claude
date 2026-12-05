@@ -384,3 +384,27 @@ html.fd-rnd-busy, html.fd-rnd-busy * { cursor: progress !important; }
 .fd-msg-badge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#f5c400;color:#111;font-size:11.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
 header button.fd-has-msg{position:relative}
 header button.fd-has-msg::after{content:"";position:absolute;top:6px;left:34px;width:10px;height:10px;border-radius:50%;background:#ff5a5a;border:2px solid #0c0c0f}
+
+/* Varningar till admin (banners) */
+.fd-alerts{position:fixed;right:16px;z-index:70;width:min(460px,calc(100vw - 32px));display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.fd-alert,.fd-alerts-foot{pointer-events:auto}
+.fd-alert{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border-radius:12px;background:#1d1d23;border:1px solid #3a3a45;border-left:4px solid #4ea2ff;box-shadow:0 12px 30px rgba(0,0,0,.55);color:#ececf1;font-size:13.5px;line-height:1.4;animation:fd-alert-in .25s ease}
+.fd-alert-locked{border-left-color:#f5c400}
+.fd-alert-blocked_attempt{border-left-color:#ff5a5a}
+.fd-alert-ic{font-size:18px;line-height:1.2}
+.fd-alert-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fd-alert-tx strong{font-size:12px;letter-spacing:.02em;color:#c9c9d1}
+.fd-alert-tx b{color:#fff}
+.fd-alert-tx span{overflow-wrap:anywhere}
+.fd-alert-acts{display:flex;flex-direction:column;gap:5px;flex:none}
+.fd-alert-b{font:inherit;font-size:12.5px;font-weight:700;padding:5px 10px;border-radius:8px;border:1px solid #3a3a45;background:#2a2a31;color:#ececf1;cursor:pointer;white-space:nowrap}
+.fd-alert-b:hover{border-color:#f5c400}
+.fd-alert-danger{color:#ff8a8a}
+.fd-alert-ok{background:transparent}
+.fd-alerts-foot{display:flex;gap:12px;align-items:center;justify-content:flex-end;flex-wrap:wrap;font-size:12.5px;color:#9a9aa5;padding:0 4px}
+.fd-alerts-foot a{color:#f5c400}
+.fd-alerts-foot button{font:inherit;background:none;border:0;color:#c9c9d1;cursor:pointer;text-decoration:underline;padding:0}
+.fd-alerts-note{flex-basis:100%;text-align:right}
+@keyframes fd-alert-in{from{opacity:0;transform:translateY(-6px)}}
+@media (max-width:600px){.fd-alerts{left:8px;right:8px;width:auto}.fd-alert{font-size:13px}}
+@media (prefers-reduced-motion:reduce){.fd-alert{animation:none}}

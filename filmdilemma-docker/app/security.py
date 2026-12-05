@@ -76,10 +76,55 @@ def log_event(request, method, ok, user_id=None, ident=None, reason=None):
     ip = request.client.host if request is not None and request.client else None
     ua = (request.headers.get("user-agent") or "")[:300] if request is not None else None
     conn = db.connect()
+    if ok and user_id and ip:
+        # Ny IP-adress för ett konto som loggat in förut (inom loggens 90 dagar) → varning till admin
+        seen_before = conn.execute("SELECT 1 FROM login_events WHERE user_id=? AND ok=1 LIMIT 1", (user_id,)).fetchone()
+        same_ip = conn.execute("SELECT 1 FROM login_events WHERE user_id=? AND ok=1 AND ip=? LIMIT 1", (user_id, ip)).fetchone()
+        if seen_before and not same_ip:
+            add_alert("new_ip", user_id=user_id, ident=ident, ip=ip, device=device(ua),
+                      detail="via Plex" if method == "plex" else "med e-post och lösenord")
     conn.execute("INSERT INTO login_events (at, user_id, ident, method, ok, reason, ip, user_agent) VALUES (?,?,?,?,?,?,?,?)",
                  (int(time.time()), user_id, (ident or "")[:200] or None, method, 1 if ok else 0, reason, ip, ua))
     conn.execute("DELETE FROM login_events WHERE at < ?", (int(time.time()) - KEEP_EVENTS_DAYS * 86400,))
     conn.commit()
+
+
+# ---------- Varningar till admin (banners) ----------
+
+def add_alert(kind, user_id=None, ident=None, ip=None, device=None, detail=None, request=None, dedupe=0):
+    """Sparar en varning. dedupe = sekunder: hoppa över om samma sorts varning för samma konto redan finns så nyligen."""
+    conn = db.connect()
+    now = int(time.time())
+    if request is not None and ip is None:
+        ip = request.client.host if request.client else None
+        device = device or globals()["device"](request.headers.get("user-agent"))
+    if dedupe and conn.execute("SELECT 1 FROM admin_alerts WHERE kind=? AND COALESCE(user_id,0)=? AND COALESCE(ident,'')=? AND at>?",
+                               (kind, user_id or 0, ident or "", now - dedupe)).fetchone():
+        return
+    name = None
+    if user_id:
+        r = conn.execute("SELECT username FROM users WHERE id=?", (user_id,)).fetchone()
+        name = r["username"] if r else None
+    conn.execute("INSERT INTO admin_alerts (at, kind, user_id, username, ident, ip, device, detail) VALUES (?,?,?,?,?,?,?,?)",
+                 (now, kind, user_id, name, (ident or "")[:200] or None, ip, device, detail))
+    conn.execute("DELETE FROM admin_alerts WHERE at < ?", (now - KEEP_EVENTS_DAYS * 86400,))
+    conn.commit()
+
+
+def alerts(include_dismissed=False, limit=50):
+    conn = db.connect()
+    sql = ("SELECT a.*, u.blocked AS user_blocked, u.email AS user_email, u.auth AS user_auth FROM admin_alerts a "
+           "LEFT JOIN users u ON u.id=a.user_id" + ("" if include_dismissed else " WHERE a.dismissed_at IS NULL") +
+           " ORDER BY a.at DESC LIMIT ?")
+    locks = locked_accounts()
+    out = []
+    for r in conn.execute(sql, (int(limit),)):
+        d = dict(r)
+        key = (d.get("user_email") or d.get("ident") or "").lower()
+        d["user_locked_until"] = locks.get(key)
+        d["user_blocked"] = bool(d.get("user_blocked"))
+        out.append(d)
+    return out
 
 
 def events(limit=100, user_id=None, failed_only=False):

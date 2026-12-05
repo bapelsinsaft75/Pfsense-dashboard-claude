@@ -741,6 +741,88 @@
   };
   setTimeout(window.fdMsgBadges, 1500);
   setInterval(function () { if (!document.hidden) window.fdMsgBadges(); }, 120000);
+  /* ---------- Varningar till admin (banners): ny IP, spärrat konto, blockerad som försöker logga in ---------- */
+  var alertState = { list: [], here: false, me: null, busy: false };
+  function alertText(a) {
+    var who = a.username || a.ident || "Okänt konto";
+    var from = (a.ip ? " från " + a.ip : "") + (a.device ? " (" + a.device + ")" : "");
+    if (a.kind === "new_ip") return ["🌍", "Ny IP-adress", "<b>" + escH(who) + "</b> loggade in" + escH(from) + (a.detail ? " " + escH(a.detail) : "") + "."];
+    if (a.kind === "locked") return ["🔒", "Konto spärrat", "<b>" + escH(who) + "</b> " + escH(a.detail || "spärrades efter för många felaktiga lösenord") + escH(from ? " – senaste försöket" + from : "") + "."];
+    if (a.kind === "blocked_attempt") return ["⛔", "Blockerat konto", "<b>" + escH(who) + "</b> är blockerad men försökte logga in" + escH(from) + (a.detail ? " " + escH(a.detail) : "") + "."];
+    return ["⚠️", "Varning", escH(who + from)];
+  }
+  function escH(t) { return String(t == null ? "" : t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function alertTime(ts) {
+    var d = new Date(ts * 1000), now = new Date();
+    var t = d.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+    return d.toDateString() === now.toDateString() ? "i dag " + t : d.toLocaleDateString("sv-SE", { day: "numeric", month: "short" }) + " " + t;
+  }
+  async function alertAction(path, body) {
+    alertState.busy = true;
+    try {
+      var r = await api(path, { method: "POST", body: body || {} });
+      if (r.ok && r.data && r.data.alerts) alertState.list = r.data.alerts;
+      else if (!r.ok) window.alert((r.data && r.data.detail) || "Det gick inte.");
+    } catch (e) {}
+    alertState.busy = false;
+    renderAlerts();
+    if (window.fdLocalRefreshUsers) window.fdLocalRefreshUsers();
+  }
+  function placeAlerts(box) {
+    var h = document.querySelector("header.logo-container") || document.querySelector("header");
+    box.style.top = Math.round(h ? h.getBoundingClientRect().bottom + 8 : 72) + "px";
+  }
+  function renderAlerts() {
+    var box = document.getElementById("fd-alerts");
+    var list = alertState.list;
+    if (!list.length) { if (box) box.remove(); return; }
+    if (!box) { box = el("div", { id: "fd-alerts", class: "fd-alerts", role: "region", "aria-label": "Varningar för administratörer" }); document.body.appendChild(box); }
+    box.innerHTML = "";
+    list.slice(0, 3).forEach(function (a) {
+      var t = alertText(a);
+      var row = el("div", { class: "fd-alert fd-alert-" + a.kind, role: "alert" });
+      row.appendChild(el("span", { class: "fd-alert-ic", "aria-hidden": "true", text: t[0] }));
+      var tx = el("div", { class: "fd-alert-tx" });
+      tx.appendChild(el("strong", { text: t[1] + " · " + alertTime(a.at) }));
+      var p = el("span"); p.innerHTML = t[2]; tx.appendChild(p);
+      row.appendChild(tx);
+      var acts = el("div", { class: "fd-alert-acts" });
+      var mine = a.user_id && a.user_id === alertState.me;
+      if (alertState.here && a.user_id) {
+        if (a.user_locked_until) acts.appendChild(el("button", { type: "button", class: "fd-alert-b", text: "Lås upp",
+          onclick: function () { alertAction("/api/local/admin/users/" + a.user_id + "/unlock"); } }));
+        if (a.user_blocked) acts.appendChild(el("button", { type: "button", class: "fd-alert-b", text: "Avblockera",
+          onclick: function () { alertAction("/api/local/admin/users/" + a.user_id + "/block", { blocked: false }); } }));
+        else if (!mine) acts.appendChild(el("button", { type: "button", class: "fd-alert-b fd-alert-danger", text: "Blockera",
+          onclick: function () { if (confirm("Blockera " + (a.username || a.ident) + "? Kontot loggas ut överallt och kan inte logga in förrän du avblockerar det.")) alertAction("/api/local/admin/users/" + a.user_id + "/block", { blocked: true, reason: alertText(a)[1] }); } }));
+      }
+      acts.appendChild(el("button", { type: "button", class: "fd-alert-b fd-alert-ok", text: "OK", title: "Stäng varningen",
+        onclick: function () { alertAction("/api/local/admin/alerts/dismiss", { id: a.id }); } }));
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+    var foot = el("div", { class: "fd-alerts-foot" });
+    if (list.length > 3) foot.appendChild(el("span", { text: "+" + (list.length - 3) + " till" }));
+    foot.appendChild(el("a", { href: "/anvandare#varningar", text: "Alla varningar", onclick: function (e) { e.preventDefault(); inAppGo("/anvandare#varningar"); } }));
+    if (list.length > 1) foot.appendChild(el("button", { type: "button", text: "Stäng alla",
+      onclick: function () { alertAction("/api/local/admin/alerts/dismiss", { all: true }); } }));
+    if (!alertState.here) foot.appendChild(el("span", { class: "fd-alerts-note", text: "Blockera och lås upp går bara hemifrån" }));
+    box.appendChild(foot);
+    placeAlerts(box);
+  }
+  window.fdAlerts = async function () {
+    if (!token() || alertState.busy || !me().is_admin) return;
+    try {
+      var r = await api("/api/local/admin/alerts");
+      if (r.ok && r.data) { alertState.list = r.data.alerts || []; alertState.here = !!r.data.admin_here; alertState.me = r.data.me; renderAlerts(); }
+    } catch (e) {}
+  };
+  setTimeout(window.fdAlerts, 2000);
+  setInterval(function () { if (!document.hidden) window.fdAlerts(); }, 60000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) window.fdAlerts(); });
+  window.addEventListener("resize", function () { var b = document.getElementById("fd-alerts"); if (b) placeAlerts(b); });
+  window.addEventListener("scroll", function () { var b = document.getElementById("fd-alerts"); if (b) placeAlerts(b); }, { passive: true });
+
   var IMPORT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
   var THEME_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4.1-4-7.6-9-7.6Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>';
 

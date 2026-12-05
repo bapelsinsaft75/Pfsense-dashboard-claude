@@ -1438,7 +1438,8 @@
         if (u.is_admin) top.appendChild(el("span", "adm-tag is-admin", u.plex_owner ? "Admin · Plex-ägare" : "Admin"));
         if (u.type !== "local" && u.site_perms && !u.is_admin) top.appendChild(el("span", "adm-tag", "Egna behörigheter"));
         if (u.type !== "local" && !u.signed_in_ever) top.appendChild(el("span", "adm-tag", "Har inte loggat in"));
-        if (u.disabled) top.appendChild(el("span", "adm-tag is-off", "Avstängd"));
+        if (u.blocked) top.appendChild(el("span", "adm-tag is-off", "Blockerad" + (u.blocked_at ? " sedan " + fmtTs(u.blocked_at) : "")));
+        if (u.disabled && !u.blocked) top.appendChild(el("span", "adm-tag is-off", u.type === "local" ? "Avstängd" : "Ingen åtkomst i Plex"));
         if (u.locked_until) top.appendChild(el("span", "adm-tag is-off", "Spärrad till " + fmtTs(u.locked_until)));
         if (u.must_change_password) top.appendChild(el("span", "adm-tag", "Ska välja eget lösenord"));
         who.appendChild(top);
@@ -1450,6 +1451,20 @@
         who.appendChild(el("div", "small adm-reqtxt", requestText(u)));
         li.appendChild(who);
         var common = el("div", "adm-acts");
+        // Blockera/avblockera (alla konton utom ditt eget och Plex-serverns ägare)
+        if (u.id !== data.me && !u.plex_owner) {
+          var bl = el("button", "btn small-btn" + (u.blocked ? "" : " adm-del"), u.blocked ? "Avblockera" : "Blockera"); bl.type = "button";
+          bl.addEventListener("click", async function () {
+            if (!u.blocked && !confirm("Blockera " + u.name + "? Kontot loggas ut överallt och kan inte logga in förrän du avblockerar det.")) return;
+            try {
+              var d = await api("/api/local/admin/users/" + u.id + "/block", json("POST", { blocked: !u.blocked }));
+              renderList(d.users);
+              msg.className = "msg"; msg.textContent = u.name + (u.blocked ? " är avblockerad och kan logga in igen." : " är blockerad och utloggad överallt.");
+              if (window.fdAlerts) window.fdAlerts();
+            } catch (err) { msg.className = "msg error"; msg.textContent = err.message; }
+          });
+          common.appendChild(bl);
+        }
         if (u.locked_until) {
           var unl = el("button", "btn small-btn", "Lås upp"); unl.type = "button";
           unl.addEventListener("click", async function () { renderList((await api("/api/local/admin/users/" + u.id + "/unlock", json("POST"))).users); });
@@ -1542,18 +1557,13 @@
             li.appendChild(box);
             eName.focus();
           });
-          var off = el("button", "btn small-btn", u.disabled ? "Aktivera" : "Stäng av"); off.type = "button";
-          off.addEventListener("click", async function () {
-            var d = await api("/api/local/admin/users/" + u.id, json("PATCH", { disabled: !u.disabled }));
-            renderList(d.users);
-          });
           var del = el("button", "btn small-btn adm-del", "Ta bort"); del.type = "button";
           del.addEventListener("click", async function () {
             if (!confirm("Ta bort kontot " + u.name + " (" + u.email + ")? Tittarhistoriken försvinner också.")) return;
             var d = await api("/api/local/admin/users/" + u.id, json("DELETE"));
             renderList(d.users);
           });
-          var btns = mine ? [editBtn, pw] : [editBtn, pw, off, del];
+          var btns = mine ? [editBtn, pw] : [editBtn, pw, del];
           if (mine) acts.appendChild(el("span", "small", "Ditt konto"));
           btns.forEach(function (b) { acts.appendChild(b); });
           li.appendChild(acts);
@@ -1646,6 +1656,37 @@
     }
 
     renderList(data.users);
+    window.fdLocalRefreshUsers = async function () {
+      if (!document.body.contains(list)) { window.fdLocalRefreshUsers = null; return; }
+      try { renderList((await api("/api/local/admin/users")).users); loadAlerts(); } catch (e) {}
+    };
+
+    // Säkerhetsvarningar (samma som visas som banners) – historik
+    var vh = el("div", "req-head"); vh.id = "varningar"; vh.appendChild(el("h2", "adm-h2", "Säkerhetsvarningar")); root.appendChild(vh);
+    root.appendChild(el("p", "small", "Inloggning från en ny IP-adress, konton som spärrats efter för många felaktiga lösenord och blockerade konton som försökt logga in. Nya varningar visas som banners för alla administratörer tills någon trycker OK. Sparas i 90 dagar."));
+    var alBox = el("div", "adm-alerts"); root.appendChild(alBox);
+    var AL = { new_ip: ["🌍", "Ny IP-adress"], locked: ["🔒", "Konto spärrat"], blocked_attempt: ["⛔", "Blockerat konto försökte logga in"] };
+    async function loadAlerts() {
+      try {
+        var d = await api("/api/local/admin/alerts?all=1");
+        alBox.innerHTML = "";
+        if (!d.alerts.length) { alBox.appendChild(el("p", "small", "Inga varningar.")); return; }
+        var tbl = el("div", "adm-al-list");
+        d.alerts.forEach(function (a) {
+          var r = el("div", "adm-al" + (a.dismissed_at ? " is-done" : ""));
+          var k = AL[a.kind] || ["⚠️", a.kind];
+          r.appendChild(el("span", "adm-al-ic", k[0]));
+          var t = el("div", "adm-al-tx");
+          t.appendChild(el("strong", null, k[1] + " – " + (a.username || a.ident || "okänt konto")));
+          t.appendChild(el("span", "small", fmtTs(a.at) + (a.ip ? " · " + a.ip : "") + (a.device ? " · " + a.device : "") + (a.detail ? " · " + a.detail : "")
+            + (a.dismissed_at ? " · stängd" : " · visas som banner")));
+          r.appendChild(t); tbl.appendChild(r);
+        });
+        alBox.appendChild(tbl);
+        if (location.hash === "#varningar") vh.scrollIntoView({ block: "start" });
+      } catch (e) { alBox.textContent = e.message; }
+    }
+    loadAlerts();
 
     // Aktiva och inloggade användare
     var oh = el("div", "req-head"); oh.appendChild(el("h2", "adm-h2", "Aktiva och inloggade"));

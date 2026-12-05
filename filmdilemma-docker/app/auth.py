@@ -179,7 +179,7 @@ def _active_user(uid):
     if not uid:
         return None
     row = db.connect().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-    if not row or ("disabled" in row.keys() and row["disabled"]):
+    if not row or ("disabled" in row.keys() and row["disabled"]) or ("blocked" in row.keys() and row["blocked"]):
         return None
     return row
 

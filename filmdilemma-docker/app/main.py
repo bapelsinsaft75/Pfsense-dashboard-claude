@@ -358,11 +358,16 @@ async def login_email(request):
         security.log_event(request, "email", False, ident=email, reason="fel lösenord")
         if lock:
             log.warning("E-postkonto %s spärrat i %s s efter för många fel", email, lock)
+            urow = db.connect().execute("SELECT id FROM users WHERE lower(email)=lower(?)", (email,)).fetchone()
+            security.add_alert("locked", user_id=urow["id"] if urow else None, ident=email, request=request,
+                               detail=f"spärrat i {security.fmt_wait(lock)} efter {security.MAX_FAILS} felaktiga lösenord")
             return err(f"För många felaktiga försök. Kontot är spärrat i {security.fmt_wait(lock)}.", 429)
         return err("Fel e-post eller lösenord.", 401)
-    if row["disabled"]:
-        security.log_event(request, "email", False, user_id=row["id"], ident=email, reason="avstängt")
-        return err("Kontot är avstängt. Kontakta administratören.", 403)
+    if row["disabled"] or row["blocked"]:
+        security.log_event(request, "email", False, user_id=row["id"], ident=email, reason="blockerat")
+        security.add_alert("blocked_attempt", user_id=row["id"], ident=email, request=request, dedupe=3600,
+                           detail="med e-post och lösenord")
+        return err("Kontot är blockerat. Kontakta administratören.", 403)
     security.clear_failures(email)
     security.log_event(request, "email", True, user_id=row["id"], ident=email)
     conn = db.connect()
@@ -766,6 +771,74 @@ async def admin_user_logout(request):
     return ok({"users": accounts.list_users()})
 
 
+@route("/api/local/admin/users/{uid:int}/block", methods=("POST",))
+async def admin_user_block(request):
+    """Blockera/avblockera ett konto (Plex eller e-post). Blockerad = utloggad överallt och kan inte logga in."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    uid = request.path_params["uid"]
+    b = await body_json(request)
+    block = bool(b.get("blocked"))
+    conn = db.connect()
+    row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    if not row:
+        return err("Kontot finns inte.", 404)
+    if block and uid == u["id"]:
+        return err("Du kan inte blockera ditt eget konto.", 400)
+    if block and row["plex_owner"]:
+        return err("Plex-serverns ägare kan inte blockeras.", 400)
+    if block:
+        conn.execute("UPDATE users SET blocked=1, blocked_at=?, blocked_reason=? WHERE id=?",
+                     (int(time.time()), str(b.get("reason") or "")[:200] or None, uid))
+        conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (uid,))
+    else:
+        conn.execute("UPDATE users SET blocked=0, blocked_at=NULL, blocked_reason=NULL, disabled=CASE WHEN auth='local' THEN 0 ELSE disabled END WHERE id=?", (uid,))
+        if row["email"]:
+            security.clear_failures(row["email"])
+    conn.commit()
+    log.warning("Admin %s %s %s", u["username"], "blockerade" if block else "avblockerade", row["username"])
+    return ok({"users": accounts.list_users(), "alerts": security.alerts()})
+
+
+def _alerts_admin(request):
+    """Varningarna visas för admin var de än är (åtgärderna kräver fortfarande ADMIN_NETWORKS)."""
+    u, e = require_user(request)
+    if e:
+        return None, e
+    if not u["is_admin"]:
+        return None, err("Bara administratören kan göra det här.", 403)
+    return u, None
+
+
+@route("/api/local/admin/alerts", methods=("GET",))
+async def admin_alerts(request):
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    hist = request.query_params.get("all") == "1"
+    return ok({"alerts": security.alerts(include_dismissed=hist, limit=100 if hist else 30),
+               "admin_here": admin_here(request), "me": u["id"]})
+
+
+@route("/api/local/admin/alerts/dismiss", methods=("POST",))
+async def admin_alerts_dismiss(request):
+    """Stäng en varning ({id}) eller alla ({all: true})."""
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    b = await body_json(request)
+    conn = db.connect()
+    now = int(time.time())
+    if b.get("all"):
+        conn.execute("UPDATE admin_alerts SET dismissed_at=?, dismissed_by=? WHERE dismissed_at IS NULL", (now, u["id"]))
+    else:
+        conn.execute("UPDATE admin_alerts SET dismissed_at=?, dismissed_by=? WHERE id=? AND dismissed_at IS NULL",
+                     (now, u["id"], int(b.get("id") or 0)))
+    conn.commit()
+    return ok({"alerts": security.alerts()})
+
+
 @route("/api/local/admin/users/{uid:int}/unlock", methods=("POST",))
 async def admin_user_unlock(request):
     u, e = _require_admin(request)
@@ -774,7 +847,7 @@ async def admin_user_unlock(request):
     row = db.connect().execute("SELECT email FROM users WHERE id=?", (request.path_params["uid"],)).fetchone()
     if row and row["email"]:
         security.clear_failures(row["email"])
-    return ok({"users": accounts.list_users()})
+    return ok({"users": accounts.list_users(), "alerts": security.alerts()})
 
 
 @route("/robots.txt", methods=("GET",))
@@ -910,6 +983,12 @@ async def plex_pin_check(request):
         log.warning("Plex-inloggning: %s", e)
         return err("Något gick fel vid Plex-inloggningen.", 502)
     _used_pins.add(pin_id)
+    brow = db.connect().execute("SELECT username, blocked FROM users WHERE id=?", (user_id,)).fetchone()
+    if brow and brow["blocked"]:
+        security.log_event(request, "plex", False, user_id=user_id, ident=brow["username"], reason="blockerat")
+        security.add_alert("blocked_attempt", user_id=user_id, ident=brow["username"], request=request, dedupe=3600,
+                           detail="via Plex")
+        return err("Ditt konto är blockerat på Filmkväll. Kontakta administratören.", 403)
     asyncio.create_task(_safe(plex.sync_watched(user_id)))
     tokens = auth.issue_tokens(user_id, request)
     user = db.connect().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()

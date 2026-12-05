@@ -142,6 +142,20 @@ CREATE TABLE IF NOT EXISTS plex_library (
     year INTEGER,
     added_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS admin_alerts (   -- varningar som visas som banners för administratörer
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL,            -- new_ip / locked / blocked_attempt
+    user_id INTEGER,
+    username TEXT,
+    ident TEXT,
+    ip TEXT,
+    device TEXT,
+    detail TEXT,
+    dismissed_at INTEGER,
+    dismissed_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_admin_alerts_open ON admin_alerts (dismissed_at, at);
 CREATE TABLE IF NOT EXISTS messages (     -- kontaktformuläret: meddelanden från användare till admin
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -306,7 +320,9 @@ MIGRATIONS = [("plex_items", "art", "TEXT"), ("plex_items", "imdb_id", "TEXT"), 
               ("users", "req_week_limit", "INTEGER DEFAULT 3"), ("users", "tour_seen", "INTEGER DEFAULT 0"),
               ("requests", "backend", "TEXT"), ("movies", "tvdb_id", "INTEGER"), ("requests", "arr_id", "INTEGER"),
               ("users", "plex_owner", "INTEGER DEFAULT 0"), ("users", "admin_granted", "INTEGER DEFAULT 0"),
-              ("users", "site_perms", "INTEGER DEFAULT 0")]
+              ("users", "site_perms", "INTEGER DEFAULT 0"),
+              ("users", "blocked", "INTEGER DEFAULT 0"), ("users", "blocked_at", "INTEGER"),
+              ("users", "blocked_reason", "TEXT")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000
@@ -322,6 +338,9 @@ def init():
             if (table, column) == ("users", "tour_seen"):
                 # Guiden visas bara för den som loggar in för första gången – inte för dem som redan använt sidan
                 conn.execute("UPDATE users SET tour_seen=1 WHERE last_login IS NOT NULL")
+            if (table, column) == ("users", "blocked"):
+                # Avstängda e-postkonton blir blockerade (samma sak, nu med en gemensam spärr för alla konton)
+                conn.execute("UPDATE users SET blocked=1, disabled=0 WHERE disabled=1 AND auth='local'")
     # Plex-konton som redan är admin utan att ha fått det tilldelat är serverns ägare (gällde före admin_granted)
     conn.execute("""UPDATE users SET plex_owner=1 WHERE COALESCE(auth,'plex')='plex' AND is_admin=1
                     AND COALESCE(admin_granted,0)=0 AND COALESCE(plex_owner,0)=0""")

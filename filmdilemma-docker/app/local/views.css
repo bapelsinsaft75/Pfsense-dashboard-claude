@@ -399,3 +399,11 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .msg-filter{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
 .fd-local-root .msg-filter .chip{padding:6px 12px;border-radius:999px;border:1px solid #3a3a45;background:transparent;color:#ececf1;font:inherit;font-size:13px;cursor:pointer}
 .fd-local-root .msg-filter .chip.on{background:#f5c400;border-color:#f5c400;color:#111}
+
+/* Säkerhetsvarningar (Användare) */
+.fd-local-root .adm-al-list{display:flex;flex-direction:column;gap:6px;margin:8px 0 22px}
+.fd-local-root .adm-al{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border:1px solid #33333d;border-radius:10px}
+.fd-local-root .adm-al.is-done{opacity:.6}
+.fd-local-root .adm-al-ic{font-size:17px}
+.fd-local-root .adm-al-tx{display:flex;flex-direction:column;gap:2px;min-width:0}
+.fd-local-root .adm-al-tx .small{overflow-wrap:anywhere}
