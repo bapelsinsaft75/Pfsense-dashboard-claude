@@ -117,3 +117,26 @@ def test_libraries_and_refresh():
         await s.refresh("1")
         assert "/library/sections/1/refresh" in calls and lib["1"]["refreshing"]
     asyncio.run(run())
+
+
+def test_terminate_stream():
+    import asyncio
+    import httpx
+    import pytest
+    from app.plex import PlexServer
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.path, dict(req.url.params)))
+        return httpx.Response(200 if req.url.params.get("sessionId") == "abc" else 403)
+
+    async def run():
+        s = PlexServer(0, "Peters Plex", "http://x", "t", False)
+        s.client = httpx.AsyncClient(base_url="http://x", transport=httpx.MockTransport(handler))
+        s.sessions = [{"session_id": "abc", "title": "Dune"}, {"session_id": "def", "title": "Bear"}]
+        await s.terminate("abc", "Dags att sova")
+        assert seen[-1] == ("/status/sessions/terminate", {"sessionId": "abc", "reason": "Dags att sova"})
+        assert [x["session_id"] for x in s.sessions] == ["def"]
+        with pytest.raises(RuntimeError, match="Plex Pass"):
+            await s.terminate("def", "x")
+    asyncio.run(run())

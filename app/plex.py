@@ -138,6 +138,21 @@ class PlexServer:
                 lib["count2"] = await self._count(lib["key"], t2) if t2 else None
         self.libraries = libs
 
+    async def terminate(self, session_id: str, reason: str) -> None:
+        """Stoppa en ström. Tittaren ser meddelandet. Kräver ägarens token och Plex Pass."""
+        try:
+            r = await self.client.get("/status/sessions/terminate", params={"sessionId": session_id, "reason": reason})
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Kan inte nå {self.name} ({exc.__class__.__name__}).") from exc
+        if r.status_code in (401, 403):
+            raise RuntimeError(f"{self.name} tillåter inte att strömmar stoppas. Token måste tillhöra serverns ägare, som behöver Plex Pass.")
+        if r.status_code == 404:
+            raise RuntimeError("Strömmen finns inte längre.")
+        if r.status_code >= 400:
+            raise RuntimeError(f"{self.name} svarade {r.status_code}.")
+        self.sessions = [s for s in self.sessions if s.get("session_id") != session_id]
+        self.status["streams"] = len(self.sessions)
+
     async def refresh(self, key: str | None = None) -> None:
         """Be Plex skanna ett bibliotek (eller alla) efter nya och borttagna filer."""
         path = f"/library/sections/{key}/refresh" if key else "/library/sections/all/refresh"
@@ -231,6 +246,8 @@ def parse_session(m: dict, index: int, server: str) -> dict | None:
         "server": index,
         "server_name": server,
         "id": f"{index}:{m.get('sessionKey') or session.get('id') or m.get('ratingKey')}",
+        # Plex sessions-id, behövs för att kunna stoppa strömmen
+        "session_id": session.get("id"),
         "type": kind,
         "title": title or "Okänd titel",
         "label": label,

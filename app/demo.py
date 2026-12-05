@@ -181,21 +181,21 @@ def _seed_plex(engine: Engine, now: float) -> None:
     alex.libraries = [lib("1", "Movies", "movie", 2210, None, 0.2), lib("2", "TV Shows", "show", 388, 17420, 0.2)]
     base = {"buffer": None, "address": None, "thumb": None, "hw": False, "target": None}
     peter.sessions = [
-        {**base, "server": 0, "server_name": "Peters Plex", "id": "0:1", "type": "episode", "title": "Breaking Bad",
+        {**base, "server": 0, "server_name": "Peters Plex", "id": "0:1", "session_id": "demo01", "type": "episode", "title": "Breaking Bad",
          "label": "S03E07", "subtitle": "One Minute · 2010", "user": "Alex", "device": "Vardagsrum-TV",
          "product": "Plex för LG", "state": "playing", "local": True, "duration": 2822000, "offset": 1394000,
          "decision": "direct", "video": "1080p · H264", "audio": "EAC3 5.1", "bandwidth_kbps": 12300},
-        {**base, "server": 0, "server_name": "Peters Plex", "id": "0:2", "type": "movie", "title": "Dune: Part Two",
+        {**base, "server": 0, "server_name": "Peters Plex", "id": "0:2", "session_id": "demo02", "type": "movie", "title": "Dune: Part Two",
          "label": "Film", "subtitle": "2024 · 2 h 46 min", "user": "Peter", "device": "Apple-TV", "product": "Plex för tvOS",
          "state": "playing", "local": True, "duration": 9960000, "offset": 2800000, "decision": "direct",
          "video": "4K · HEVC", "audio": "TRUEHD 7.1", "bandwidth_kbps": 21800},
-        {**base, "server": 0, "server_name": "Peters Plex", "id": "0:3", "type": "track", "title": "Lorde – Melodrama",
+        {**base, "server": 0, "server_name": "Peters Plex", "id": "0:3", "session_id": "demo03", "type": "track", "title": "Lorde – Melodrama",
          "label": "Musik", "subtitle": "Green Light · 2017", "user": "Peter", "device": "Sonos-Kök", "product": "Plexamp",
          "state": "paused", "local": True, "duration": 234000, "offset": 91000, "decision": "direct",
          "video": None, "audio": "FLAC 1411 kbit/s", "bandwidth_kbps": 1400},
     ]
     alex.sessions = [
-        {**base, "server": 1, "server_name": "Alex Plex", "id": "1:1", "type": "episode", "title": "The Bear",
+        {**base, "server": 1, "server_name": "Alex Plex", "id": "1:1", "session_id": "demo11", "type": "episode", "title": "The Bear",
          "label": "S02E06", "subtitle": "Fishes · 2023", "user": "Morfar", "device": "iPad", "product": "Plex för iOS",
          "state": "playing", "local": False, "address": "2.249.115.243", "duration": 3960000, "offset": 2875000,
          "buffer": 80, "decision": "transcode", "video": "4K · HEVC", "target": "720p", "hw": True, "audio": "AAC stereo",
@@ -556,6 +556,10 @@ from .plex import PlexServer  # noqa: E402
 
 class DemoPlex(PlexServer):
     """Plex i demoläget: en uppdatering tar 20 sekunder och visar förloppet."""
+
+    async def terminate(self, session_id: str, reason: str) -> None:
+        self.sessions = [s for s in self.sessions if s.get("session_id") != session_id]
+        self.status["streams"] = len(self.sessions)
 
     async def refresh(self, key=None) -> None:
         now = time.time()

@@ -166,6 +166,21 @@
     <p class="hint">Värdnamn kommer från omvänt DNS-uppslag och organisation från DB-IP Lite. Porten är tjänsten som användes, t.ex. 443 för HTTPS. En grön prick betyder att anslutningen är aktiv just nu.</p>
   </div>
 </dialog>
+<dialog id="px-stop">
+  <form method="dialog" class="phdlg" id="px-stop-form">
+    <h2 id="px-stop-title">Stoppa strömmen?</h2>
+    <p class="hint" id="px-stop-sub"></p>
+    <div class="radio" id="px-stop-reasons">
+      <label><input type="radio" name="pxreason" value="Servern startas om strax – försök igen om en stund." checked><span><b>Servern startas om strax – försök igen om en stund.</b></span></label>
+      <label><input type="radio" name="pxreason" value="Strömmen stoppades av administratören."><span><b>Strömmen stoppades av administratören.</b></span></label>
+      <label><input type="radio" name="pxreason" value="Det är dags att sova 😴"><span><b>Det är dags att sova 😴</b></span></label>
+      <label><input type="radio" name="pxreason" value="custom"><span><b>Eget meddelande:</b></span></label>
+      <input type="text" id="px-stop-custom" maxlength="200" placeholder="Skriv ett meddelande …" aria-label="Eget meddelande">
+    </div>
+    <p class="problem" id="px-stop-err" hidden></p>
+    <div class="dlgbtns"><button type="button" class="btn" id="px-stop-cancel">Avbryt</button><button type="button" class="btn stopf" id="px-stop-ok">⏹ Stoppa strömmen</button></div>
+  </form>
+</dialog>
 <dialog id="ph-dlg">
   <form method="dialog" class="phdlg" id="ph-dlg-form">
     <h2 id="ph-dlg-title">Avblockera?</h2>

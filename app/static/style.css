@@ -883,3 +883,12 @@ button.chip{cursor:pointer;font:inherit;font-size:11px}
 button.chip:hover{border-color:#2a3d52}
 #statusf button,#connf button{white-space:nowrap}
 #statusf,#connf{flex-wrap:wrap}
+
+/* stoppa ström */
+.sstop{display:flex;justify-content:flex-end;margin-top:6px}
+.btn.stopf{background:var(--err);color:#1a0608;border-color:var(--err)}
+#px-stop .radio{display:grid;gap:8px}
+#px-stop .radio label{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+#px-stop .radio input[type=radio]{accent-color:var(--accent);margin-top:3px}
+#px-stop .radio b{font-weight:400}
+#px-stop-custom{font:inherit;background:var(--track);color:var(--fg);border:1px solid var(--line);padding:6px 8px}

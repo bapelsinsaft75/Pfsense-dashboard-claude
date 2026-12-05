@@ -167,6 +167,9 @@ värdet efter `X-Plex-Token=` i adressfältet. Strömmarna från alla servrar vi
 och varje server får en egen statusmarkering. Omslagsbilderna hämtas via dashboarden, så webbläsaren behöver
 inte nå Plex-servrarna själv.
 
+Varje ström har knappen **⏹ Stoppa**, och när flera strömmar pågår finns **⏹ Stoppa alla** i rubriken. Du väljer
+ett meddelande som tittaren ser i sin Plex-app. Det kräver Plex Pass och att token tillhör serverns ägare.
+
 ## 5b. Pi-hole (valfritt)
 
 Fungerar med Pi-hole v6. Fyll i `PIHOLE_URL` (t.ex. `http://192.168.2.40`) och `PIHOLE_PASSWORD`.

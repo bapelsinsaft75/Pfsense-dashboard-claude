@@ -418,6 +418,40 @@ async def pihole_rule_delete(body: dict = Body(...)):
     return {"rules": ph.rules}
 
 
+@app.post("/api/plex/stop")
+async def plex_stop(body: dict = Body(...)):
+    """Stoppa en eller flera strömmar: {"streams": [{"server": 0, "session_id": "…"}], "reason": "…"}."""
+    engine: Engine = app.state.engine
+    reason = str(body.get("reason") or "Strömmen stoppades av administratören.").strip()[:200]
+    streams = body.get("streams") or []
+    if not streams:
+        raise HTTPException(400, "Ingen ström vald.")
+    stopped, errors = [], []
+    for st in streams[:20]:
+        try:
+            idx = int(st.get("server"))
+            p = engine.plex_servers[idx]
+        except (TypeError, ValueError, IndexError):
+            errors.append("Okänd Plex-server.")
+            continue
+        sid = str(st.get("session_id") or "")
+        sess = next((x for x in p.sessions if x.get("session_id") == sid), None)
+        if not sid or not sess:
+            errors.append("Strömmen finns inte längre.")
+            continue
+        try:
+            await p.terminate(sid, reason)
+        except RuntimeError as exc:
+            errors.append(str(exc))
+            continue
+        stopped.append(f"{sess['title']} för {sess['user']}")
+        engine.alerts.note("plex_stop", f"Plex: stoppade {sess['title']} för {sess['user']}",
+                           f"{p.name} · {sess.get('device') or ''} · meddelande: ”{reason}”")
+    if not stopped and errors:
+        raise HTTPException(502, errors[0])
+    return {"stopped": stopped, "errors": list(dict.fromkeys(errors))}
+
+
 @app.post("/api/plex/{server}/refresh")
 async def plex_refresh(server: int, body: dict = Body(default={})):
     engine: Engine = app.state.engine

@@ -401,8 +401,42 @@ function streamHTML(x) {
     <div class="ssub">${esc(x.subtitle || "")}</div>
     <div class="swho"><span class="u">${esc(x.user)}</span><span>${esc([x.device, x.product].filter(Boolean).join(" · "))}</span></div>
     <div class="tags">${dec}${where}${quality}${x.bandwidth_kbps ? `<span class="tag num">${fmt(x.bandwidth_kbps / 1000, 1)} Mbit/s</span>` : ""}</div>
-    <div class="prog"><div class="bar">${x.buffer ? `<em style="width:${Math.min(100, x.buffer)}%"></em>` : ""}<i style="width:${pct}%"></i></div>${st}</div></div></article>`;
+    <div class="prog"><div class="bar">${x.buffer ? `<em style="width:${Math.min(100, x.buffer)}%"></em>` : ""}<i style="width:${pct}%"></i></div>${st}</div>
+    ${x.session_id ? `<div class="sstop"><button type="button" class="btn sm red" data-pxstop="${x.server}|${esc(x.session_id)}" title="Stoppa strömmen för ${esc(x.user)}">⏹ Stoppa</button></div>` : ""}</div></article>`;
 }
+const stopAll = (ss) => { const n = ss.filter((x) => x.session_id).length; return n > 1 ? `<button type="button" class="btn sm red" data-pxstopall="${ss.filter((x) => x.session_id).map((x) => `${x.server}|${x.session_id}`).join(",")}">⏹ Stoppa alla (${n})</button>` : ""; };
+/* ── stoppa strömmar ── */
+let pxStopList = [];
+function openStop(keys) {
+  const all = (state.data.plex || {}).sessions || [];
+  pxStopList = keys.map((k) => { const [server, sid] = k.split("|"); return all.find((x) => String(x.server) === server && x.session_id === sid); }).filter(Boolean);
+  if (!pxStopList.length) return;
+  const one = pxStopList.length === 1 ? pxStopList[0] : null;
+  $("px-stop-title").textContent = one ? `Stoppa ${one.title} för ${one.user}?` : `Stoppa alla ${pxStopList.length} strömmar?`;
+  $("px-stop-sub").textContent = one ? `Strömmen på ${one.device || "enheten"} avslutas direkt. ${one.user} ser meddelandet nedan på skärmen.`
+    : `${pxStopList.map((x) => `${x.title} (${x.user})`).join(", ")} avslutas direkt. Tittarna ser meddelandet nedan.`;
+  $("px-stop-ok").textContent = one ? "⏹ Stoppa strömmen" : `⏹ Stoppa alla ${pxStopList.length}`;
+  $("px-stop-err").hidden = true;
+  const d = $("px-stop"); if (d.showModal) d.showModal(); else d.setAttribute("open", "");
+}
+$("px-stop-cancel").addEventListener("click", () => $("px-stop").close());
+$("px-stop-custom").addEventListener("focus", () => { document.querySelector('#px-stop input[value="custom"]').checked = true; });
+$("px-stop-ok").addEventListener("click", async () => {
+  const sel = document.querySelector('#px-stop input[name="pxreason"]:checked').value;
+  const reason = sel === "custom" ? $("px-stop-custom").value.trim() : sel;
+  if (!reason) { $("px-stop-custom").focus(); return; }
+  const b = $("px-stop-ok"); b.disabled = true;
+  try {
+    const r = await fetch("api/plex/stop", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason, streams: pxStopList.map((x) => ({ server: x.server, session_id: x.session_id })) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || r.status);
+    if (j.errors && j.errors.length) alert(`Stoppade ${j.stopped.length}. Fel: ${j.errors.join("; ")}`);
+    $("px-stop").close();
+    load();
+  } catch (e) { $("px-stop-err").textContent = e.message; $("px-stop-err").hidden = false; }
+  finally { b.disabled = false; }
+});
 function plexTotals(ss) {
   return { streams: ss.length, direct: ss.filter((x) => x.decision !== "transcode").length, transcode: ss.filter((x) => x.decision === "transcode").length,
     remote: ss.filter((x) => !x.local).length, mbit: ss.reduce((a, x) => a + (x.bandwidth_kbps || 0), 0) / 1000 };
@@ -420,14 +454,14 @@ function plexServerPane(s, ss) {
   return `<p class="cmetaline">${s.version ? "Plex Media Server " + esc(String(s.version).split("-")[0]) + " · " : ""}${s.ok ? "svarar" : "svarar inte"}</p>
     ${!s.ok && s.error ? `<div class="problem"><b>${esc(s.name)}</b>${esc(s.error)}</div>` : ""}
     <div class="psec"><h3>Bibliotek ${libs.length ? `<button type="button" class="btn px" data-pxref="${s.index}" data-sec="">⟳ Uppdatera alla</button>` : ""}</h3><div class="plibs">${libHtml}</div></div>
-    <div class="psec"><h3>Strömmar just nu <small>${t.streams} ${t.streams === 1 ? "ström" : "strömmar"} · ${t.transcode} omkodning · ${fmt(t.mbit, 1)} Mbit/s${t.remote ? ` · ${t.remote} utanför hemmet` : ""}</small></h3>
+    <div class="psec"><h3>Strömmar just nu <small>${t.streams} ${t.streams === 1 ? "ström" : "strömmar"} · ${t.transcode} omkodning · ${fmt(t.mbit, 1)} Mbit/s${t.remote ? ` · ${t.remote} utanför hemmet` : ""}</small>${stopAll(ss)}</h3>
       <div class="streams">${ss.length ? ss.map(streamHTML).join("") : '<div class="empty">Inga strömmar på den här servern just nu.</div>'}</div></div>`;
 }
 // Översikt: som tidigare – totalt för alla servrar och alla strömmar
 function plexAll(p) {
   const t = plexTotals(p.sessions);
   return `${p.servers.filter((x) => !x.ok && x.error).map((x) => `<div class="problem"><b>${esc(x.name)}</b>${esc(x.error)}</div>`).join("")}
-    <div class="psec"><h3>Strömmar just nu <small>${t.streams} ${t.streams === 1 ? "ström" : "strömmar"} totalt · ${t.direct} direkt · ${t.transcode} omkodning · ${fmt(t.mbit, 1)} Mbit/s${t.remote ? ` · ${t.remote} utanför hemmet` : ""}</small></h3>
+    <div class="psec"><h3>Strömmar just nu <small>${t.streams} ${t.streams === 1 ? "ström" : "strömmar"} totalt · ${t.direct} direkt · ${t.transcode} omkodning · ${fmt(t.mbit, 1)} Mbit/s${t.remote ? ` · ${t.remote} utanför hemmet` : ""}</small>${stopAll(p.sessions)}</h3>
       <div class="streams">${p.sessions.length ? p.sessions.map(streamHTML).join("") : '<div class="empty">Inga strömmar från Plex just nu.</div>'}</div></div>`;
 }
 function renderPlex(d) {
@@ -446,6 +480,10 @@ function renderPlex(d) {
 }
 window.plexSelect = (i) => { plexTab = String(i); tabSave("plexTab", plexTab); if (state.data) renderPlex(state.data); };
 $("plex-card").addEventListener("click", async (e) => {
+  const sb = e.target.closest("[data-pxstop]");
+  if (sb) { openStop([sb.dataset.pxstop]); return; }
+  const sa = e.target.closest("[data-pxstopall]");
+  if (sa) { openStop(sa.dataset.pxstopall.split(",")); return; }
   const tb = e.target.closest("[data-pxtab]");
   if (tb) { plexTab = tb.dataset.pxtab; tabSave("plexTab", plexTab); renderPlex(state.data); return; }
   const rb = e.target.closest("[data-pxref]");
