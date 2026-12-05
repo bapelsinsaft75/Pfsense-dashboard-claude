@@ -1,0 +1,125 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Stoppa ström i Plex</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Skiss: två sätt att stoppa en ström i Plex-rutan. */
+:root{--bg:#0a1017;--card:#0f1822;--fg:#d4e0ec;--muted:#6d8195;--line:#1c2937;--accent:#ffb547;--up:#5aa9ff;--ok:#3ddc84;--err:#ff6b6b;--plex:#e5a00d;
+  --track:#0b131c;--sel:#1a2c40;--mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;--cond:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{background:var(--bg);color:var(--fg);margin:0}
+body{font-family:var(--mono);font-size:12px;line-height:1.5}
+.wrap{max-width:1400px;margin:0 auto;padding:22px 16px 40px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+@media (max-width:1100px){.wrap{grid-template-columns:1fr}}
+.opt{display:grid;gap:10px;align-content:start}
+.opt>header h2{margin:0;font-family:var(--cond);font-size:22px;letter-spacing:.06em;text-transform:uppercase}
+.opt>header h2 span{color:var(--accent)}
+.opt>header p{margin:2px 0 0;color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);padding:14px;display:grid;gap:12px;position:relative}
+.h3{font-family:var(--cond);font-weight:600;font-size:14px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:flex;justify-content:space-between;align-items:center}
+.h3 small{font-family:var(--mono);text-transform:none;letter-spacing:0;color:var(--fg);font-size:11px;font-weight:400}
+.stream{display:grid;grid-template-columns:70px minmax(0,1fr);gap:12px;border:1px solid var(--line);background:var(--bg);padding:10px;position:relative}
+.poster{width:70px;height:104px;background:linear-gradient(160deg,#2f5d3a,#0f2416);display:grid;place-items:center;font-family:var(--cond);font-size:24px;color:#fff6}
+.poster.b{background:linear-gradient(160deg,#1f4a6e,#0a1a2a)}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.top b{font-weight:500;font-size:13px}
+.m{color:var(--muted);font-size:11px}
+.u::before{content:"● ";color:var(--plex)}
+.tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+.tag{font-size:10.5px;padding:1px 6px;border:1px solid #2a3d52}
+.tag.dp{color:var(--ok);border-color:rgba(61,220,132,.5)}.tag.tc{color:var(--accent);border-color:rgba(255,181,71,.5)}
+.prog{display:flex;gap:8px;align-items:center;margin-top:6px}
+.bar{flex:1;height:4px;background:var(--track)}.bar i{display:block;height:100%;background:var(--plex)}
+.state{color:var(--ok);font-size:11px}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid #2a3d52;background:var(--sel);font-family:var(--cond);font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--fg);white-space:nowrap}
+.btn.stop{color:var(--err);border-color:rgba(255,107,107,.55)}
+.btn.stopf{background:var(--err);color:#1a0608;border-color:var(--err)}
+.btn.sm{padding:1px 8px;font-size:12px}
+.stopbtn{position:absolute;right:10px;bottom:10px}
+.dlg{position:absolute;left:50%;top:50%;transform:translate(-50%,-30%);width:360px;background:#0b131c;border:1px solid #2a3d52;box-shadow:0 20px 50px -10px #000;padding:14px;display:grid;gap:10px;z-index:3}
+.dlg h4{margin:0;font-family:var(--cond);font-size:18px;letter-spacing:.04em}
+.radio{display:grid;gap:6px}
+.radio label{display:flex;gap:8px;align-items:center}
+.radio i{width:12px;height:12px;border-radius:50%;border:1px solid #2a3d52;flex:none}
+.radio i.on{border:4px solid var(--accent)}
+.inp{border:1px solid var(--line);background:var(--bg);padding:5px 8px;color:var(--muted)}
+.right{display:flex;justify-content:flex-end;gap:8px}
+.shade{position:absolute;inset:0;background:rgba(0,0,0,.45);z-index:2}
+.menu{position:absolute;right:10px;top:34px;z-index:2;width:220px;background:#0b131c;border:1px solid #2a3d52;box-shadow:0 12px 30px -10px #000;padding:5px;display:grid;gap:1px}
+.menu span{padding:5px 8px;display:flex;gap:8px}
+.menu span.r{color:var(--err)}
+.menu span.h{background:var(--sel)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:3px 0;width:100%}
+.dots{position:absolute;right:10px;top:8px;color:var(--muted);font-size:16px;letter-spacing:1px}
+.confirm{border:1px solid rgba(255,107,107,.55);background:rgba(255,107,107,.08);padding:8px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.confirm .m{flex:1 1 160px}
+.toast{border-left:3px solid var(--ok);background:var(--track);padding:6px 10px;font-size:11.5px}
+.pro{display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:11.5px}
+.pro div{border-left:2px solid var(--ok);padding-left:8px;color:var(--muted)}
+.pro div.con{border-color:var(--err)}
+.pro b{color:var(--fg);font-weight:500;display:block}
+.note{grid-column:1/-1;color:var(--muted);font-size:11.5px;border-left:2px solid var(--accent);padding-left:10px;display:grid;gap:4px}
+.note b{color:var(--fg);font-weight:500}
+.hl{outline:2px dashed var(--accent);outline-offset:3px}
+</style>
+<div class="wrap">
+
+<section class="opt">
+<header><h2><span>1</span> · Knapp på varje ström + meddelande</h2><p>En röd <b>⏹ Stoppa</b> nere till höger på varje ström. Klick öppnar en ruta där du väljer vilket meddelande tittaren ska se på sin skärm.</p></header>
+<div class="card">
+ <div class="h3">Strömmar just nu <small>2 strömmar · 1 omkodning · 16,4 Mbit/s</small></div>
+ <div class="stream"><span class="poster">BB</span><div>
+  <div class="top"><b>Breaking Bad</b><span class="m">S03E07</span></div><span class="m">One Minute · 2010</span>
+  <div class="m"><span class="u">Alex</span> Vardagsrum-TV · Plex för LG</div>
+  <div class="tags"><span class="tag dp">Direktuppspelning</span><span class="tag">1080p · H264</span><span class="tag">12,3 Mbit/s</span></div>
+  <div class="prog"><div class="bar"><i style="width:49%"></i></div><span class="state">▶ 23:14 / 47:02</span></div></div>
+  <span class="btn stop sm stopbtn hl">⏹ Stoppa</span></div>
+ <div class="stream"><span class="poster b">B</span><div>
+  <div class="top"><b>The Bear</b><span class="m">S02E06</span></div><span class="m">Fishes · 2023</span>
+  <div class="m"><span class="u">Morfar</span> iPad · utanför hemmet</div>
+  <div class="tags"><span class="tag tc">Omkodning 4K → 720p</span><span class="tag">4,1 Mbit/s</span></div>
+  <div class="prog"><div class="bar"><i style="width:73%"></i></div><span class="state">▶ 47:55 / 1:06:00</span></div></div>
+  <span class="btn stop sm stopbtn">⏹ Stoppa</span></div>
+ <div class="shade"></div>
+ <div class="dlg">
+  <h4>Stoppa Breaking Bad för Alex?</h4>
+  <span class="m">Strömmen på Vardagsrum-TV avslutas direkt. Alex ser meddelandet nedan på skärmen.</span>
+  <div class="radio">
+   <label><i class="on"></i>Servern startas om strax – försök igen om en stund.</label>
+   <label><i></i>Strömmen stoppades av administratören.</label>
+   <label><i></i>Det är dags att sova 😴</label>
+   <label><i></i>Eget meddelande:</label>
+   <span class="inp">Skriv ett meddelande …</span>
+  </div>
+  <div class="right"><span class="btn">Avbryt</span><span class="btn stopf">⏹ Stoppa strömmen</span></div>
+ </div>
+</div>
+<div class="pro"><div><b>Fördel</b>Tydligt och svårt att trycka fel. Du bestämmer vad tittaren får läsa.</div><div class="con"><b>Nackdel</b>Två klick och en ruta varje gång.</div></div>
+</section>
+
+<section class="opt">
+<header><h2><span>2</span> · Meny ⋯ + snabb bekräftelse</h2><p>En diskret <b>⋯</b>-meny på varje ström med <b>Stoppa</b>. Bekräftelsen visas direkt i kortet, utan ruta. I serverns rubrik finns även <b>Stoppa alla</b>.</p></header>
+<div class="card">
+ <div class="h3">Strömmar just nu <span class="btn stop sm">⏹ Stoppa alla (2)</span></div>
+ <div class="stream"><span class="poster">BB</span><div>
+  <div class="top"><b>Breaking Bad</b><span class="m">S03E07</span></div><span class="m">One Minute · 2010</span>
+  <div class="m"><span class="u">Alex</span> Vardagsrum-TV · Plex för LG</div>
+  <div class="tags"><span class="tag dp">Direktuppspelning</span><span class="tag">1080p · H264</span></div>
+  <div class="confirm"><span class="m"><b style="color:var(--fg);font-weight:500">Stoppa för Alex?</b> Tittaren ser ”Strömmen stoppades av administratören.”</span><span class="btn sm">Nej</span><span class="btn sm stopf">Ja, stoppa</span></div></div>
+  <span class="dots">⋯</span></div>
+ <div class="stream"><span class="poster b">B</span><div>
+  <div class="top"><b>The Bear</b><span class="m">S02E06</span></div><span class="m">Fishes · 2023</span>
+  <div class="m"><span class="u">Morfar</span> iPad · utanför hemmet</div>
+  <div class="tags"><span class="tag tc">Omkodning 4K → 720p</span></div>
+  <div class="prog"><div class="bar"><i style="width:73%"></i></div><span class="state">▶ 47:55 / 1:06:00</span></div></div>
+  <span class="dots hl">⋯</span>
+  <div class="menu"><span class="r h">⏹ Stoppa strömmen</span><span class="r">⏹ Stoppa med eget meddelande …</span><hr><span>Visa i Plex</span></div></div>
+ <div class="toast">✓ Strömmen för Alex stoppades 21:42. Syns under Händelser.</div>
+</div>
+<div class="pro"><div><b>Fördel</b>Snabbt och diskret – kortet ser ut som förut tills du behöver knappen. Stoppa alla vid serverunderhåll.</div><div class="con"><b>Nackdel</b>Knappen är lite gömd; på mobil kräver ⋯ ett extra tryck.</div></div>
+</section>
+
+<div class="note">
+ <span><b>I båda:</b> stoppade strömmar loggas under Händelser (”Plex: stoppade Breaking Bad för Alex”). Fungerar på både Peters Plex och Alex Plex – men Plex kräver att token tillhör serverns ägare och att ägaren har <b>Plex Pass</b>. Saknas det visas ett tydligt fel i stället för knappen.</span>
+</div>
+</div>
