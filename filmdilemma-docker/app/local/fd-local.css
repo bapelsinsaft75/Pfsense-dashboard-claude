@@ -408,3 +408,8 @@ header button.fd-has-msg::after{content:"";position:absolute;top:6px;left:34px;w
 @keyframes fd-alert-in{from{opacity:0;transform:translateY(-6px)}}
 @media (max-width:600px){.fd-alerts{left:8px;right:8px;width:auto}.fd-alert{font-size:13px}}
 @media (prefers-reduced-motion:reduce){.fd-alert{animation:none}}
+
+/* Kontoväljare under Användare */
+.fd-local-root .adm-pick { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; max-width: 520px; }
+.fd-local-root .adm-pick-sel { width: 100%; padding: 11px 12px; font-size: 16px; color: inherit; background: var(--surface, #18181c); border: 1px solid var(--hairline, #2e2e36); border-radius: 12px; }
+.fd-local-root .adm-user[hidden] { display: none !important; }

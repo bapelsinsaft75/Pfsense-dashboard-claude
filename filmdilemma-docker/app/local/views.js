@@ -1401,8 +1401,35 @@
     root.appendChild(msg);
 
     var listHead = el("h2", "adm-h2", "Konton");
+    var pickWrap = el("label", "adm-pick");
+    pickWrap.appendChild(el("span", "small", "Välj ett konto för att se och ändra behörigheter"));
+    var pickSel = el("select", "adm-pick-sel"); pickSel.setAttribute("aria-label", "Välj konto");
+    pickWrap.appendChild(pickSel);
     var list = el("ul", "adm-list");
-    root.appendChild(listHead); root.appendChild(list);
+    root.appendChild(listHead); root.appendChild(pickWrap); root.appendChild(list);
+    var selUid = "";
+    try { selUid = sessionStorage.getItem("fd_adm_uid") || ""; } catch (e) {}
+    function showSel() {
+      try { sessionStorage.setItem("fd_adm_uid", selUid); } catch (e) {}
+      Array.prototype.forEach.call(list.children, function (li) { li.hidden = li.getAttribute("data-uid") !== selUid; });
+    }
+    pickSel.addEventListener("change", function () { selUid = pickSel.value; showSel(); });
+    function fillPicker(users) {
+      if (selUid && !users.some(function (u) { return String(u.id) === selUid; })) selUid = "";
+      pickSel.innerHTML = "";
+      var o0 = el("option", null, "— Välj användare (" + users.length + ") —"); o0.value = ""; pickSel.appendChild(o0);
+      users.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), "sv"); }).forEach(function (u) {
+        var f = [u.type === "local" ? "E-post" : "Plex"];
+        if (u.is_admin) f.push("admin");
+        if (u.blocked) f.push("blockerad");
+        else if (u.locked_until) f.push("spärrad");
+        else if (u.disabled) f.push(u.type === "local" ? "avstängd" : "ingen åtkomst");
+        if (u.id === data.me) f.push("du");
+        var o = el("option", null, (u.blocked || u.locked_until ? "⚠ " : "") + u.name + " · " + f.join(", "));
+        o.value = String(u.id); pickSel.appendChild(o);
+      });
+      pickSel.value = selUid;
+    }
 
     form.addEventListener("submit", async function (e) {
       e.preventDefault();
@@ -1420,7 +1447,9 @@
         pre.appendChild(el("div", null, "Lösenord: " + body.password));
         created.appendChild(pre);
         fName.value = fEmail.value = fPw.value = ""; fAdmin.checked = false;
-        renderList(d.users);
+        var nu = d.users.filter(function (x) { return x.email === body.email.trim().toLowerCase(); })[0];
+        if (nu) selUid = String(nu.id);
+        renderList(d.users); showSel();
       } catch (err) {
         msg.textContent = err.message; msg.className = "msg error";
       }
@@ -1429,8 +1458,10 @@
 
     function renderList(users) {
       list.innerHTML = "";
+      fillPicker(users);
       users.forEach(function (u) {
         var li = el("li", "adm-user" + (u.disabled ? " is-off" : ""));
+        li.setAttribute("data-uid", String(u.id)); li.hidden = String(u.id) !== selUid;
         var who = el("div", "adm-who");
         var top = el("div", "adm-name");
         top.appendChild(el("strong", null, u.name));
