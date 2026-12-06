@@ -632,7 +632,11 @@
       it.steps.filter(function (s) { return s.state === "current"; })[0] ||
       it.steps.slice().reverse().filter(function (s) { return s.state === "done"; })[0] || it.steps[0];
   }
+  function rqSearchTxt(s) {       // "senast sökt sön 17:36" under steget Söker
+    return s.key === "found" && s.state === "current" && s.last_search ? "senast sökt " + rqShort(s.last_search) : "";
+  }
   function rqStepTime(s) {
+    if (rqSearchTxt(s)) return rqSearchTxt(s);
     if (!s.at) return s.state === "current" && s.sub ? s.sub : "";
     return rqShort(s.at);
   }
@@ -860,6 +864,8 @@
           plex: s.sub && /letar/.test(s.sub) ? "Klar och sparad. Sidan letar efter den i Plex var 5:e minut i upp till en timme."
                                              : "Klar och sparad – syns i Plex efter nästa genomsökning av biblioteket."
         }[s.key] || s.sub || ""));
+        if (s.key === "found" && s.last_search)
+          d.appendChild(rqRows([["Senaste sökning", rqLong(s.last_search) + (s.last_search_note ? " (" + s.last_search_note + ")" : "")]]));
         if (s.at) d.appendChild(rqRows([["Sedan", rqLong(s.at)]]));
       } else if (s.state === "todo") {
         d.appendChild(el("p", "small", "Inte än."));
@@ -996,7 +1002,7 @@
           } else if (s.at) {
             val = rqShort(s.at) + (s.by && s.key !== "requested" ? " · " + s.by : s.by ? " · " + s.by : "") +
               (s.key === "found" && s.sub ? " · " + s.sub.split(" · ")[0] : s.key === "approved" && s.sub ? " · " + s.sub : "");
-          } else val = s.state === "todo" ? "–" : (s.sub || "");
+          } else val = s.state === "todo" ? "–" : (rqSearchTxt(s) || s.sub || "");
           if (s.label !== BASE[s.key] && s.state !== "todo" && !(s.key === "download" && s.state === "current"))
             val = s.label + (val && val !== "–" ? " · " + val : "");
           r.appendChild(el("span", "rq-c-sv", val));
@@ -1026,7 +1032,7 @@
         r.appendChild(el("b", null, s.label));
         var v = s.key === "download" && s.state === "current" && it.download
           ? (s.at ? "sedan " + rqParts(s.at).hm : "") + (it.download.pct != null ? " · " + it.download.pct + " %" : "")
-          : s.at ? rqShort(s.at) + (s.key === "approved" && s.by && s.by !== "automatiskt" ? " (" + s.by + ")" : "") : (s.state === "todo" ? "" : s.sub || "");
+          : s.at ? rqShort(s.at) + (s.key === "approved" && s.by && s.by !== "automatiskt" ? " (" + s.by + ")" : "") : (s.state === "todo" ? "" : rqSearchTxt(s) || s.sub || "");
         r.appendChild(document.createTextNode(" " + v));
         tipEl.appendChild(r);
       });

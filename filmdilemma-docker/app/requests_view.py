@@ -315,7 +315,12 @@ def _track(c):
                            "step": "found", "state": "failed"})
                 problem = "Ingen bra version hittades"
             else:
-                S["found"].update(state="current", label="Söker")
+                # Senaste sökningen: från bevakningen, annars Sök igen på sidan, annars godkännandet (första sökningen)
+                own_at = max([o["at"] for o in c.get("own") or [] if o.get("at")] or [0])
+                last, how = max(ls or 0, own_at), None
+                if not last:
+                    last, how = S["approved"]["at"] or 0, "när önskan godkändes"
+                S["found"].update(state="current", label="Söker", last_search=last or None, last_search_note=how)
 
         # 4. Laddas ner
         dl = None
