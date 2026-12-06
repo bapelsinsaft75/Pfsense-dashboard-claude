@@ -256,7 +256,9 @@ def _track(c):
     elif ap == "pending":
         S["approved"].update(state="current", label="Väntar på godkännande")
     elif ap == "waiting":
-        S["approved"].update(state="current", label="Tas emot", sub="plockas upp inom några minuter")
+        late = c.get("requested_at") and now - c["requested_at"] > 1800
+        S["approved"].update(state="current", label="Tas emot",
+                             sub="har inte plockats upp än" if late else "plockas upp inom några minuter")
     if plex_info and S["approved"]["state"] != "done" and ap != "declined":
         S["approved"].update(state="done", label="Godkänd")
 

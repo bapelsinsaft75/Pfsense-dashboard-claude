@@ -849,7 +849,12 @@
           s.key === "approved" && s.label === "Nekad" ? "Önskan godkändes inte." : "Ta bort önskan och önska igen från film- eller seriesidan."));
       } else if (s.state === "current" && s.key !== "download") {
         d.appendChild(el("p", "small", {
-          approved: "En administratör behöver godkänna önskan innan sökningen startar.",
+          approved: s.label === "Tas emot"
+            ? (/inte plockats/.test(s.sub || "")
+              ? "Önskan har inte plockats upp än. Den brukar tas emot inom några minuter." +
+                (DATA && DATA.is_admin ? " Kontrollera att kontot får önska automatiskt från sin bevakningslista i Plex." : " Kontakta administratören om det dröjer.")
+              : "Önskan är mottagen och skickas vidare automatiskt inom några minuter. Sedan startar sökningen.")
+            : "En administratör behöver godkänna önskan innan sökningen startar.",
           found: "Letar efter en bra version. Det kan ta en stund om titeln är ny eller ovanlig.",
           done: "Filen läggs in i biblioteket.",
           plex: s.sub && /letar/.test(s.sub) ? "Klar och sparad. Sidan letar efter den i Plex var 5:e minut i upp till en timme."
