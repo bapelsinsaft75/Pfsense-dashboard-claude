@@ -29,6 +29,15 @@ class UserState:
         conn = db.connect()
         self.plex = {r["tmdb_id"]: r["rating_key"] for r in conn.execute("SELECT tmdb_id, rating_key FROM plex_library")}
         if user_id:
+            # Två Plex-servrar: titlar som finns på båda pekar på den server användaren har tillgång till
+            for r in conn.execute("""SELECT i.tmdb_id, i.rating_key FROM plex_items i
+                    JOIN user_sections us ON us.user_id=? AND us.section_key=i.section_key
+                    JOIN plex_library l ON l.tmdb_id=i.tmdb_id
+                    LEFT JOIN plex_items li ON li.rating_key=l.rating_key
+                    WHERE i.section_key LIKE 's2:%' AND l.rating_key NOT LIKE 's2:%'
+                      AND COALESCE(li.section_key,'') NOT IN (SELECT section_key FROM user_sections WHERE user_id=?)""",
+                                  (user_id, user_id)):
+                self.plex[r["tmdb_id"]] = r["rating_key"]
             self.ratings = {r["movie_id"]: r["rating"] for r in
                             conn.execute("SELECT movie_id, rating FROM ratings WHERE user_id=?", (user_id,))}
             self.watched = {r["movie_id"] for r in conn.execute("SELECT movie_id FROM watched WHERE user_id=?", (user_id,))}

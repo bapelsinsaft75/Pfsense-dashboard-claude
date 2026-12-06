@@ -43,36 +43,38 @@ def _explain(ex, url):
     return (f"Kunde inte ansluta till {host}: {text}", None)
 
 
-async def test_plex():
-    r = _result("plex", config.PLEX_URL, bool(config.PLEX_URL and config.PLEX_TOKEN))
+async def test_plex(srv=None):
+    srv = srv or plex.PRIMARY
+    sfx = "" if srv is plex.PRIMARY else "_2"
+    r = _result("plex" if not sfx else "plex2", srv.url, bool(srv.url and srv.token))
     if not r["configured"]:
-        r["message"] = "Plex är inte inställt (PLEX_URL och PLEX_TOKEN)."
+        r["message"] = f"Plex är inte inställt (PLEX_URL{sfx} och PLEX_TOKEN{sfx})."
         return r
     t0 = time.monotonic()
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT, verify=False) as c:
-            idr = await c.get(f"{config.PLEX_URL}/identity", headers={"Accept": "application/json"})
+            idr = await c.get(f"{srv.url}/identity", headers={"Accept": "application/json"})
             r["ms"] = round((time.monotonic() - t0) * 1000)
             if idr.status_code != 200:
                 r["message"] = f"Plex svarade {idr.status_code} på /identity."
-                r["hint"] = "Kontrollera att PLEX_URL pekar på Plex Media Server (oftast port 32400)."
+                r["hint"] = f"Kontrollera att PLEX_URL{sfx} pekar på Plex Media Server (oftast port 32400)."
                 return r
             ident = idr.json().get("MediaContainer", {})
             r["details"].append(f"Plex Media Server {ident.get('version') or ''}".strip())
-            secs = await c.get(f"{config.PLEX_URL}/library/sections", headers=plex._headers(config.PLEX_TOKEN))
+            secs = await c.get(f"{srv.url}/library/sections", headers=plex._headers(srv.token))
             if secs.status_code in (401, 403):
-                r["message"] = "Servern nås, men PLEX_TOKEN godkänns inte."
+                r["message"] = f"Servern nås, men PLEX_TOKEN{sfx} godkänns inte."
                 r["hint"] = "Hämta en ny token från Plex (Hämta XML för en titel → X-Plex-Token i adressen)."
                 return r
             secs.raise_for_status()
             dirs = secs.json().get("MediaContainer", {}).get("Directory") or []
             r["details"].append(f"{len(dirs)} bibliotek: " + ", ".join(d.get("title", "?") for d in dirs[:8])
                                 + (" …" if len(dirs) > 8 else ""))
-            mid = await plex.server_identity()
+            mid = await plex.server_identity(srv)
             if mid:
                 r["details"].append("Serverns id hittat (används för att kontrollera vilka Plex-konton som får logga in)")
     except (httpx.HTTPError, ValueError) as ex:
-        r["message"], r["hint"] = _explain(ex, config.PLEX_URL)
+        r["message"], r["hint"] = _explain(ex, srv.url)
         return r
     r["ok"] = True
     r["message"] = "Anslutningen till Plex fungerar."
@@ -311,6 +313,8 @@ def get_test(service):
         return test_imdb
     if service == "plex":
         return test_plex
+    if service == "plex2":
+        return lambda: test_plex(plex.SECOND)
     if service == "seerr":
         return test_seerr
     if service in ("radarr", "sonarr"):

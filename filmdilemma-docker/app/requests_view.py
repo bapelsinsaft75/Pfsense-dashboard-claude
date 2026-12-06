@@ -633,7 +633,7 @@ async def build(user_row, scope="mine"):
                 ctx["torrents"] = torrents
         tr = _track(ctx)
         pst = next((x for x in tr["steps"] if x["key"] == "plex"), None)
-        if pst and pst["state"] == "current" and config.PLEX_URL:
+        if pst and pst["state"] == "current" and plex.configured():
             if plex.watch_for(lid, base["media_type"]):
                 pst["sub"] = "letar i Plex var 5:e minut"
         base.pop("_title_info", None)

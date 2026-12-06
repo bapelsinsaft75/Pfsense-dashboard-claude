@@ -18,6 +18,8 @@
   <Config Name="TMDB_TOKEN" Target="TMDB_TOKEN" Default="" Mode="" Description="TMDB API Read Access Token (börjar med eyJ)" Type="Variable" Display="always" Required="true" Mask="true"></Config>
   <Config Name="PLEX_URL" Target="PLEX_URL" Default="" Mode="" Description="Din Plex-server, t.ex. http://192.168.2.10:32400" Type="Variable" Display="always" Required="true" Mask="false"></Config>
   <Config Name="PLEX_TOKEN" Target="PLEX_TOKEN" Default="" Mode="" Description="Plex-token för ditt admin-konto" Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="PLEX_URL_2" Target="PLEX_URL_2" Default="" Mode="" Description="Valfri andra Plex-server (t.ex. Nyaplexen), t.ex. http://192.168.2.11:32400" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="PLEX_TOKEN_2" Target="PLEX_TOKEN_2" Default="" Mode="" Description="Plex-token för admin-kontot på den andra servern" Type="Variable" Display="always" Required="false" Mask="true"></Config>
   <Config Name="WATCH_REGION" Target="WATCH_REGION" Default="SE" Mode="" Description="Land för streamingtjänster" Type="Variable" Display="always" Required="false" Mask="false">SE</Config>
   <Config Name="MAX_MOVIES" Target="MAX_MOVIES" Default="20000" Mode="" Description="Antal filmer vid första importen" Type="Variable" Display="advanced" Required="false" Mask="false">20000</Config>
   <Config Name="MAX_SHOWS" Target="MAX_SHOWS" Default="4000" Mode="" Description="Antal TV-serier som importeras från TMDB" Type="Variable" Display="advanced" Required="false" Mask="false">4000</Config>

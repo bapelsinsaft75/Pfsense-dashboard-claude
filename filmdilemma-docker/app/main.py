@@ -476,7 +476,7 @@ async def admin_users_plex_check(request):
     u, e = _require_admin(request)
     if e:
         return e
-    if not (config.PLEX_URL and config.PLEX_TOKEN):
+    if not plex.configured():
         return err("Plex-servern är inte konfigurerad.", 400)
     if rate_limited(request, "plexcheck", 6, 300):
         return err("Vänta några minuter innan du kör kontrollen igen.", 429)
@@ -516,7 +516,10 @@ async def admin_connections(request):
     if e:
         return e
     rows = ([{"service": "plex", "name": "Plex", "url": config.PLEX_URL or None,
-                "configured": bool(config.PLEX_URL and config.PLEX_TOKEN), "settings": ["PLEX_URL", "PLEX_TOKEN"]},
+                "configured": bool(plex.PRIMARY.url and plex.PRIMARY.token), "settings": ["PLEX_URL", "PLEX_TOKEN"]},
+               {"service": "plex2", "name": plex.SECOND.name, "default_name": plex.SECOND.name, "url": config.PLEX_URL_2 or None,
+                "configured": bool(config.PLEX_URL_2 and config.PLEX_TOKEN_2), "optional": True,
+                "settings": ["PLEX_URL_2", "PLEX_TOKEN_2"]},
                {"service": "seerr", "name": "Seerr", "url": config.SEERR_URL or None,
                 "configured": bool(config.SEERR_URL and config.SEERR_API_KEY), "settings": ["SEERR_URL", "SEERR_API_KEY"]},
                {"service": "tvdb", "name": "TheTVDB", "url": tvdb.API, "configured": tvdb.configured(),
@@ -555,7 +558,7 @@ async def admin_connection_name(request):
     if e:
         return e
     service = request.path_params["service"]
-    if service not in ("plex", "seerr", "radarr", "sonarr", "tvdb", "imdb", "pfsense") and not any(q["id"] == service for q in config.QBITTORRENTS):
+    if service not in ("plex", "plex2", "seerr", "radarr", "sonarr", "tvdb", "imdb", "pfsense") and not any(q["id"] == service for q in config.QBITTORRENTS):
         return err("Okänd anslutning.", 404)
     name = " ".join(str((await body_json(request)).get("name") or "").split())[:40]
     db.set_meta(f"{service}_name", name)
@@ -1803,7 +1806,7 @@ async def watched_get(request):
 async def local_config(request):
     u = current_user(request)
     return ok({
-        "plex_configured": bool(config.PLEX_URL and config.PLEX_TOKEN),
+        "plex_configured": plex.configured(),
         "request_backend": config.request_backend(),
         "request_mode": config.REQUEST_MODE,
         "require_login": config.REQUIRE_LOGIN,
@@ -1885,7 +1888,7 @@ async def local_movie_status(request):
         "request_mode": config.REQUEST_MODE,
         "request_detail": public_detail(req["status"], req["detail"]) if req else None,
         "logged_in": bool(u),
-        "plex_configured": bool(config.PLEX_URL and config.PLEX_TOKEN),
+        "plex_configured": plex.configured(),
     })
 
 
@@ -2191,7 +2194,7 @@ async def local_request_plex_scan(request):
     u, it, e = await _admin_request_item(request)
     if e:
         return e
-    if not (config.PLEX_URL and config.PLEX_TOKEN):
+    if not plex.configured():
         return err("Plex är inte inställt.", 409)
     if time.time() - _search_at.get(("plex", it["movie_id"]), 0) < 60:
         return err("En genomsökning pågår redan. Vänta en minut.", 429)
@@ -2232,7 +2235,7 @@ async def local_request_plex_link(request):
     if e:
         return e
     rk = str((await body_json(request)).get("rating_key") or "").strip()
-    if not rk.isdigit():
+    if not plex.valid_rk(rk):
         return err("Välj en titel i Plex.", 400)
     try:
         res = await plex.link_item(rk, it["movie_id"])
@@ -2597,12 +2600,11 @@ async def local_plex_item(request):
     keys = _user_section_keys(u)
     row = conn.execute("SELECT * FROM plex_items WHERE rating_key=? AND section_key IN (%s) LIMIT 1"
                        % ",".join("?" * max(1, len(keys))), (rk, *(keys or [""]))).fetchone()
-    urow = conn.execute("SELECT server_token FROM users WHERE id=?", (u["id"],)).fetchone()
-    user_token = (urow["server_token"] if urow else None) or config.PLEX_TOKEN
+    user_token = plex.tokens_for(u["id"])          # {serverprefix: token}
     # Plex-konto med bibliotek på sidan som inte delats i Plex: serverns token och egen historik på sidan
     may_borrow = not accounts.is_local(u) and not u["plex_owner"] and (u["is_admin"] or accounts.site_perms(u))
     borrowed = _borrowed(u, row["section_key"]) if row else None
-    token = config.PLEX_TOKEN if borrowed or (borrowed is None and may_borrow) else user_token
+    token = plex.ADMIN if borrowed or (borrowed is None and may_borrow) else user_token
     try:
         # Hämtas med användarens egen token – Plex nekar titlar personen inte har tillgång till
         meta, seasons = await plex.item_details(rk, token)
@@ -2696,7 +2698,7 @@ async def local_plex_item(request):
 
 
 _latest_cache = {}
-_IMG_PATH = re.compile(r"^/library/metadata/\d+/(thumb|art)(/\d+)?$")
+_IMG_PATH = re.compile(r"^(s2:)?/library/metadata/\d+/(thumb|art)(/\d+)?$")
 
 
 LATEST_GROUPS = {   # menyval under Senaste som visar det senaste i vissa bibliotek (matchas på namn)
@@ -2730,14 +2732,13 @@ async def local_plex_latest(request):
     if hit and time.time() - hit[0] < 120 and request.query_params.get("refresh") != "1":
         return ok(hit[1])
     conn = db.connect()
-    token = (conn.execute("SELECT server_token FROM users WHERE id=?", (u["id"],)).fetchone() or {})["server_token"] \
-        or config.PLEX_TOKEN
+    token = plex.tokens_for(u["id"])
     lent = {k for k in keys if _borrowed(u, k)}      # bibliotek på sidan som inte delats i Plex
     try:
         yr = year if kind == "movies" else None
         items = await plex.latest(token, keys - lent, kind, 30, yr) if keys - lent else []
         if lent:
-            extra = await plex.latest(config.PLEX_TOKEN, lent, kind, 30, yr)
+            extra = await plex.latest(plex.ADMIN, lent, kind, 30, yr)
             for it in extra:
                 it["_lent"] = True
             items = sorted(items + extra, key=lambda i: i.get("addedAt") or 0, reverse=True)[:30]
@@ -2920,8 +2921,7 @@ async def local_plex_section_home(request):
         return ok(hit[1])
     local_user = accounts.is_local(u)
     lent = _borrowed(u, key)
-    token = config.PLEX_TOKEN if (local_user or lent) else (
-        (conn.execute("SELECT server_token FROM users WHERE id=?", (u["id"],)).fetchone() or {})["server_token"] or config.PLEX_TOKEN)
+    token = plex.ADMIN if (local_user or lent) else plex.tokens_for(u["id"])
     local = {r["rating_key"]: (r["tmdb_id"], r["poster_path"]) for r in conn.execute(
         "SELECT i.rating_key, i.tmdb_id, m.poster_path FROM plex_items i LEFT JOIN movies m ON m.id=i.tmdb_id "
         "WHERE i.section_key=?", (key,))}
@@ -3022,7 +3022,7 @@ async def local_subs(request):
     if e:
         return e
     rk = request.path_params["rk"]
-    if not rk.isdigit():
+    if not plex.valid_rk(rk):
         return err("Okänd titel.", 404)
     if request.method == "GET":
         return ok(_custom_subs(u["id"], rk))
@@ -3063,6 +3063,21 @@ async def local_sub_file(request):
     return Response(row["vtt"], media_type="text/vtt; charset=utf-8", headers={"Cache-Control": "no-store"})
 
 
+def _play_candidates(u, rk):
+    """Samma film/serie (samma TMDB-koppling) i de bibliotek personen har tillgång till, på alla Plex-servrar."""
+    conn = db.connect()
+    row = conn.execute("SELECT tmdb_id, type FROM plex_items WHERE rating_key=?", (rk,)).fetchone()
+    if not row or not row["tmdb_id"]:
+        return [rk]
+    keys = set(_user_section_keys(u))
+    out = [rk]
+    for r in conn.execute("SELECT rating_key, section_key FROM plex_items WHERE tmdb_id=? AND type=? AND rating_key<>?",
+                          (row["tmdb_id"], row["type"], rk)):
+        if r["section_key"] in keys and plex.split(r["rating_key"])[0] and r["rating_key"] not in out:
+            out.append(r["rating_key"])
+    return out
+
+
 @route("/api/local/play/{rk}", methods=("POST",))
 async def local_play_start(request):
     u, e = require_user(request)
@@ -3079,8 +3094,24 @@ async def local_play_start(request):
         # med serverns token (shared = de som delats i Plex)
         shared = accounts.plex_shared(u["id"]) if not accounts.is_local(u) and not u["plex_owner"] \
             and (u["is_admin"] or accounts.site_perms(u)) else None
-        d = await player.start(u, request.path_params["rk"], bool(b.get("from_start")), num(b.get("subtitle")), at,
-                               num(b.get("audio")), allowed, shared)
+        rk = request.path_params["rk"]
+        # Finns titeln på båda Plex-servrarna väljs en av dem (bara vid start – byte av spår stannar på samma)
+        cands = [rk]
+        if at is None and b.get("subtitle") is None and b.get("audio") is None:
+            cands = await player.choose_order(u, _play_candidates(u, rk))
+        d, last = None, None
+        for i, cand in enumerate(cands):
+            try:
+                d = await player.start(u, cand, bool(b.get("from_start")), num(b.get("subtitle")), at,
+                                       num(b.get("audio")), allowed, shared)
+                break
+            except Exception as ex:  # noqa: BLE001
+                last = ex
+                if i == len(cands) - 1:
+                    raise
+                log.info("Uppspelning av %s gick inte, provar nästa: %s", cand, ex)
+        if d is None:
+            raise last
         d["custom_subtitles"] = _custom_subs(u["id"], d["rating_key"])
         return ok(d)
     except plex.PlexError as ex:
@@ -3186,7 +3217,7 @@ async def local_play_timeline(request):
 async def local_plex_img(request):
     """Bild från Plex-servern (affischer för avsnitt m.m.). Bara bildvägar under /library/metadata tillåts."""
     path = request.query_params.get("path") or ""
-    if not _IMG_PATH.match(path) or not (config.PLEX_URL and config.PLEX_TOKEN):
+    if not _IMG_PATH.match(path) or not plex.configured():
         return Response(status_code=404)
     try:
         status, ctype, content = await plex.thumb(path)
@@ -3203,7 +3234,7 @@ async def local_plex_thumb(request):
     art = request.query_params.get("kind") == "art"
     row = db.connect().execute("SELECT thumb, art FROM plex_items WHERE rating_key=? LIMIT 1", (rk,)).fetchone()
     path = row and (row["art"] if art else row["thumb"])
-    if not path or not (config.PLEX_URL and config.PLEX_TOKEN):
+    if not path or not plex.configured():
         return Response(status_code=404)
     try:
         status, ctype, content = await plex.thumb(path, *((1280, 720) if art else (300, 450)))
@@ -3295,7 +3326,7 @@ async def lifespan(app):
     tasks = [asyncio.create_task(_safe(import_if_empty()))]
     if imdb.ENABLED:
         tasks.append(asyncio.create_task(_safe(imdb.loop())))
-    if config.PLEX_URL and config.PLEX_TOKEN:
+    if plex.configured():
         _start_thread(plex.sync_loop, "plex-sync")
         _start_thread(plex.watch_loop, "plex-bevakning")
     if tmdb_import.configured():

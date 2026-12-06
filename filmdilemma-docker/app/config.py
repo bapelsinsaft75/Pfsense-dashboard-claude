@@ -15,6 +15,10 @@ REQUIRE_LOGIN = True   # sidan kräver alltid Plex-inloggning (första man ser �
 
 PLEX_URL = env("PLEX_URL").rstrip("/")
 PLEX_TOKEN = env("PLEX_TOKEN")
+# Valfri andra Plex-server (t.ex. en till server med egna bibliotek). Dess bibliotek och titlar får prefixet "s2:".
+PLEX_URL_2 = env("PLEX_URL_2").rstrip("/")
+PLEX_TOKEN_2 = env("PLEX_TOKEN_2")
+PLEX_NAME_2 = env("PLEX_NAME_2")
 PLEX_SYNC_MINUTES = int(env("PLEX_SYNC_MINUTES", "30") or 30)              # sett-historik och Seerr-status
 PLEX_LIBRARY_SYNC_HOURS = float(env("PLEX_LIBRARY_SYNC_HOURS", "12") or 12)  # biblioteken (filmer/serier i Plex)
 
@@ -104,10 +108,13 @@ def plex_machine_id():
 
 
 def plex_web_url(rating_key):
+    rk = str(rating_key or "")
     mid = plex_machine_id()
-    if not mid or not rating_key:
+    if rk.startswith("s2:"):
+        rk, mid = rk[3:], db.get_meta("plex_machine_id_s2")
+    if not mid or not rk:
         return None
-    return (f"https://app.plex.tv/desktop/#!/server/{mid}/details?key=%2Flibrary%2Fmetadata%2F{rating_key}")
+    return (f"https://app.plex.tv/desktop/#!/server/{mid}/details?key=%2Flibrary%2Fmetadata%2F{rk}")
 
 
 def request_backend():

@@ -165,6 +165,7 @@ Gör så här:
 | `MAX_SHOWS` | `4000` | Antal TV-serier som importeras (efter filmerna) |
 | `WATCH_REGION` | `SE` | Land för streamingtjänster |
 | `PLEX_URL` / `PLEX_TOKEN` | – | Din Plex-server och admin-token (krävs för inloggning) |
+| `PLEX_URL_2` / `PLEX_TOKEN_2` | – | Valfri andra Plex-server. Konton med tillgång till någon av servrarna kan logga in. Biblioteken från båda visas som ett, utan att det syns att det är två servrar. Finns en titel på båda väljs servern slumpvis vid **Spela här**. Har man redan börjat titta väljs servern där man slutade, och svarar inte den ena servern används den andra |
 | `PLEX_LIBRARY_SYNC_HOURS` | `12` | Hur ofta Plex-biblioteken synkas (knappen **Synka nu** på *Plex → Alla bibliotek* synkar direkt) |
 | `PLEX_SYNC_MINUTES` | `30` | Hur ofta sett-historik och Seerr-status synkas |
 | `PLAY_MAX_BITRATE` | `12000` | Högsta bithastighet (kbit/s) när du tittar direkt på sidan med **Watch** |

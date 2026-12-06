@@ -44,6 +44,106 @@ def _lan_client():
     return httpx.AsyncClient(timeout=20, verify=False)
 
 
+# ---------- Servrar ----------
+# Huvudservern (PLEX_URL/PLEX_TOKEN) har bibliotek och titlar utan prefix, precis som tidigare.
+# En andra server (PLEX_URL_2/PLEX_TOKEN_2) får prefixet "s2:" på biblioteks-id, titel-id och bildsökvägar,
+# så att samma id på två servrar aldrig blandas ihop. Anropen skickas till rätt server utifrån prefixet.
+
+class Server:
+    def __init__(self, prefix, url, token, name, col, meta_key):
+        self.prefix, self.url, self.token, self._name = prefix, url, token, name
+        self.col, self.meta_key = col, meta_key       # användarens token-kolumn, meta-nyckel för machineIdentifier
+
+    @property
+    def name(self):
+        """PLEX_NAME_2, annars serverns eget namn i Plex (sparas vid bibliotekssynken)."""
+        return self._name or db.get_meta(self.meta_key + "_name") or ("Plex" if not self.prefix else "Plex 2")
+
+    @property
+    def mid(self):
+        return db.get_meta(self.meta_key)
+
+    def key(self, raw):
+        return f"{self.prefix}{raw}" if raw not in (None, "") else raw
+
+
+PRIMARY = Server("", config.PLEX_URL, config.PLEX_TOKEN, None, "server_token", "plex_machine_id")
+SECOND = Server("s2:", config.PLEX_URL_2, config.PLEX_TOKEN_2, config.PLEX_NAME_2, "server_token2",
+                "plex_machine_id_s2")
+ADMIN = "__admin__"        # "token" som betyder serverns egen (administratörens) token
+
+
+def servers():
+    """Inställda Plex-servrar (huvudservern först)."""
+    return [s for s in (PRIMARY, SECOND) if s.url and s.token]
+
+
+def configured():
+    return bool(servers())
+
+
+def split(key):
+    """(server, id utan prefix) för ett biblioteks-/titel-id eller en bildsökväg. Okänd server -> (None, id)."""
+    key = str(key or "")
+    if key.startswith("s2:"):
+        return (SECOND if SECOND.url and SECOND.token else None), key[3:]
+    return (PRIMARY if PRIMARY.url and PRIMARY.token else None), key
+
+
+_RK = re.compile(r"^(s2:)?\d+$")
+
+
+def valid_rk(rk):
+    return bool(_RK.match(str(rk or "")))
+
+
+_TAG_FIELDS = ("ratingKey", "parentRatingKey", "grandparentRatingKey", "librarySectionID", "librarySectionKey",
+               "thumb", "art", "parentThumb", "grandparentThumb", "grandparentArt")
+
+
+def tag(srv, it):
+    """Sätter serverns prefix på id och bildsökvägar i en Plex-post (huvudservern: oförändrad)."""
+    if srv and srv.prefix and isinstance(it, dict):
+        for f in _TAG_FIELDS:
+            v = it.get(f)
+            if v not in (None, "") and not str(v).startswith(srv.prefix):
+                it[f] = f"{srv.prefix}{v}"
+        it["_server"] = srv.prefix
+    return it
+
+
+def user_tokens(urow, fallback=True):
+    """Användarens token per server: {prefix: token}. fallback: e-postkonton (inga Plex-token alls) använder
+    serverns egen token, som tidigare."""
+    toks = {}
+    keys = urow.keys() if hasattr(urow, "keys") else urow
+    for s in servers():
+        t = urow[s.col] if s.col in keys else None
+        if t:
+            toks[s.prefix] = t
+    if not toks and fallback:
+        toks = {s.prefix: ADMIN for s in servers()}
+    return toks
+
+
+def tokens_for(user_id, fallback=True):
+    row = db.connect().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    return user_tokens(row, fallback) if row else ({s.prefix: ADMIN for s in servers()} if fallback else {})
+
+
+def tok(srv, token):
+    """Token att använda mot srv. token: sträng (gäller huvudservern), ADMIN, eller {prefix: token}."""
+    if srv is None:
+        return None
+    if isinstance(token, dict):
+        token = token.get(srv.prefix)
+    elif token != ADMIN and srv is not PRIMARY:
+        token = None                           # en ensam token hör till huvudservern
+    if token == ADMIN:
+        return srv.token
+    return token
+
+
 # ---------- Inloggning ----------
 
 async def create_pin():
@@ -70,23 +170,40 @@ async def check_pin(pin_id):
         return r.json().get("authToken")
 
 
-async def server_identity():
-    """Hämtar och sparar din Plex-servers machineIdentifier."""
-    if not (config.PLEX_URL and config.PLEX_TOKEN):
+async def server_identity(srv=None):
+    """Hämtar och sparar Plex-serverns machineIdentifier (huvudservern om inget annat anges)."""
+    srv = srv or PRIMARY
+    if not (srv.url and srv.token):
         return None
-    mid = config.plex_machine_id()
+    mid = srv.mid
     if mid:
         return mid
     async with _lan_client() as c:
-        r = await c.get(f"{config.PLEX_URL}/identity", headers=_headers(config.PLEX_TOKEN))
+        r = await c.get(f"{srv.url}/identity", headers=_headers(srv.token))
         r.raise_for_status()
         mid = r.json()["MediaContainer"]["machineIdentifier"]
-    db.set_meta("plex_machine_id", mid)
+    db.set_meta(srv.meta_key, mid)
     return mid
 
 
+async def _identities():
+    """[(server, machineIdentifier)] för de servrar som går att nå."""
+    out = []
+    for srv in servers():
+        try:
+            mid = await server_identity(srv)
+        except Exception as e:  # noqa: BLE001
+            if srv is PRIMARY:
+                raise
+            log.info("Plex-server %s kunde inte nås: %s", srv.name, e)
+            mid = srv.mid
+        if mid:
+            out.append((srv, mid))
+    return out
+
+
 async def login_with_token(user_token):
-    """Kontrollerar att Plex-användaren har tillgång till din server och skapar/uppdaterar kontot."""
+    """Kontrollerar att Plex-användaren har tillgång till någon av dina servrar och skapar/uppdaterar kontot."""
     async with _client() as c:
         r = await c.get(f"{PLEX_TV}/user", headers=_headers(user_token))
         if r.status_code == 401:
@@ -94,18 +211,24 @@ async def login_with_token(user_token):
         r.raise_for_status()
         u = r.json()
 
-        mid = await server_identity()
-        if not mid:
+        ids = await _identities()
+        if not ids:
             raise PlexError("Plex-servern är inte konfigurerad (PLEX_URL och PLEX_TOKEN saknas).")
         r = await c.get(f"{PLEX_TV}/resources", params={"includeHttps": "1", "includeRelay": "0"},
                         headers=_headers(user_token))
         r.raise_for_status()
-        server = next((s for s in r.json() if s.get("clientIdentifier") == mid), None)
-    if not server:
+        res = r.json()
+    found = {}
+    for srv, mid in ids:
+        server = next((x for x in res if x.get("clientIdentifier") == mid), None)
+        if server:
+            found[srv.prefix] = server
+    if not found:
         raise PlexError("Ditt Plex-konto har inte tillgång till den här Plex-servern.")
 
-    owner = 1 if server.get("owned") else 0
-    server_token = server.get("accessToken") or user_token
+    owner = 1 if any(x.get("owned") for x in found.values()) else 0
+    tokens = {srv.col: ((found[srv.prefix].get("accessToken") or user_token) if srv.prefix in found else None)
+              for srv in (PRIMARY, SECOND)}
     conn = db.connect()
     row = conn.execute("SELECT id, admin_granted FROM users WHERE plex_id=?", (u["id"],)).fetchone()
     # Plex-konton: serverns ägare är alltid admin, övriga om administratören gjort dem till admin på sidan
@@ -114,13 +237,15 @@ async def login_with_token(user_token):
     now = int(time.time())
     if row:
         conn.execute("""UPDATE users SET username=?, email=?, thumb=?, is_admin=?, plex_token=?, server_token=?,
-            last_login=CURRENT_TIMESTAMP, disabled=0, verified_at=?, plex_owner=? WHERE id=?""",
-                     (name, u.get("email"), u.get("thumb"), is_admin, user_token, server_token, now, owner, row["id"]))
+            server_token2=?, last_login=CURRENT_TIMESTAMP, disabled=0, verified_at=?, plex_owner=? WHERE id=?""",
+                     (name, u.get("email"), u.get("thumb"), is_admin, user_token, tokens["server_token"],
+                      tokens["server_token2"], now, owner, row["id"]))
         uid = row["id"]
     else:
-        cur = conn.execute("""INSERT INTO users(plex_id,username,email,thumb,is_admin,plex_token,server_token,last_login,
-            disabled,verified_at,plex_owner) VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP,0,?,?)""",
-                           (u["id"], name, u.get("email"), u.get("thumb"), is_admin, user_token, server_token, now, owner))
+        cur = conn.execute("""INSERT INTO users(plex_id,username,email,thumb,is_admin,plex_token,server_token,
+            server_token2,last_login,disabled,verified_at,plex_owner) VALUES(?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,0,?,?)""",
+                           (u["id"], name, u.get("email"), u.get("thumb"), is_admin, user_token, tokens["server_token"],
+                            tokens["server_token2"], now, owner))
         uid = cur.lastrowid
     conn.commit()
     return uid
@@ -130,12 +255,15 @@ VERIFY_EVERY = 6 * 3600
 
 
 async def still_has_access(user_row):
-    """Har Plex-kontot fortfarande tillgång till din server? True/False, None om Plex inte gick att nå."""
+    """Har Plex-kontot fortfarande tillgång till någon av dina servrar? True/False, None om Plex inte gick att nå."""
     token = user_row["plex_token"]
     if not token:
         return False
-    mid = await server_identity()
-    if not mid:
+    try:
+        mids = {mid for _, mid in await _identities()}
+    except Exception:  # noqa: BLE001
+        return None
+    if not mids:
         return None
     try:
         async with _client() as c:
@@ -147,7 +275,7 @@ async def still_has_access(user_row):
         return False
     if r.status_code != 200:
         return None
-    return any(s.get("clientIdentifier") == mid for s in r.json())
+    return any(s.get("clientIdentifier") in mids for s in r.json())
 
 
 async def reverify_user(user_row, force=False):
@@ -194,51 +322,44 @@ def _xml_or_json(r, tag):
     return out
 
 
-async def import_users(admin_id=None):
-    """Hämtar alla Plex-konton som har tillgång till servern (ägaren, vänner och hemanvändare) och lägger in dem
-    på sidan. Befintliga konton får uppdaterat namn, e-post och bild; behörigheter på sidan rörs inte.
-    Biblioteken som delats i Plex sparas så att de gäller direkt, även innan personen loggat in."""
-    if not (config.PLEX_URL and config.PLEX_TOKEN):
-        raise PlexError("Plex-servern är inte konfigurerad (PLEX_URL och PLEX_TOKEN saknas).")
-    mid = await server_identity()
+async def _import_server(c, srv, all_keys):
+    """Konton med tillgång till en server: (people, pending, ss_ok). people = [{id, name, email, thumb, owner, sections}]."""
+    mid = await server_identity(srv)
     root = _plex_tv_root()
-    async with _client() as c:
-        r = await c.get(f"{PLEX_TV}/user", headers=_headers(config.PLEX_TOKEN))
-        if r.status_code == 401:
-            raise PlexError("Plex godkände inte PLEX_TOKEN.")
-        r.raise_for_status()
-        me = r.json()
-        r = await c.get(f"{root}/api/users", headers=_headers(config.PLEX_TOKEN))
-        r.raise_for_status()
-        friends = _xml_or_json(r, "User")
-        shared, ss_list, ss_ok = {}, [], False
-        try:
-            r = await c.get(f"{root}/api/servers/{mid}/shared_servers", headers=_headers(config.PLEX_TOKEN))
-            if r.status_code == 200:
-                ss_ok = True
-                for ss in _xml_or_json(r, "SharedServer"):
-                    ss_list.append(ss)
-                    secs = [str(x.get("key") or x.get("id")) for x in ss.get("Section", [])
-                            if str(x.get("shared", "1")) in ("1", "true", "True")]
-                    shared[str(ss.get("userID") or ss.get("userId") or "")] = secs
-        except Exception as e:  # noqa: BLE001
-            log.info("Delade bibliotek kunde inte hämtas från plex.tv: %s", e)
-    conn = db.connect()
-    all_keys = [r[0] for r in conn.execute("SELECT key FROM plex_sections")]
+    r = await c.get(f"{PLEX_TV}/user", headers=_headers(srv.token))
+    if r.status_code == 401:
+        raise PlexError("Plex godkände inte PLEX_TOKEN." if srv is PRIMARY else f"Plex godkände inte token för {srv.name}.")
+    r.raise_for_status()
+    me = r.json()
+    r = await c.get(f"{root}/api/users", headers=_headers(srv.token))
+    r.raise_for_status()
+    friends = _xml_or_json(r, "User")
+    shared, ss_list, ss_ok = {}, [], False
+    try:
+        r = await c.get(f"{root}/api/servers/{mid}/shared_servers", headers=_headers(srv.token))
+        if r.status_code == 200:
+            ss_ok = True
+            for ss in _xml_or_json(r, "SharedServer"):
+                ss_list.append(ss)
+                secs = [srv.key(str(x.get("key") or x.get("id"))) for x in ss.get("Section", [])
+                        if str(x.get("shared", "1")) in ("1", "true", "True")]
+                shared[str(ss.get("userID") or ss.get("userId") or "")] = secs
+    except Exception as e:  # noqa: BLE001
+        log.info("Delade bibliotek kunde inte hämtas från plex.tv: %s", e)
     people = [{"id": int(me["id"]), "name": me.get("username") or me.get("title") or me.get("email"),
-               "email": me.get("email"), "thumb": me.get("thumb"), "owner": True, "sections": all_keys}]
+               "email": me.get("email"), "thumb": me.get("thumb"), "owner": True, "sections": list(all_keys)}]
     seen = {people[0]["id"]}
     for f in friends:
-        servers = f.get("Server", [])
-        srv = next((s for s in servers if s.get("machineIdentifier") == mid), None)
+        servers_ = f.get("Server", [])
+        sv = next((x for x in servers_ if x.get("machineIdentifier") == mid), None)
         uid = str(f.get("id"))
         home = str(f.get("home", "0")) in ("1", "true", "True")
-        if not srv and uid not in shared and not home:
+        if not sv and uid not in shared and not home:
             continue                      # vän utan tillgång till just den här servern
         if uid in shared:
             secs = shared[uid]
-        elif srv and str(srv.get("allLibraries", "0")) in ("1", "true", "True"):
-            secs = all_keys
+        elif sv and str(sv.get("allLibraries", "0")) in ("1", "true", "True"):
+            secs = list(all_keys)
         else:
             secs = None                   # okänt: sätts när personen loggar in
         people.append({"id": int(f["id"]), "name": f.get("username") or f.get("title") or f.get("email") or f"plex{f['id']}",
@@ -261,15 +382,52 @@ async def import_users(admin_id=None):
         people.append({"id": sid, "name": ss.get("username") or ss.get("email") or f"plex{sid}",
                        "email": ss.get("email") or None, "thumb": ss.get("thumb"), "owner": False,
                        "sections": shared.get(str(sid))})
+    return people, pending, ss_ok
+
+
+async def import_users(admin_id=None):
+    """Hämtar alla Plex-konton som har tillgång till någon av servrarna (ägaren, vänner och hemanvändare) och lägger
+    in dem på sidan. Befintliga konton får uppdaterat namn, e-post och bild; behörigheter på sidan rörs inte.
+    Biblioteken som delats i Plex sparas så att de gäller direkt, även innan personen loggat in."""
+    if not configured():
+        raise PlexError("Plex-servern är inte konfigurerad (PLEX_URL och PLEX_TOKEN saknas).")
+    conn = db.connect()
+    keys_all = [r[0] for r in conn.execute("SELECT key FROM plex_sections")]
+    merged, order, pending, ss_ok = {}, [], 0, True
+    async with _client() as c:
+        for srv in servers():
+            own = [k for k in keys_all if (k.startswith(srv.prefix) if srv.prefix else ":" not in k)]
+            try:
+                ppl, pend, ok_ = await _import_server(c, srv, own)
+            except Exception as e:  # noqa: BLE001
+                if srv is PRIMARY:
+                    raise
+                log.warning("Import från %s misslyckades: %s", srv.name, e)
+                ss_ok = False
+                continue
+            pending += pend
+            ss_ok = ss_ok and ok_
+            for p in ppl:
+                m = merged.get(p["id"])
+                if not m:
+                    merged[p["id"]] = p
+                    order.append(p["id"])
+                    continue
+                m["owner"] = m["owner"] or p["owner"]
+                m["email"] = m["email"] or p["email"]
+                m["thumb"] = m["thumb"] or p["thumb"]
+                if p["sections"] is not None:
+                    m["sections"] = (m["sections"] or []) + [k for k in p["sections"] if k not in (m["sections"] or [])]
+    people = [merged[i] for i in order]
     added = updated = 0
     with conn:
         for p in people:
-            row = conn.execute("SELECT id, server_token FROM users WHERE plex_id=?", (p["id"],)).fetchone()
+            row = conn.execute("SELECT id, server_token, server_token2 FROM users WHERE plex_id=?", (p["id"],)).fetchone()
             if row:
                 conn.execute("UPDATE users SET username=?, email=COALESCE(?, email), thumb=COALESCE(?, thumb) WHERE id=?",
                              (p["name"], p["email"], p["thumb"], row["id"]))
                 uid, updated = row["id"], updated + 1
-                has_token = bool(row["server_token"])
+                has_token = bool(row["server_token"] or row["server_token2"])
             else:
                 cur = conn.execute("""INSERT INTO users(plex_id, username, email, thumb, is_admin, plex_owner, auth,
                     created_by, disabled) VALUES(?,?,?,?,?,?,'plex',?,0)""",
@@ -300,7 +458,7 @@ async def import_users(admin_id=None):
 
 async def import_users_if_stale(max_age, timeout=None):
     """Automatisk import av Plex-konton om det var längre än max_age sekunder sedan. Fel loggas bara."""
-    if not (config.PLEX_URL and config.PLEX_TOKEN):
+    if not configured():
         return None
     if time.time() - int(db.get_meta("plex_users_import_at") or 0) < max_age:
         return None
@@ -314,11 +472,12 @@ async def import_users_if_stale(max_age, timeout=None):
 
 # ---------- Bibliotek och sett-historik ----------
 
-async def _sections(c, token):
-    """Film- och seriebibliotek som token har tillgång till: [{key, title, type}]."""
-    r = await c.get(f"{config.PLEX_URL}/library/sections", headers=_headers(token))
+async def _sections(c, srv, token):
+    """Film- och seriebibliotek på srv som token har tillgång till: [{key (med prefix), raw, title, type, srv}]."""
+    r = await c.get(f"{srv.url}/library/sections", headers=_headers(token))
     r.raise_for_status()
-    return [{"key": str(d["key"]), "title": d.get("title") or d["key"], "type": d.get("type")}
+    return [{"key": srv.key(str(d["key"])), "raw": str(d["key"]), "title": d.get("title") or d["key"],
+             "type": d.get("type"), "srv": srv}
             for d in r.json()["MediaContainer"].get("Directory", []) if d.get("type") in ("movie", "show")]
 
 
@@ -350,11 +509,12 @@ def _tmdb_id(item):
 
 
 async def _section_items(c, token, section):
+    srv = section["srv"]
     plex_type = "1" if section["type"] == "movie" else "2"
-    r = await c.get(f"{config.PLEX_URL}/library/sections/{section['key']}/all",
+    r = await c.get(f"{srv.url}/library/sections/{section['raw']}/all",
                     params={"type": plex_type, "includeGuids": "1"}, headers=_headers(token), timeout=180)
     r.raise_for_status()
-    return r.json()["MediaContainer"].get("Metadata", []) or []
+    return [tag(srv, it) for it in r.json()["MediaContainer"].get("Metadata", []) or []]
 
 
 async def _resolve_ids(raw):
@@ -381,14 +541,31 @@ async def _resolve_ids(raw):
 
 async def sync_library():
     """Hämtar alla film- och seriebibliotek med innehåll (med admin-token) och kopplar dem till TMDB."""
-    if not (config.PLEX_URL and config.PLEX_TOKEN):
+    if not configured():
         return 0
     from . import tmdb_import
-    await server_identity()
-    sections, raw = [], []
+    sections, raw, failed = [], [], []
     async with _lan_client() as c:
-        for sec in await _sections(c, config.PLEX_TOKEN):
-            its = await _section_items(c, config.PLEX_TOKEN, sec)
+        secs = []
+        for srv in servers():
+            try:
+                await server_identity(srv)
+                secs += await _sections(c, srv, srv.token)
+            except Exception as e:  # noqa: BLE001
+                if srv is PRIMARY:
+                    raise
+                log.warning("Bibliotekssynk: %s kunde inte nås: %s", srv.name, e)
+                failed.append(srv.prefix)
+                continue
+            try:
+                r = await c.get(f"{srv.url}/", headers=_headers(srv.token))
+                fn = r.json()["MediaContainer"].get("friendlyName") if r.status_code == 200 else None
+                if fn:
+                    db.set_meta(srv.meta_key + "_name", str(fn)[:60])
+            except Exception:  # noqa: BLE001
+                pass
+        for sec in secs:
+            its = await _section_items(c, sec["srv"].token, sec)
             sections.append((sec["key"], sec["title"], sec["type"], len(its)))
             for it in its:
                 ids = _ext_ids(it)
@@ -422,14 +599,21 @@ async def sync_library():
         lid = local_id(r)
         if lid and lid not in library:
             library[lid] = (lid, r["rk"], r["title"], r["year"], r["added"])
+    keep = " OR ".join(["key LIKE 's2:%'"] if "s2:" in failed else []) or "0"
+    keep_items = keep.replace("key", "section_key")
     with conn:
-        conn.execute("DELETE FROM plex_sections")
-        conn.executemany("INSERT INTO plex_sections(key,title,type,item_count) VALUES(?,?,?,?)", sections)
-        conn.execute("DELETE FROM plex_items")
+        # En server som inte gick att nå behåller sina bibliotek och titlar från förra synken
+        conn.execute(f"DELETE FROM plex_sections WHERE NOT ({keep})")
+        conn.executemany("INSERT OR REPLACE INTO plex_sections(key,title,type,item_count) VALUES(?,?,?,?)", sections)
+        conn.execute(f"DELETE FROM plex_items WHERE NOT ({keep_items})")
         conn.executemany("""INSERT OR REPLACE INTO plex_items(section_key,rating_key,type,title,year,thumb,art,tmdb_id,
             imdb_id,tvdb_id,added_at,episodes,seasons,summary) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                          [(r["section"], r["rk"], r["type"], r["title"], r["year"], r["thumb"], r["art"], local_id(r),
                            r["imdb"], r["tvdb"], r["added"], r["episodes"], r["seasons"], r["summary"]) for r in raw])
+        if failed:
+            for r in conn.execute("SELECT tmdb_id, rating_key, title, year, added_at FROM plex_items "
+                                  f"WHERE ({keep_items}) AND tmdb_id IS NOT NULL").fetchall():
+                library.setdefault(r[0], tuple(r))
         conn.execute("DELETE FROM plex_library")
         conn.executemany("INSERT INTO plex_library(tmdb_id,rating_key,title,year,added_at) VALUES(?,?,?,?,?)",
                          list(library.values()))
@@ -444,20 +628,34 @@ async def sync_library():
 
 async def sync_watched(user_id):
     """Sparar vilka bibliotek användaren ser och markerar filmer som setts i Plex som sedda."""
-    if not config.PLEX_URL:
+    if not configured():
         return 0
     conn = db.connect()
-    u = conn.execute("SELECT server_token FROM users WHERE id=?", (user_id,)).fetchone()
-    if not u or not u["server_token"]:
+    u = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    toks = user_tokens(u, fallback=False) if u else {}
+    if not toks:
         return 0
     seen, keys, progress = [], [], []
+    kept = []          # servrar som inte svarade: behåll det som sparats tidigare
     # Plex-id -> lokalt film/serie-id (sätts av sync_library, som också löser IMDb/TVDB-id)
     local_ids = {r["rating_key"]: r["tmdb_id"] for r in
                  conn.execute("SELECT rating_key, tmdb_id FROM plex_items WHERE tmdb_id IS NOT NULL")}
     async with _lan_client() as c:
-        for sec in await _sections(c, u["server_token"]):
+        secs = []
+        for srv in servers():
+            t = toks.get(srv.prefix)
+            if not t:
+                continue
+            try:
+                secs += [(x, t) for x in await _sections(c, srv, t)]
+            except httpx.HTTPError as e:
+                log.info("Sett-historik för användare %s: %s svarade inte: %s", user_id, srv.name, e)
+                kept.append(srv.prefix)
+        if kept and not secs:
+            raise PlexError("Plex-servern svarade inte.")
+        for sec, t in secs:
             keys.append(sec["key"])
-            for it in await _section_items(c, u["server_token"], sec):
+            for it in await _section_items(c, t, sec):
                 rk = str(it["ratingKey"])
                 lid = local_ids.get(rk)
                 if sec["type"] == "movie":
@@ -469,13 +667,17 @@ async def sync_watched(user_id):
                     progress.append((user_id, rk, it.get("viewedLeafCount"), it.get("leafCount")))
                     if lid and it.get("leafCount") and it["viewedLeafCount"] >= it["leafCount"]:
                         seen.append(lid)
+    def kept_sql(col):
+        conds = [f"{col} LIKE 's2:%'" if p == "s2:" else f"{col} NOT LIKE 's2:%'" for p in kept]
+        return f" AND NOT ({' OR '.join(conds)})" if conds else ""
     with conn:
-        conn.execute("DELETE FROM user_plex_watched WHERE user_id=?", (user_id,))
+        conn.execute("DELETE FROM user_plex_watched WHERE user_id=?" + kept_sql("rating_key"), (user_id,))
         conn.executemany("INSERT OR REPLACE INTO user_plex_watched(user_id,rating_key,viewed,total) VALUES(?,?,?,?)",
                          progress)
-        conn.execute("DELETE FROM user_sections WHERE user_id=?", (user_id,))
+        conn.execute("DELETE FROM user_sections WHERE user_id=?" + kept_sql("section_key"), (user_id,))
         conn.executemany("INSERT INTO user_sections(user_id,section_key) VALUES(?,?)", [(user_id, k) for k in keys])
-        conn.execute("DELETE FROM watched WHERE user_id=? AND source='plex'", (user_id,))
+        if not kept:
+            conn.execute("DELETE FROM watched WHERE user_id=? AND source='plex'", (user_id,))
         conn.executemany("INSERT OR IGNORE INTO watched(user_id,movie_id,source) VALUES(?,?,'plex')",
                          [(user_id, t) for t in set(seen)])
     log.info("Användare %s: %d bibliotek, %d sedda filmer", user_id, len(keys), len(set(seen)))
@@ -483,9 +685,14 @@ async def sync_watched(user_id):
 
 
 async def item_details(rating_key, token):
-    """Detaljer om en film/serie från Plex-servern, med användarens egen token (sett-status per person)."""
+    """Detaljer om en film/serie från Plex-servern, med användarens egen token (sett-status per person).
+    rating_key kan ha serverprefix; token: se tok()."""
+    srv, raw = split(rating_key)
+    token = tok(srv, token)
+    if not srv or not token:
+        raise PlexError("Du har inte tillgång till den här titeln.")
     async with _lan_client() as c:
-        r = await c.get(f"{config.PLEX_URL}/library/metadata/{rating_key}", headers=_headers(token))
+        r = await c.get(f"{srv.url}/library/metadata/{raw}", headers=_headers(token))
         if r.status_code in (401, 403):
             raise PlexError("Du har inte tillgång till den här titeln.")
         if r.status_code == 404:
@@ -496,10 +703,10 @@ async def item_details(rating_key, token):
             raise PlexError("Titeln finns inte längre i Plex.")
         seasons = []
         if meta.get("type") == "show":
-            r = await c.get(f"{config.PLEX_URL}/library/metadata/{rating_key}/children", headers=_headers(token))
+            r = await c.get(f"{srv.url}/library/metadata/{raw}/children", headers=_headers(token))
             if r.status_code == 200:
-                seasons = r.json()["MediaContainer"].get("Metadata", []) or []
-    return meta, seasons
+                seasons = [tag(srv, x) for x in r.json()["MediaContainer"].get("Metadata", []) or []]
+    return tag(srv, meta), seasons
 
 
 async def local_id_for(meta):
@@ -536,25 +743,35 @@ async def local_id_for(meta):
 async def sync_recent(limit=100, types=None):
     """Snabbsynk: lägger in det senast tillagda i Plex (filmer och serier) utan att vänta på bibliotekssynken.
     types: begränsa till biblioteken av en viss sort ({"movie"}, {"show"}); None = alla."""
-    if not (config.PLEX_URL and config.PLEX_TOKEN):
+    if not configured():
         return 0
-    await server_identity()
     added = 0
     conn = db.connect()
     links = manual_links()
     async with _lan_client() as c:
-        for sec in await _sections(c, config.PLEX_TOKEN):
+        secs = []
+        for srv in servers():
+            try:
+                await server_identity(srv)
+                secs += await _sections(c, srv, srv.token)
+            except Exception as e:  # noqa: BLE001
+                if srv is PRIMARY:
+                    raise
+                log.info("Snabbsynk: %s kunde inte nås: %s", srv.name, e)
+        for sec in secs:
             if types and sec["type"] not in types:
                 continue
+            srv = sec["srv"]
             # Serier sorteras på senast tillagda avsnitt, så nya avsnitt i en befintlig serie också kommer med
             sort = "addedAt:desc" if sec["type"] == "movie" else "episode.addedAt:desc"
-            r = await c.get(f"{config.PLEX_URL}/library/sections/{sec['key']}/all", headers=_headers(config.PLEX_TOKEN),
+            r = await c.get(f"{srv.url}/library/sections/{sec['raw']}/all", headers=_headers(srv.token),
                             params={"type": "1" if sec["type"] == "movie" else "2", "sort": sort,
                                     "includeGuids": "1", "X-Plex-Container-Start": "0",
                                     "X-Plex-Container-Size": str(limit)}, timeout=60)
             if r.status_code != 200:
                 continue
             for it in r.json()["MediaContainer"].get("Metadata", []) or []:
+                tag(srv, it)
                 rk = str(it["ratingKey"])
                 known = conn.execute("SELECT tmdb_id FROM plex_items WHERE rating_key=?", (rk,)).fetchone()
                 if known and (known["tmdb_id"] or not _ext_ids(it)) and rk not in links:
@@ -588,7 +805,18 @@ async def latest(token, section_keys, kind, limit=30, year=None):
     Hämtas med användarens egen token så att sett-status och behörighet blir rätt."""
     out = []
     async with _lan_client() as c:
-        for sec in await _sections(c, token):
+        secs = []
+        for srv in servers():
+            t = tok(srv, token)
+            if not t or not any((k.startswith("s2:") if srv.prefix else not k.startswith("s2:")) for k in section_keys):
+                continue
+            try:
+                secs += [(x, t) for x in await _sections(c, srv, t)]
+            except httpx.HTTPError as e:
+                if srv is PRIMARY:
+                    raise
+                log.info("Senaste: %s kunde inte nås: %s", srv.name, e)
+        for sec, t in secs:
             if sec["key"] not in section_keys:
                 continue
             if kind == "movies" and sec["type"] != "movie":
@@ -599,11 +827,12 @@ async def latest(token, section_keys, kind, limit=30, year=None):
                       "X-Plex-Container-Start": "0", "X-Plex-Container-Size": str(limit)}
             if kind == "movies" and year:
                 params["year"] = str(year)
-            r = await c.get(f"{config.PLEX_URL}/library/sections/{sec['key']}/all", params=params,
-                            headers=_headers(token), timeout=60)
+            r = await c.get(f"{sec['srv'].url}/library/sections/{sec['raw']}/all", params=params,
+                            headers=_headers(t), timeout=60)
             if r.status_code != 200:
                 continue
             for it in r.json()["MediaContainer"].get("Metadata", []) or []:
+                tag(sec["srv"], it)
                 if kind == "movies" and year and it.get("year") and int(it["year"]) != int(year):
                     continue
                 it["_section"] = sec["title"]
@@ -615,21 +844,28 @@ async def latest(token, section_keys, kind, limit=30, year=None):
 async def section_query(token, key, path="all", params=None, limit=40):
     """Rå lista ur ett bibliotek: /library/sections/{key}/{path} (t.ex. "all" med sortering, eller "onDeck")."""
     q = {"includeGuids": "1", "X-Plex-Container-Start": "0", "X-Plex-Container-Size": str(limit), **(params or {})}
+    srv, raw = split(key)
+    token = tok(srv, token)
+    if not srv or not token:
+        return []
     async with _lan_client() as c:
-        r = await c.get(f"{config.PLEX_URL}/library/sections/{key}/{path}", params=q, headers=_headers(token), timeout=60)
+        r = await c.get(f"{srv.url}/library/sections/{raw}/{path}", params=q, headers=_headers(token), timeout=60)
         if r.status_code != 200:
             return []
-        return r.json()["MediaContainer"].get("Metadata", []) or []
+        return [tag(srv, it) for it in r.json()["MediaContainer"].get("Metadata", []) or []]
 
 
 async def thumb(path, width=300, height=450):
-    """Hämtar en (förminskad) bild från Plex-servern."""
+    """Hämtar en (förminskad) bild från Plex-servern (sökvägen kan ha serverprefix)."""
+    srv, path = split(path)
+    if not srv:
+        return 404, "text/plain", b""
     async with _lan_client() as c:
-        r = await c.get(f"{config.PLEX_URL}/photo/:/transcode",
+        r = await c.get(f"{srv.url}/photo/:/transcode",
                         params={"width": width, "height": height, "minSize": 1, "upscale": 1, "url": path},
-                        headers=_headers(config.PLEX_TOKEN))
+                        headers=_headers(srv.token))
         if r.status_code != 200:
-            r = await c.get(f"{config.PLEX_URL}{path}", headers=_headers(config.PLEX_TOKEN))
+            r = await c.get(f"{srv.url}{path}", headers=_headers(srv.token))
         return r.status_code, r.headers.get("content-type", "image/jpeg"), r.content
 
 
@@ -639,7 +875,7 @@ SYNC_STATE = {"running": False, "started": None, "error": None}
 
 async def sync_users():
     """Kontroll av serveråtkomst, sett-historik och biblioteksbehörighet för alla användare."""
-    for row in db.connect().execute("SELECT * FROM users WHERE server_token IS NOT NULL AND COALESCE(disabled,0)=0").fetchall():
+    for row in db.connect().execute("SELECT * FROM users WHERE (server_token IS NOT NULL OR server_token2 IS NOT NULL) AND COALESCE(disabled,0)=0").fetchall():
         uid = row["id"]
         try:
             if not await reverify_user(row):
@@ -744,19 +980,29 @@ async def search_library(query, kind=None, limit=25):
     """Sök titlar i Plex-biblioteken (med admin-token). kind: "movie"/"show"/None. [{rating_key, title, year, library, ...}]"""
     out = []
     q = (query or "").strip()
-    if not (q and config.PLEX_URL and config.PLEX_TOKEN):
+    if not (q and configured()):
         return out
     conn = db.connect()
     async with _lan_client() as c:
-        for sec in await _sections(c, config.PLEX_TOKEN):
+        secs = []
+        for srv in servers():
+            try:
+                secs += await _sections(c, srv, srv.token)
+            except httpx.HTTPError as e:
+                if srv is PRIMARY:
+                    raise
+                log.info("Sökning: %s kunde inte nås: %s", srv.name, e)
+        for sec in secs:
             if kind and sec["type"] != kind:
                 continue
-            r = await c.get(f"{config.PLEX_URL}/library/sections/{sec['key']}/all", headers=_headers(config.PLEX_TOKEN),
+            srv = sec["srv"]
+            r = await c.get(f"{srv.url}/library/sections/{sec['raw']}/all", headers=_headers(srv.token),
                             params={"type": "1" if sec["type"] == "movie" else "2", "title": q, "includeGuids": "1",
                                     "X-Plex-Container-Start": "0", "X-Plex-Container-Size": str(limit)}, timeout=30)
             if r.status_code != 200:
                 continue
             for it in r.json()["MediaContainer"].get("Metadata", []) or []:
+                tag(srv, it)
                 rk = str(it["ratingKey"])
                 row = conn.execute("SELECT tmdb_id FROM plex_items WHERE rating_key=?", (rk,)).fetchone()
                 out.append({"rating_key": rk, "title": it.get("title"), "year": it.get("year"),
@@ -769,13 +1015,17 @@ async def search_library(query, kind=None, limit=25):
 async def link_item(rating_key, lid):
     """Koppla en Plex-titel till en titel på sidan (lokalt id). Gäller även efter kommande synkar."""
     rk = str(rating_key)
+    srv, raw = split(rk)
+    if not srv:
+        raise ValueError("Titeln finns inte i Plex.")
     async with _lan_client() as c:
-        r = await c.get(f"{config.PLEX_URL}/library/metadata/{rk}", headers=_headers(config.PLEX_TOKEN), timeout=30)
+        r = await c.get(f"{srv.url}/library/metadata/{raw}", headers=_headers(srv.token), timeout=30)
         if r.status_code != 200:
             raise ValueError("Titeln finns inte i Plex.")
         it = (r.json()["MediaContainer"].get("Metadata") or [None])[0]
     if not it:
         raise ValueError("Titeln finns inte i Plex.")
+    tag(srv, it)
     typ = it.get("type")
     if typ not in ("movie", "show") or (typ == "show") != (lid >= db.TV_OFFSET):
         raise ValueError("Fel sorts titel: en film måste kopplas till en film och en serie till en serie.")
@@ -839,11 +1089,18 @@ def watching(movie_id):
 async def _scan_sections(types):
     """Be Plex söka igenom biblioteken av rätt sort (som en manuell 'Sök igenom biblioteksfiler')."""
     async with _lan_client() as c:
-        for sec in await _sections(c, config.PLEX_TOKEN):
-            if sec["type"] in types:
+        for srv in servers():
+            try:
+                secs = await _sections(c, srv, srv.token)
+            except httpx.HTTPError as e:
+                log.info("Genomsökning: %s kunde inte nås: %s", srv.name, e)
+                continue
+            for sec in secs:
+                if sec["type"] not in types:
+                    continue
                 try:
-                    await c.get(f"{config.PLEX_URL}/library/sections/{sec['key']}/refresh",
-                                headers=_headers(config.PLEX_TOKEN), timeout=20)
+                    await c.get(f"{srv.url}/library/sections/{sec['raw']}/refresh",
+                                headers=_headers(srv.token), timeout=20)
                 except httpx.HTTPError as e:
                     log.info("Kunde inte starta genomsökning av %s: %s", sec["title"], e)
 
@@ -853,7 +1110,7 @@ async def watch_loop():
         _watch_wake.clear()
         now = time.time()
         active = {k: w for k, w in list(_watch.items()) if now - w["since"] < WATCH_MAX}
-        if active and config.PLEX_URL and config.PLEX_TOKEN:
+        if active and configured():
             types = {w["type"] for w in active.values()}
             fresh = {w["type"] for w in active.values() if not w["scanned"]}
             try:
