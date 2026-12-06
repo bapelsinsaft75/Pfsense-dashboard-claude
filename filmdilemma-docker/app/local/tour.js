@@ -65,10 +65,24 @@
     search: function () { return '<div class="fdt-search">🔍 <span>Sök titlar, skådespelare, regissörer …</span></div>'; },
     profile: function () {
       return '<div class="fdt-menu"><div class="fdt-av">' + esc((me().username || "?").slice(0, 2).toUpperCase()) + '</div><div class="fdt-menu-l">' +
-        "<span>Profil och historik</span><span>Konto och säkerhet</span><span>Guide</span><span>Logga ut</span></div></div>";
+        "<span>Profil och historik</span><span>För dig</span><span>Ditt filmår</span><span>Konto och säkerhet</span><span>Guide</span><span>Logga ut</span></div></div>";
     },
     admin: function () {
       return '<div class="fdt-menu"><div class="fdt-av">⚙️</div><div class="fdt-menu-l"><span>👥 Användare</span><span>🔌 Anslutningar</span><span>🎨 Önskemål – tema</span></div></div>';
+    },
+    foryou: function () {
+      return '<div class="fdt-col"><div class="fdt-row">' + post("", "#4b2c63", "#b07ad1") + post("", "#123a55", "#3d7fa8") + post("", "#5c1e1e", "#c9a24a") +
+        '</div><div class="fdt-why">✨ För att du såg <b>Heat</b></div></div>';
+    },
+    filmar: function () {
+      return '<div class="fdt-col"><div class="fdt-bars"><i style="height:40%"></i><i style="height:65%"></i><i style="height:35%"></i><i style="height:80%"></i><i style="height:55%"></i><i style="height:95%"></i></div>' +
+        '<div class="fdt-steps-t"><b>214 h</b> · 38 filmer · 160 avsnitt</div></div>';
+    },
+    notify: function () {
+      return '<div class="fdt-notif"><span class="fdt-notif-i">🎬</span><div><b>Dune: Part Two finns nu i Plex</b><span>Filmen du önskade går att se nu.</span></div></div>';
+    },
+    report: function () {
+      return '<div class="fdt-lists fdt-small"><div><b>⚑ Rapportera problem</b></div><div><span>○ Spelar inte</span></div><div><b>● Undertexter fel</b></div><div><span>○ Fel på ljudet</span></div></div>';
     },
     done: function () { return '<div class="fdt-big">🎉</div>'; }
   };
@@ -90,12 +104,20 @@
       text: "Saknas något i Plex? Tryck **Önska film** eller **Önska serie** på titeln. Här följer du den steg för steg tills den går att spela." },
     { id: "plex", label: "Plex", title: "Plex – era bibliotek",
       text: "Välj **Filmer** eller **Serier** och sedan bibliotek. Under **Senaste** ser du vad som är nytt och kan fortsätta där du slutade. Tryck **▶ Spela här** för att titta direkt." },
+    { id: "foryou", label: "För dig", title: "För dig",
+      text: "Under **Plex → ✨ För dig** får du förslag utifrån det du sett, betygsatt och bevakat – och vad de som tittar som du gillat. Tryck **✕** på ett förslag du inte är intresserad av så slipper du det." },
     { id: "random", label: "Randomizer", title: "Randomizer",
       text: "Låt slumpen bestämma – en slumpad film, serie eller lista." },
     { id: "search", label: "Sök", title: "Sök",
       text: "Sök efter titlar, skådespelare och regissörer var du än är på sidan." },
     { id: "profile", label: "Din profil", title: "Din profil",
       text: "Här hittar du din historik, **Konto och säkerhet** och **Guide** – om du vill se den här rundturen igen." },
+    { id: "filmar", label: "Ditt filmår", title: "Ditt filmår",
+      text: "I profilmenyn finns **Ditt filmår**: hur mycket du tittat, dina mest sedda filmer och serier, favoritgenrer och när du brukar titta. I december och januari kommer också årets kavalkad. Bara du ser din statistik." },
+    { id: "notify", label: "Notiser", title: "Få en notis",
+      text: "Slå på **Notiser** under **Konto och säkerhet** så får du besked på telefonen eller datorn när något du önskat finns i Plex och när admin svarar dig. På iPhone: lägg först Filmkväll på hemskärmen." },
+    { id: "report", label: "Rapportera problem", title: "Något som inte fungerar?",
+      text: "Hackar bilden, saknas undertexter eller är det fel avsnitt? Tryck **⚑ Rapportera problem** på titeln eller **⚑ Problem?** i spelaren. Du ser svaret och när det är fixat under **Kontakt**." },
     { id: "admin", label: "För administratörer", note: "visas bara för admin", title: "För administratörer",
       text: "Som admin finns också **Användare** (konton, behörigheter och import från Plex) och **Anslutningar** (Plex, önskemål och nedladdning) i profilmenyn – när du är hemma." },
     { id: "done", label: "Klart", title: "Nu är du redo!",
@@ -108,6 +130,8 @@
     plex: { icon: "▶️", bg: "#3a2f10", target: "#fd-nav-plex" }, random: { icon: "🎲", bg: "#3a1420", target: "#fd-nav-random" },
     search: { icon: "🔍", bg: "#1f2a30", target: 'header button[aria-label="Search movie or tv-show"]' },
     profile: { icon: "👤", bg: "#2a2a10", target: profileButton }, admin: { icon: "⚙️", bg: "#2a1f40", target: profileButton },
+    foryou: { icon: "✨", bg: "#2a1f40", target: "#fd-nav-plex" }, filmar: { icon: "📊", bg: "#3a2f10", target: profileButton },
+    notify: { icon: "🔔", bg: "#10263a", target: profileButton }, report: { icon: "⚑", bg: "#3a1420" },
     done: { icon: "🎉", bg: "#123a22" }
   };
   function fmt(t) {

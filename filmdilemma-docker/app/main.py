@@ -27,7 +27,7 @@ from . import webpush
 from . import notices
 from . import blocklist
 from . import pfsense
-from . import accounts, arr, auth, config, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, requests_view, stats, subtitles, tmdb_import
+from . import accounts, arr, auth, config, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -2235,6 +2235,79 @@ async def _admin_request_item(request):
     return u, it, None
 
 
+def _plex_lids(u):
+    """Titlar (lokala id) som finns i biblioteken personen ser."""
+    keys = _user_section_keys(u)
+    if not keys:
+        return set()
+    conn = db.connect()
+    return {r[0] for r in conn.execute(f"SELECT DISTINCT tmdb_id FROM plex_items WHERE tmdb_id IS NOT NULL AND "
+                                       f"section_key IN ({','.join('?' * len(keys))})", list(keys))}
+
+
+@route("/api/local/for-dig", methods=("GET",))
+async def local_for_you(request):
+    """För dig: rekommendationer utifrån det personen sett och betygsatt."""
+    u, e = require_user(request)
+    if e:
+        return e
+    lids = await asyncio.to_thread(_plex_lids, u)
+    res = await asyncio.to_thread(recs.for_user, u["id"], lids)
+    conn = db.connect()
+    st = UserState(u["id"])
+    want = {"plex_movies": 24, "plex_tv": 24, "request": 18}
+    if request.query_params.get("compact"):
+        want = {"plex_movies": 12, "plex_tv": 12, "request": 0}
+    out = {}
+    ids = [x["id"] for k, v in res["sections"].items() for x in v[:want[k]]]
+    if res["cold"]:
+        ids += recs.popular(lids)
+    rows = {r["id"]: r for r in conn.execute(f"SELECT * FROM movies WHERE id IN ({','.join('?' * len(ids))})", ids)} \
+        if ids else {}
+    becs = {x["because"] for v in res["sections"].values() for x in v if x.get("because")}
+    titles = {r[0]: r[1] for r in conn.execute(
+        f"SELECT id, title FROM movies WHERE id IN ({','.join('?' * len(becs))})", list(becs))} if becs else {}
+
+    def card(x):
+        r = rows.get(x["id"])
+        if not r:
+            return None
+        d = movie_card(r, st)
+        d.update(url=f"/movies/{r['id']}", reason=x.get("reason"), because_url=f"/movies/{x['because']}"
+                 if x.get("because") in titles else None, rating_key=st.plex.get(r["id"]))
+        return d
+    for k, n in want.items():
+        items = [c for c in (card(x) for x in res["sections"][k][:n]) if c]
+        if k == "request":
+            items = [c for c in items if accounts.can_request(u, c["media_type"]) and c["id"] not in st.requests]
+        out[k] = items
+    if res["cold"]:
+        out["popular"] = [c for c in (card({"id": i, "reason": None}) for i in recs.popular(lids)) if c]
+    return ok({"sections": out, "cold": res["cold"], "seeds": res["seeds"]})
+
+
+@route("/api/local/for-dig/hide", methods=("POST",))
+async def local_for_you_hide(request):
+    """Inte intresserad (hidden=true) / ångra (hidden=false)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    b = await body_json(request)
+    try:
+        mid = int(b.get("movie_id"))
+    except (TypeError, ValueError):
+        return err("Titeln saknas.", 400)
+    conn = db.connect()
+    if b.get("hidden", True):
+        conn.execute("INSERT OR IGNORE INTO rec_hidden(user_id, movie_id, created_at) VALUES(?,?,?)",
+                     (u["id"], mid, int(time.time())))
+    else:
+        conn.execute("DELETE FROM rec_hidden WHERE user_id=? AND movie_id=?", (u["id"], mid))
+    conn.commit()
+    recs.invalidate(u["id"])
+    return ok({"ok": True})
+
+
 @route("/api/local/stats", methods=("GET",))
 async def local_stats(request):
     """Ditt filmår: tittarstatistik för inloggad användare. ?year=2026 eller ?year=all"""
@@ -2375,7 +2448,8 @@ async def local_request_plex_link(request):
     return ok({"detail": f"Kopplad till {res['title']}" + (f" ({res['year']})" if res.get("year") else "") + " i Plex."})
 
 
-TOUR_STEPS = ("welcome", "dilemma", "movies", "tv", "lists", "requests", "plex", "random", "search", "profile", "admin", "done")
+TOUR_STEPS = ("welcome", "dilemma", "movies", "tv", "lists", "requests", "plex", "foryou", "random", "search", "profile",
+              "filmar", "notify", "report", "admin", "done")
 
 
 def _tour_texts():

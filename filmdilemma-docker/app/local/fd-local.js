@@ -464,7 +464,9 @@
     var menu = document.getElementById("fd-plex-menu");
     if (!menu) return;
     menu.innerHTML = "";
-    var lib = el("div", { class: "fd-mega-col" }, [el("div", { class: "fd-mega-h", text: "Bibliotek" })]);
+    var lib = el("div", { class: "fd-mega-col" }, [
+      el("a", { href: "/for-dig", role: "menuitem", class: "fd-mega-fordig" }, [el("span", { text: "✨ För dig" }), el("span", { class: "fd-plex-count", text: "förslag" })]),
+      el("div", { class: "fd-mega-h", text: "Bibliotek" })]);
     if (!plexSections) {
       lib.appendChild(el("span", { class: "fd-plex-empty", text: "Laddar …" }));
     } else {
@@ -727,6 +729,7 @@
   /* ---------- Mobil: menyraden längst ner (Home · Movies · Shows · Lists) och mobiltema ----------
      Tema A: snabbval (Vad ska jag se? · Önskemål · Plex · Randomizer) i en rad under sidhuvudet.
      Tema B: samma snabbval överst i profilmenyn. Admin väljer under Teman. */
+  var SPARK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>';
   var STATS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>';
   var PLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>';
   var TV_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm4.3-4.7L12 4.6l3.7-3.3 1.3 1.5L14.6 5H9.4L7 2.8l1.3-1.5ZM8 21h8v1.5H8z"/></svg>';
@@ -1071,6 +1074,7 @@
         it.classList.add("fd-mob-only"); profile.insertAdjacentElement("beforebegin", it);
       });
     }
+    last = addMenuItem(profile, last, "fd-menu-foryou", "/for-dig", "För dig", SPARK_ICON);
     last = addMenuItem(profile, last, "fd-menu-stats", "/ditt-filmar", "Ditt filmår", STATS_ICON);
     last = addMenuItem(profile, last, "fd-menu-account", "/konto", "Konto och säkerhet", LOCK_ICON);
     last = addMenuItem(profile, last, "fd-menu-guide", "#guide", "Guide – så funkar sidan", GUIDE_ICON);

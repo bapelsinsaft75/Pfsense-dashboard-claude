@@ -594,3 +594,22 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .push-opt{display:flex;align-items:center;gap:10px;margin:12px 0 0;font-size:15px;cursor:pointer}
 .fd-local-root .push-opt input{width:18px;height:18px;accent-color:var(--accent)}
 .fd-local-root .push-on{width:auto}
+/* För dig */
+.fd-local-root .rec-sec{margin:0 0 30px}
+.fd-local-root .rec-h{font-family:"Fraunces Display",Georgia,serif;font-weight:600;font-size:24px;margin:0 0 4px}
+.fd-local-root .rec-sec>.small{margin:0 0 14px}
+.fd-local-root .rec-card{position:relative}
+.fd-local-root .rec-why{display:block;font-size:13px;line-height:1.3;color:var(--accent)}
+.fd-local-root .rec-hide,.fd-local-root .rec-play{position:absolute;top:6px;width:30px;height:30px;border-radius:50%;border:0;background:rgba(10,11,13,.78);color:#fff;font-size:13px;cursor:pointer;opacity:0;transition:opacity .15s}
+.fd-local-root .rec-hide{right:6px}
+.fd-local-root .rec-play{left:6px;background:var(--accent);color:var(--accent-ink)}
+.fd-local-root .rec-card:hover .rec-hide,.fd-local-root .rec-card:hover .rec-play,.fd-local-root .rec-hide:focus-visible,.fd-local-root .rec-play:focus-visible{opacity:1}
+@media (hover:none){.fd-local-root .rec-hide,.fd-local-root .rec-play{opacity:1}}
+.fd-local-root .rec-card .prating{top:auto;bottom:6px}
+.fd-local-root .rec-undo{position:sticky;top:76px;z-index:5;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px;padding:10px 14px;border-radius:12px;background:var(--surface-2);border:1px solid var(--hairline-2)}
+.fd-local-root .rec-row{margin:0 0 26px}
+.fd-local-root .rec-rowhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px}
+.fd-local-root .rec-more{font-weight:600;text-decoration:none}
+.fd-local-root .rec-strip{list-style:none;margin:0;padding:0 0 6px;display:grid;grid-auto-flow:column;grid-auto-columns:150px;gap:14px;overflow-x:auto;scroll-snap-type:x proximity}
+.fd-local-root .rec-strip>li{scroll-snap-align:start}
+@media (max-width:560px){.fd-local-root .rec-strip{grid-auto-columns:116px;gap:10px}}

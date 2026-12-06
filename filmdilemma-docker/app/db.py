@@ -335,6 +335,12 @@ CREATE TABLE IF NOT EXISTS plex_durations (
     rating_key TEXT PRIMARY KEY,
     duration INTEGER
 );
+CREATE TABLE IF NOT EXISTS rec_hidden (        -- "Inte intresserad" i För dig
+    user_id INTEGER NOT NULL,
+    movie_id INTEGER NOT NULL,
+    created_at INTEGER,
+    PRIMARY KEY (user_id, movie_id)
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT

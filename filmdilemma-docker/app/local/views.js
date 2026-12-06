@@ -336,6 +336,7 @@
         });
         content.appendChild(libs);
       });
+      if (sections.length) forYouRow(content);
     }
 
     var timer = null;
@@ -2198,7 +2199,7 @@
     var playBox = el("div", "on-playing"); pI.appendChild(playBox);
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
-      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"],
+      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/for-dig/, "För dig"],
       [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
@@ -3162,10 +3163,102 @@
     return function () { if (!loaded) { loaded = true; load(); } };
   }
 
+  /* ---------- För dig: rekommendationer utifrån personen ---------- */
+  function recCard(it, onHide) {
+    var li = el("li", "pcard rec-card");
+    var a = el("a"); a.href = it.url;
+    a.addEventListener("click", function (e) { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(it.url); });
+    var pw = el("div", "pposter");
+    if (it.poster_url) { var img = el("img"); img.src = it.poster_url.replace("/w500/", "/w342/"); img.alt = ""; img.loading = "lazy"; img.decoding = "async"; pw.appendChild(img); }
+    else pw.appendChild(el("span", "pfallback", it.title));
+    if (it.rating) pw.appendChild(el("span", "prating", "★ " + it.rating));
+    a.appendChild(pw);
+    a.appendChild(el("span", "ptitle", it.title));
+    if (it.year) a.appendChild(el("span", "small", String(it.year)));
+    if (it.reason) a.appendChild(el("span", "rec-why", it.reason));
+    li.appendChild(a);
+    if (it.rating_key && window.fdPlay) {
+      var pl = el("button", "rec-play", "▶"); pl.type = "button"; pl.title = "Spela " + it.title; pl.setAttribute("aria-label", "Spela " + it.title);
+      pl.addEventListener("click", function () { window.fdPlay(it.rating_key, { title: it.title }); });
+      li.appendChild(pl);
+    }
+    if (onHide) {
+      var x = el("button", "rec-hide", "✕"); x.type = "button"; x.title = "Inte intresserad"; x.setAttribute("aria-label", "Inte intresserad av " + it.title);
+      x.addEventListener("click", function () { onHide(it, li); });
+      li.appendChild(x);
+    }
+    return li;
+  }
+
+  async function forYouView(root) {
+    root.classList.remove("fd-narrow");
+    document.title = "För dig | Filmkväll";
+    root.appendChild(el("h1", null, "För dig"));
+    var lead = el("p", "lead", "Förslag utifrån det du har sett, betygsatt och bevakat – och vad de som tittar som du har gillat. Ju mer du tittar och betygsätter, desto bättre blir de.");
+    root.appendChild(lead);
+    var loading = el("p", "small", "Letar fram förslag …"); root.appendChild(loading);
+    var d = await api("/api/local/for-dig");
+    loading.remove();
+    var undo = el("div", "rec-undo"); undo.hidden = true; root.appendChild(undo);
+    async function hide(it, li) {
+      li.hidden = true;
+      try { await api("/api/local/for-dig/hide", { method: "POST", body: JSON.stringify({ movie_id: it.id, hidden: true }) }); }
+      catch (e) { li.hidden = false; return; }
+      undo.innerHTML = ""; undo.hidden = false;
+      undo.appendChild(el("span", null, "Du får inte fler förslag på " + it.title + "."));
+      var u = el("button", "btn small-btn", "Ångra"); u.type = "button";
+      u.addEventListener("click", async function () {
+        await api("/api/local/for-dig/hide", { method: "POST", body: JSON.stringify({ movie_id: it.id, hidden: false }) });
+        li.hidden = false; undo.hidden = true;
+      });
+      undo.appendChild(u);
+    }
+    var S = d.sections, any = false;
+    function section(title, sub, items, hideable) {
+      if (!items || !items.length) return;
+      any = true;
+      var sec = el("section", "rec-sec");
+      sec.appendChild(el("h2", "rec-h", title));
+      if (sub) sec.appendChild(el("p", "small", sub));
+      var ul = el("ul", "pgrid rec-grid");
+      items.forEach(function (it) { ul.appendChild(recCard(it, hideable ? hide : null)); });
+      sec.appendChild(ul); root.appendChild(sec);
+    }
+    if (d.cold) {
+      lead.textContent = "Vi vet inte så mycket om din smak än. Titta på något, betygsätt filmer du sett eller lägg till på din bevakningslista – så blir förslagen här personliga.";
+      section("Populärt på Filmkväll", "Det andra har tittat på mest den senaste tiden.", S.popular, false);
+    }
+    section("Filmer i Plex för dig", "Finns att se direkt.", S.plex_movies, true);
+    section("Serier i Plex för dig", "Finns att se direkt.", S.plex_tv, true);
+    section("Värda att önska", "Finns inte i Plex än – öppna titeln och tryck på Önska.", S.request, true);
+    if (!any) root.appendChild(el("p", "st-empty", "Inga förslag just nu – du verkar ha sett det mesta som passar dig i Plex!"));
+  }
+
+  /* Rad med förslag överst på Plex-sidan */
+  async function forYouRow(container) {
+    var d;
+    try { d = await api("/api/local/for-dig?compact=1"); } catch (e) { return; }
+    var items = (d.sections.plex_movies || []).concat(d.sections.plex_tv || []);
+    items.sort(function (a, b) { return (b.reason ? 1 : 0) - (a.reason ? 1 : 0); });
+    if (d.cold) items = d.sections.popular || [];
+    if (!items.length) return;
+    var sec = el("section", "rec-row");
+    var h = el("div", "rec-rowhead");
+    h.appendChild(el("h2", "rec-h", d.cold ? "Populärt på Filmkväll" : "För dig"));
+    var more = el("a", "rec-more", "Visa alla ›"); more.href = "/for-dig";
+    more.addEventListener("click", function (e) { e.preventDefault(); go("/for-dig"); });
+    h.appendChild(more); sec.appendChild(h);
+    var ul = el("ul", "rec-strip");
+    items.slice(0, 14).forEach(function (it) { ul.appendChild(recCard(it, null)); });
+    sec.appendChild(ul);
+    var prev = container.querySelector(".rec-row"); if (prev) prev.remove();
+    container.insertBefore(sec, container.firstChild);
+  }
+
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto|ditt-filmar)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto|ditt-filmar|for-dig)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -3221,6 +3314,7 @@
     else if (p === "/meddelanden") job = inboxView(root);
     else if (p === "/konto") job = accountView(root);
     else if (p === "/ditt-filmar") job = statsView(root);
+    else if (p === "/for-dig") job = forYouView(root);
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);
     else return;
     Promise.resolve(job).catch(function (e) {

@@ -81,3 +81,9 @@
 .fdt-big{font-size:74px;line-height:1.1;filter:drop-shadow(0 6px 16px rgba(0,0,0,.5))}
 .fdt-hi{font-size:16px;color:#ddd}
 @media (max-width:600px){.fdt-post{width:70px;height:105px}.fdt-row .fdt-post{width:54px;height:81px}.fdt-lists{width:250px}}
+.fdt-why{margin-top:10px;font-size:13px;color:#f5c400}
+.fdt-bars{display:flex;align-items:flex-end;gap:6px;height:90px;width:220px}
+.fdt-bars i{flex:1;background:#f5c400;border-radius:4px 4px 0 0}
+.fdt-notif{display:flex;gap:12px;align-items:center;width:290px;background:#22222a;border:1px solid #3a3a45;border-radius:14px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.fdt-notif-i{font-size:24px}
+.fdt-notif div{display:flex;flex-direction:column;font-size:13px}.fdt-notif span{color:#9a9aa5}
