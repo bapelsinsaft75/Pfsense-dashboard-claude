@@ -311,6 +311,30 @@ CREATE TABLE IF NOT EXISTS user_subtitles (   -- egna undertexter som användare
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_user_subtitles ON user_subtitles (user_id, rating_key);
+CREATE TABLE IF NOT EXISTS watch_history (    -- tittarhistorik för statistiken (från Plex och från sidan)
+    acct TEXT NOT NULL,           -- p<plex-id> eller u<användar-id>
+    rating_key TEXT NOT NULL,     -- film eller avsnitt (med serverprefix)
+    kind TEXT NOT NULL,           -- movie / episode
+    title TEXT,
+    show_key TEXT,
+    show_title TEXT,
+    lid INTEGER,                  -- film/serie på sidan
+    viewed_at INTEGER NOT NULL,
+    duration_ms INTEGER,
+    source TEXT,                  -- plex / site
+    UNIQUE (acct, rating_key, viewed_at)
+);
+CREATE INDEX IF NOT EXISTS idx_watch_history_at ON watch_history (viewed_at);
+CREATE TABLE IF NOT EXISTS site_plays (        -- uppspelningar som startats på sidan
+    user_id INTEGER NOT NULL,
+    rating_key TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_site_plays_at ON site_plays (at);
+CREATE TABLE IF NOT EXISTS plex_durations (
+    rating_key TEXT PRIMARY KEY,
+    duration INTEGER
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT

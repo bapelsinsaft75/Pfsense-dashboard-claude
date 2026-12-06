@@ -26,7 +26,7 @@ from starlette.routing import Route
 from . import webpush
 from . import blocklist
 from . import pfsense
-from . import accounts, arr, auth, config, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
+from . import accounts, arr, auth, config, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -2188,6 +2188,47 @@ async def _admin_request_item(request):
     return u, it, None
 
 
+@route("/api/local/stats", methods=("GET",))
+async def local_stats(request):
+    """Ditt filmår: tittarstatistik för inloggad användare. ?year=2026 eller ?year=all"""
+    u, e = require_user(request)
+    if e:
+        return e
+    y = request.query_params.get("year") or ""
+    wy = stats.wrapped_year()
+    year = None if y == "all" else (int(y) if y.isdigit() and 1990 < int(y) < 2200 else stats._local(time.time()).year)
+    d = await asyncio.to_thread(stats.user_stats, u["id"], year)
+    d["wrapped_year"] = wy
+    d["name"] = u["username"]
+    return ok(d)
+
+
+@route("/api/local/admin/stats", methods=("GET",))
+async def local_admin_stats(request):
+    """Admin: statistik för alla. ?period=7|30|year"""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    period = request.query_params.get("period") or "30"
+    if period not in ("7", "30", "year"):
+        period = "30"
+    return ok(await asyncio.to_thread(stats.admin_stats, period))
+
+
+@route("/api/local/admin/stats/sync", methods=("POST",))
+async def local_admin_stats_sync(request):
+    """Admin: hämta ny tittarhistorik från Plex nu."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    try:
+        n = await stats.sync_history()
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Synk av tittarhistorik misslyckades: %s", ex)
+        return err("Kunde inte hämta historiken från Plex.", 502)
+    return ok({"added": n})
+
+
 @route("/api/local/requests/share-users", methods=("GET",))
 async def local_request_share_users(request):
     """Admin: användare som ett önskemål kan visas för."""
@@ -3167,6 +3208,8 @@ async def local_play_start(request):
         if d is None:
             raise last
         d["custom_subtitles"] = _custom_subs(u["id"], d["rating_key"])
+        if at is None:
+            stats.record_site_play(u["id"], d["rating_key"])
         return ok(d)
     except plex.PlexError as ex:
         return err(str(ex), 404)

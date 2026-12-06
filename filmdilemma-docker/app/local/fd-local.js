@@ -719,6 +719,7 @@
   /* ---------- Mobil: menyraden längst ner (Home · Movies · Shows · Lists) och mobiltema ----------
      Tema A: snabbval (Vad ska jag se? · Önskemål · Plex · Randomizer) i en rad under sidhuvudet.
      Tema B: samma snabbval överst i profilmenyn. Admin väljer under Teman. */
+  var STATS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>';
   var PLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>';
   var TV_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm4.3-4.7L12 4.6l3.7-3.3 1.3 1.5L14.6 5H9.4L7 2.8l1.3-1.5ZM8 21h8v1.5H8z"/></svg>';
   var MAIL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>';
@@ -741,6 +742,35 @@
   };
   setTimeout(window.fdMsgBadges, 1500);
   setInterval(function () { if (!document.hidden) window.fdMsgBadges(); }, 120000);
+  /* ---------- Årskavalkaden: banner på startsidan och Plex i december/januari ---------- */
+  function wrappedYear() { var d = new Date(); return d.getMonth() === 11 ? d.getFullYear() : d.getMonth() === 0 ? d.getFullYear() - 1 : null; }
+  function wrappedBanner() {
+    var y = wrappedYear(), old = document.getElementById("fd-wrapped");
+    var here = /^\/(plex(\/.*)?)?$/.test(location.pathname);
+    if (!y || !token() || !here) { if (old) old.remove(); return; }
+    if (old) return;
+    var k = "fd-wrapped-" + y, st = null;
+    try { st = localStorage.getItem(k) || sessionStorage.getItem(k); } catch (e) {}
+    if (st === "closed" || st === "none" || st === "checking") return;
+    function paint() {
+      if (document.getElementById("fd-wrapped") || !/^\/(plex(\/.*)?)?$/.test(location.pathname)) return;
+      var b = el("div", { id: "fd-wrapped", class: "fd-wrapped", role: "region", "aria-label": "Ditt år på Filmkväll" }, [
+        el("button", { type: "button", class: "fd-wrapped-go" }, [el("b", { text: "Ditt " + y + " på Filmkväll" }), el("span", { text: "Se årets kavalkad ›" })]),
+        el("button", { type: "button", class: "fd-wrapped-x", "aria-label": "Stäng", text: "×" })]);
+      b.querySelector(".fd-wrapped-go").addEventListener("click", function () { b.remove(); inAppGo("/ditt-filmar?ar=" + y + "&kavalkad=1"); });
+      b.querySelector(".fd-wrapped-x").addEventListener("click", function () { b.remove(); try { localStorage.setItem(k, "closed"); } catch (e) {} });
+      document.body.appendChild(b);
+    }
+    if (st === "yes") { paint(); return; }
+    try { sessionStorage.setItem(k, "checking"); } catch (e) {}
+    api("/api/local/stats?year=" + y).then(function (r) {
+      var has = r && r.ok && r.data && (r.data.totals.movie_plays || r.data.totals.episodes);
+      try { sessionStorage.setItem(k, has ? "yes" : "none"); } catch (e) {}
+      if (has) paint();
+    }).catch(function () { try { sessionStorage.removeItem(k); } catch (e) {} });
+  }
+  setTimeout(wrappedBanner, 2500);
+  window.addEventListener("popstate", function () { setTimeout(wrappedBanner, 300); });
   /* ---------- Varningar till admin (banners): ny IP, spärrat konto, blockerad som försöker logga in ---------- */
   var alertState = { list: [], here: false, me: null, busy: false };
   function alertText(a) {
@@ -973,6 +1003,7 @@
         it.classList.add("fd-mob-only"); profile.insertAdjacentElement("beforebegin", it);
       });
     }
+    last = addMenuItem(profile, last, "fd-menu-stats", "/ditt-filmar", "Ditt filmår", STATS_ICON);
     last = addMenuItem(profile, last, "fd-menu-account", "/konto", "Konto och säkerhet", LOCK_ICON);
     last = addMenuItem(profile, last, "fd-menu-guide", "#guide", "Guide – så funkar sidan", GUIDE_ICON);
     last = addMenuItem(profile, last, "fd-menu-kontakt", "/kontakt", "Kontakt", MAIL_ICON);

@@ -290,6 +290,9 @@ def save_progress(user_id, meta_info, time_ms, finished):
     prev = progress(user_id, rk)
     if prev and prev["watched"] and not watched and offset < 60000:
         watched = 1                                        # öppnade en sedd film igen och stängde direkt
+    if watched and not (prev and prev["watched"]):
+        from . import stats
+        stats.record_local_watched(conn, user_id, rk, meta_info)
     conn.execute("""INSERT INTO user_progress (user_id, rating_key, show_key, season_key, offset_ms, duration, watched,
                     updated_at) VALUES (?,?,?,?,?,?,?,?)
                     ON CONFLICT(user_id, rating_key) DO UPDATE SET offset_ms=excluded.offset_ms,

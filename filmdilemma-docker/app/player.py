@@ -314,7 +314,8 @@ async def timeline(session, sid, state, time_ms):
         if state in ("paused", "stopped") or time.time() - session.get("last_report", 0) > 25:
             session["last_report"] = time.time()
             accounts.save_progress(session["user_id"], {"rating_key": session["rating_key"],
-                                                        "duration": session["duration"], **session["show_info"]},
+                                                        "duration": session["duration"], "title": session.get("title"),
+                                                        **session["show_info"]},
                                    time_ms, False)
         return
     params = {"ratingKey": session["raw_rk"], "key": f"/library/metadata/{session['raw_rk']}",

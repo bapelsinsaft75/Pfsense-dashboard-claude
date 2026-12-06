@@ -1475,7 +1475,7 @@
     root.appendChild(el("h1", null, "Användare"));
     root.appendChild(el("p", "lead", "Hämta in Plex-kontona eller skapa konton som loggar in med e-post. Plex-konton följer behörigheterna i Plex om du inte ger dem egna här."));
     // Flikar: Konton · Inloggningar · Varningar · Blockerat (#hash styr vilken som visas)
-    var TABS = [["konton", "Konton"], ["inloggningar", "Inloggningar"], ["varningar", "Varningar"], ["blockerat", "Blockerat"]];
+    var TABS = [["konton", "Konton"], ["inloggningar", "Inloggningar"], ["varningar", "Varningar"], ["blockerat", "Blockerat"], ["statistik", "Statistik"]];
     var tabBar = el("div", "adm-tabs"); tabBar.setAttribute("role", "tablist");
     var panes = {}, tabBtns = {};
     TABS.forEach(function (t) {
@@ -1487,6 +1487,7 @@
     root.appendChild(tabBar);
     TABS.forEach(function (t) { root.appendChild(panes[t[0]]); });
     var pK = panes.konton, pI = panes.inloggningar, pV = panes.varningar, pB = panes.blockerat;
+    var loadStats = adminStatsPane(panes.statistik);
     function showTab(key, user) {
       if (!panes[key]) key = "konton";
       TABS.forEach(function (t) {
@@ -1495,6 +1496,7 @@
       });
       if (user) { try { history.replaceState(history.state, "", location.pathname + "#" + key); } catch (e) {} }
       if (key === "blockerat" && window.fdLoadBlocks) window.fdLoadBlocks();
+      if (key === "statistik") loadStats();
       try { tabBtns[key].scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) {}
     }
     function tabFromHash() { showTab((location.hash || "").replace("#", "") || "konton"); }
@@ -2103,7 +2105,7 @@
     var playBox = el("div", "on-playing"); pI.appendChild(playBox);
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
-      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"],
+      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"],
       [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
@@ -2731,10 +2733,330 @@
     });
   }
 
+  /* ---------- Ditt filmår (statistik per användare) och årskavalkaden ---------- */
+  function stHours(h) { return h >= 10 ? Math.round(h) + " h" : String(h).replace(".", ",") + " h"; }
+  function stNum(n) { return Number(n || 0).toLocaleString("sv-SE"); }
+  function stPoster(item, cls) {
+    var a = el(item.url ? "a" : "div", cls || "st-poster");
+    if (item.url) a.href = item.url;
+    if (item.poster) { var img = el("img"); img.src = item.poster; img.alt = ""; img.loading = "lazy"; a.appendChild(img); }
+    else a.appendChild(el("span", "st-pfb", item.title || ""));
+    a.title = item.title + (item.year ? " (" + item.year + ")" : "");
+    return a;
+  }
+  function stCard(title) {
+    var c = el("section", "st-card");
+    if (title) c.appendChild(el("h3", null, title));
+    return c;
+  }
+  function stBars(series) {
+    var box = el("div", "st-bars-wrap");
+    var bars = el("div", "st-bars"), labs = el("div", "st-blabels");
+    var max = Math.max.apply(null, series.map(function (s) { return s.hours; }).concat([0.1]));
+    series.forEach(function (s) {
+      var col = el("div", "st-bar");
+      var b = el("i"); b.style.height = Math.max(s.hours ? 3 : 0, Math.round(100 * s.hours / max)) + "%";
+      col.title = s.label + ": " + stHours(s.hours);
+      col.appendChild(b); bars.appendChild(col);
+      labs.appendChild(el("span", null, s.label));
+    });
+    box.appendChild(bars); box.appendChild(labs);
+    return box;
+  }
+  function stHeat(heat) {
+    // Kvällar och nätter är det intressanta: visa 12–03 i block om tre timmar
+    var cols = [[12, 15], [15, 18], [18, 20], [20, 22], [22, 24], [0, 3]];
+    var names = ["mån", "tis", "ons", "tor", "fre", "lör", "sön"];
+    var vals = heat.map(function (row) {
+      return cols.map(function (c) { var s = 0; for (var h = c[0]; h < c[1]; h++) s += row[h]; return s; });
+    });
+    var max = Math.max.apply(null, [].concat.apply([1], vals));
+    var g = el("div", "st-heat");
+    g.appendChild(el("span"));
+    ["12", "15", "18", "20", "22", "00"].forEach(function (t) { g.appendChild(el("span", "st-hl", t)); });
+    vals.forEach(function (row, d) {
+      g.appendChild(el("span", "st-hl", names[d]));
+      row.forEach(function (v, i) {
+        var c = el("i"); c.style.opacity = v ? (0.15 + 0.85 * v / max).toFixed(2) : "0.05";
+        c.title = names[d] + " " + cols[i][0] + "–" + (cols[i][1] % 24) + ": " + v + " st";
+        g.appendChild(c);
+      });
+    });
+    return g;
+  }
+
+  async function statsView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Ditt filmår | Filmkväll";
+    var params = new URLSearchParams(location.search);
+    var yearParam = params.get("ar") || "";
+    root.appendChild(el("h1", null, "Ditt filmår"));
+    root.appendChild(el("p", "lead", "Det du har sett på Filmkväll och i Plex. Bara du ser din statistik."));
+    var d = await api("/api/local/stats" + (yearParam ? "?year=" + encodeURIComponent(yearParam === "alla" ? "all" : yearParam) : ""));
+    var nowY = new Date().getFullYear();
+    var years = d.years.slice();
+    if (years.indexOf(nowY) < 0) years.unshift(nowY);
+    var chips = el("div", "st-chips");
+    years.slice(0, 4).forEach(function (y) {
+      var a = el("a", "tab" + (d.year === y ? " active" : ""), String(y)); a.href = "/ditt-filmar?ar=" + y; chips.appendChild(a);
+    });
+    var all = el("a", "tab" + (d.year == null ? " active" : ""), "Hela tiden"); all.href = "/ditt-filmar?ar=alla"; chips.appendChild(all);
+    chips.addEventListener("click", function (e) {
+      var a = e.target.closest("a"); if (!a) return; e.preventDefault(); go(a.getAttribute("href"));
+    });
+    root.appendChild(chips);
+
+    var wy = d.wrapped_year;
+    if (wy) {
+      var wb = el("button", "st-wrapped-btn");
+      wb.type = "button";
+      wb.appendChild(el("b", null, "Ditt " + wy + " på Filmkväll"));
+      wb.appendChild(el("span", null, "Årets kavalkad i sex kort ›"));
+      wb.addEventListener("click", function () { openWrapped(wy); });
+      root.appendChild(wb);
+    }
+
+    var t = d.totals;
+    if (!t.movie_plays && !t.episodes) {
+      root.appendChild(el("p", "st-empty", d.year ? "Ingen tittarhistorik för " + d.year + " än. Det du ser i Plex och här på sidan dyker upp efter nästa synk." :
+        "Ingen tittarhistorik än. Det du ser i Plex och här på sidan dyker upp efter nästa synk."));
+      if (params.get("kavalkad") && wy) openWrapped(wy);
+      return;
+    }
+    var k = el("div", "st-kpis");
+    [[stNum(t.movies), t.movies === 1 ? "film" : "filmer"], [stNum(t.episodes), "avsnitt"], [stHours(t.hours), "tittat"],
+     [stNum(t.shows), t.shows === 1 ? "serie" : "serier"]].forEach(function (x) {
+      var c = el("div", "st-kpi"); c.appendChild(el("b", null, x[0])); c.appendChild(el("span", null, x[1])); k.appendChild(c);
+    });
+    root.appendChild(k);
+
+    var c1 = stCard(d.year ? "Timmar per månad" : "Timmar per år");
+    c1.appendChild(stBars(d.series));
+    root.appendChild(c1);
+
+    var two = el("div", "st-two");
+    if (d.genres.length) {
+      var cg = stCard("Genrer");
+      var gmax = d.genres[0].share || 1;
+      d.genres.forEach(function (g) {
+        var r = el("div", "st-hb"); r.appendChild(el("span", null, g.name));
+        var bar = el("i"); bar.style.width = Math.round(100 * g.share / gmax) + "%";
+        var track = el("span", "st-track"); track.appendChild(bar); r.appendChild(track);
+        r.appendChild(el("span", "st-pct", g.share + " %")); cg.appendChild(r);
+      });
+      two.appendChild(cg);
+    }
+    var ch = stCard("När du tittar");
+    ch.appendChild(stHeat(d.heat));
+    if (d.fav_day) {
+      var fp = el("p", "st-fun"); fp.appendChild(document.createTextNode("Favoritkväll: "));
+      fp.appendChild(el("b", null, d.fav_day + (d.fav_hour != null ? " kl " + String(d.fav_hour).padStart(2, "0") : ""))); ch.appendChild(fp);
+    }
+    two.appendChild(ch);
+    root.appendChild(two);
+
+    function posterRow(title, items, badge) {
+      if (!items.length) return;
+      var c = stCard(title);
+      var row = el("div", "st-posters");
+      items.forEach(function (it) {
+        var p = stPoster(it); var b = badge(it); if (b) p.appendChild(el("em", null, b)); row.appendChild(p);
+      });
+      c.appendChild(row); root.appendChild(c);
+    }
+    posterRow("Mest sedda serier", d.top_shows, function (s) { return s.episodes + " avs."; });
+    posterRow("Filmer", d.top_movies, function (m) { return m.plays > 1 ? m.plays + " ggr" : ""; });
+
+    var fun = stCard("Kul att veta");
+    function line(parts) {
+      var p = el("p", "st-fun");
+      parts.forEach(function (x, i) { p.appendChild(i % 2 ? el("b", null, x) : document.createTextNode(x)); });
+      fun.appendChild(p);
+    }
+    if (d.marathon) line(["Längsta maraton: ", d.marathon.episodes + " avsnitt", " av " + d.marathon.show + ", " + fmtDate(d.marathon.date)]);
+    if (d.oldest) line(["Äldsta filmen du sett: ", d.oldest.title + " (" + d.oldest.year + ")"]);
+    line(["Dagar med något på skärmen: ", stNum(t.days)]);
+    if (d.rank && d.rank.beat_pct === 100) line(["Du har tittat ", "mest av alla", " på Filmkväll."]);
+    else if (d.rank && d.rank.beat_pct >= 10) line(["Du har tittat mer än ", d.rank.beat_pct + " %", " av de andra på Filmkväll."]);
+    if (d.ratings.count) {
+      line(["Betyg du satt" + (d.year ? " i år" : "") + ": ", stNum(d.ratings.count), " (snitt " + String(d.ratings.avg).replace(".", ",") + ")"]);
+      if (d.ratings.best.length) line(["Högst: ", d.ratings.best.slice(0, 3).map(function (b) { return b.title; }).join(", ")]);
+    }
+    root.appendChild(fun);
+    root.appendChild(el("p", "small", "Tiden räknas från filmernas och avsnittens längd. Statistiken uppdateras med Plex ungefär var tionde minut."));
+    if (params.get("kavalkad") && wy) openWrapped(wy);
+  }
+
+  /* Årskavalkaden: sex kort i helskärm (tryck/pil för nästa) */
+  async function openWrapped(year) {
+    var d;
+    try { d = await api("/api/local/stats?year=" + year); } catch (e) { return; }
+    var t = d.totals;
+    var cards = [];
+    var GR = ["#2a1d4a", "#4a2a14", "#123a3a", "#3a1430", "#14304a", "#3a3414"];
+    function card(kicker, big, lines, poster) { cards.push({ kicker: kicker, big: big, lines: lines || [], poster: poster }); }
+    if (!t.movie_plays && !t.episodes) {
+      card("Ditt " + year, "Inget än", ["Ingen tittarhistorik för " + year + ". Titta på något så fylls det här i."]);
+    } else {
+      var dygn = Math.round(t.hours / 24 * 10) / 10;
+      card("Under " + year + " tittade du", stHours(t.hours).replace(" h", " timmar"),
+        [(dygn >= 1 ? "Det är " + String(dygn).replace(".", ",") + " dygn i soffan. " : "") + t.movies + (t.movies === 1 ? " film" : " filmer") + " och " + t.episodes + " avsnitt.",
+         d.rank && d.rank.beat_pct >= 10 ? (d.rank.beat_pct === 100 ? "Mest av alla på Filmkväll." : "Mer än " + d.rank.beat_pct + " % av de andra på Filmkväll.") : ""]);
+      if (d.top_movies.length) {
+        var m = d.top_movies[0];
+        card("Årets film", m.title, [m.plays > 1 ? "Du såg den " + m.plays + " gånger." : "En av " + t.movies + " filmer du såg i år."], m);
+      }
+      if (d.top_shows.length) {
+        var s = d.top_shows[0];
+        card("Din serie för året", s.title, [s.episodes + " avsnitt, " + stHours(s.hours).replace(" h", " timmar") + ".",
+          d.marathon && d.marathon.show === s.title ? "Längsta maratonet: " + d.marathon.episodes + " avsnitt på en kväll." : ""], s);
+      }
+      if (d.genres.length) card("Din genre", d.genres[0].name, [d.genres[0].share + " % av det du såg.",
+        d.genres.length > 2 ? "Sedan " + d.genres[1].name.toLowerCase() + " och " + d.genres[2].name.toLowerCase() + "." : ""]);
+      if (d.fav_day) card("Favoritkvällen", d.fav_day.charAt(0).toUpperCase() + d.fav_day.slice(1),
+        [d.fav_hour != null ? "Oftast runt kl " + String(d.fav_hour).padStart(2, "0") + "." : "", t.days + " dagar med något på skärmen."]);
+      if (d.ratings.count) {
+        var b = d.ratings.best[0];
+        card("Dina betyg", String(d.ratings.count) + " st", ["Snittbetyg " + String(d.ratings.avg).replace(".", ",") + ".",
+          b ? "Högst: " + b.title + "." : ""], b);
+      }
+    }
+    var dlg = el("dialog", "st-wrap");
+    var close = el("button", "st-wclose", "×"); close.type = "button"; close.setAttribute("aria-label", "Stäng");
+    var dots = el("div", "st-dots");
+    var body = el("div", "st-wbody");
+    var tap = el("div", "st-wtap");
+    cards.forEach(function () { dots.appendChild(el("i")); });
+    dlg.appendChild(dots); dlg.appendChild(close); dlg.appendChild(body); dlg.appendChild(tap);
+    var i = 0;
+    function show() {
+      var c = cards[i];
+      dlg.style.background = "linear-gradient(170deg," + GR[i % GR.length] + ",#0d0d10 72%)";
+      Array.prototype.forEach.call(dots.children, function (x, j) { x.classList.toggle("on", j <= i); });
+      body.innerHTML = "";
+      body.appendChild(el("p", "st-wk", c.kicker));
+      body.appendChild(el("div", "st-wbig" + (c.big.length > 14 ? " long" : ""), c.big));
+      c.lines.forEach(function (l) { if (l) body.appendChild(el("p", "st-wl", l)); });
+      if (c.poster && c.poster.poster) { var img = el("img", "st-wposter"); img.src = c.poster.poster; img.alt = ""; body.appendChild(img); }
+      tap.textContent = i < cards.length - 1 ? "Tryck för nästa ›" : "";
+      if (i === cards.length - 1) {
+        var a = el("a", "st-wall", "Se hela statistiken ›"); a.href = "/ditt-filmar?ar=" + year;
+        a.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); dlg.close(); go(a.getAttribute("href")); });
+        tap.appendChild(a);
+      }
+    }
+    function step(n) { var j = i + n; if (j < 0 || j >= cards.length) return; i = j; show(); }
+    dlg.addEventListener("click", function (e) {
+      if (e.target === close || e.target.closest("a")) return;
+      var r = dlg.getBoundingClientRect();
+      step(e.clientX < r.left + r.width / 3 ? -1 : 1);
+    });
+    close.addEventListener("click", function () { dlg.close(); });
+    dlg.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); step(1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
+    });
+    dlg.addEventListener("close", function () { dlg.remove(); });
+    document.body.appendChild(dlg);
+    show();
+    dlg.showModal();
+  }
+  window.fdOpenWrapped = openWrapped;
+
+  /* Adminfliken Statistik */
+  function adminStatsPane(pane) {
+    var loaded = false, period = "30";
+    var head = el("div", "st-chips");
+    var body = el("div");
+    var syncBtn = el("button", "btn small-btn", "Hämta historik nu"); syncBtn.type = "button";
+    var PER = [["7", "7 dagar"], ["30", "30 dagar"], ["year", "I år"]];
+    var chipEls = {};
+    PER.forEach(function (p) {
+      var b = el("button", "tab", p[1]); b.type = "button";
+      b.addEventListener("click", function () { period = p[0]; load(); });
+      chipEls[p[0]] = b; head.appendChild(b);
+    });
+    head.appendChild(el("span", "st-grow"));
+    head.appendChild(syncBtn);
+    pane.appendChild(head); pane.appendChild(body);
+    syncBtn.addEventListener("click", async function () {
+      syncBtn.disabled = true; syncBtn.textContent = "Hämtar …";
+      try { var r = await api("/api/local/admin/stats/sync", { method: "POST" }); syncBtn.textContent = r.added ? r.added + " nya" : "Inget nytt"; load(); }
+      catch (e) { syncBtn.textContent = "Gick inte"; }
+      setTimeout(function () { syncBtn.disabled = false; syncBtn.textContent = "Hämta historik nu"; }, 4000);
+    });
+    function spark(vals) {
+      var max = Math.max.apply(null, vals.concat([1]));
+      var s = el("span", "st-spark");
+      vals.forEach(function (v) { var i = el("i"); i.style.height = (v ? Math.max(12, Math.round(100 * v / max)) : 4) + "%"; if (!v) i.className = "z"; s.appendChild(i); });
+      return s;
+    }
+    async function load() {
+      Object.keys(chipEls).forEach(function (k) { chipEls[k].classList.toggle("active", k === period); });
+      body.innerHTML = ""; body.appendChild(el("p", "small", "Laddar …"));
+      var d;
+      try { d = await api("/api/local/admin/stats?period=" + period); }
+      catch (e) { body.innerHTML = ""; body.appendChild(el("p", "msg error", e.message)); return; }
+      body.innerHTML = "";
+      var k = el("div", "st-kpis");
+      [[d.kpi.active + " av " + d.kpi.users, "aktiva användare"], [stHours(d.kpi.hours), "tittat totalt"],
+       [d.kpi.site_pct == null ? "–" : d.kpi.site_pct + " %", "spelat på sidan"], [stNum(d.kpi.new_titles), "nya titlar"]].forEach(function (x) {
+        var c = el("div", "st-kpi"); c.appendChild(el("b", null, x[0])); c.appendChild(el("span", null, x[1])); k.appendChild(c);
+      });
+      body.appendChild(k);
+      var cu = stCard("Per användare");
+      if (!d.users.length) cu.appendChild(el("p", "small", d.history_since ? "Ingen har tittat under perioden." : "Ingen historik hämtad än. Tryck på Hämta historik nu."));
+      else {
+        var wrap = el("div", "st-tablewrap");
+        var tb = el("table", "st-table");
+        var hr = el("tr");
+        ["Användare", "Tid", "Filmer", "Avsnitt", "På sidan", "Senast", "Aktivitet"].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+        tb.appendChild(hr);
+        d.users.forEach(function (u) {
+          var tr = el("tr");
+          [u.name, stHours(u.hours), stNum(u.movies), stNum(u.episodes), u.site_pct + " %", ago(u.last)].forEach(function (v) { tr.appendChild(el("td", null, v)); });
+          var td = el("td"); td.appendChild(spark(u.activity)); tr.appendChild(td);
+          tb.appendChild(tr);
+        });
+        wrap.appendChild(tb); cu.appendChild(wrap);
+      }
+      body.appendChild(cu);
+      var two = el("div", "st-two");
+      var cp = stCard("Populärast");
+      if (!d.popular.length) cp.appendChild(el("p", "small", "Inget sett under perioden."));
+      var ol = el("ol", "st-pop");
+      d.popular.forEach(function (p) {
+        var li = el("li");
+        var a = el(p.url ? "a" : "span", null, p.title); if (p.url) a.href = p.url;
+        li.appendChild(a);
+        li.appendChild(el("span", "small", " · " + p.people + (p.people === 1 ? " tittare" : " tittare") + (p.kind === "episode" ? " · serie" : "")));
+        ol.appendChild(li);
+      });
+      cp.appendChild(ol); two.appendChild(cp);
+      var cn = stCard("Ingen har sett");
+      if (!d.unwatched.ready) cn.appendChild(el("p", "small", "Visas när historiken har hämtats."));
+      else {
+        cn.appendChild(el("p", "st-fun", stNum(d.unwatched.count) + " av " + stNum(d.unwatched.of) + " titlar har legat i Plex mer än 90 dagar utan att någon spelat dem."));
+        if (d.unwatched.items.length) {
+          var more = el("button", "btn small-btn", "Visa listan"); more.type = "button";
+          var list = el("div", "st-posters st-wrapgrid"); list.hidden = true;
+          d.unwatched.items.forEach(function (it) { var p = stPoster(it, "st-poster sm"); p.appendChild(el("em", null, fmtDay(it.added))); list.appendChild(p); });
+          more.addEventListener("click", function () { list.hidden = !list.hidden; more.textContent = list.hidden ? "Visa listan" : "Dölj listan"; });
+          cn.appendChild(more); cn.appendChild(list);
+          if (d.unwatched.count > d.unwatched.items.length) list.appendChild(el("p", "small", "Visar de " + d.unwatched.items.length + " som legat längst."));
+        }
+      }
+      two.appendChild(cn);
+      body.appendChild(two);
+      if (d.history_since) body.appendChild(el("p", "small", "Historik finns från " + fmtDay(d.history_since) + " " + new Date(d.history_since * 1000).getFullYear() + ". Spelat på sidan räknas från och med den här versionen."));
+    }
+    return function () { if (!loaded) { loaded = true; load(); } };
+  }
+
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto|ditt-filmar)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -2789,6 +3111,7 @@
     else if (p === "/kontakt") job = contactView(root);
     else if (p === "/meddelanden") job = inboxView(root);
     else if (p === "/konto") job = accountView(root);
+    else if (p === "/ditt-filmar") job = statsView(root);
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);
     else return;
     Promise.resolve(job).catch(function (e) {

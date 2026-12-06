@@ -905,8 +905,18 @@ async def sync_all(claimed=False):
             SYNC_STATE["error"] = str(e)
             log.warning("Plex-synk av bibliotek misslyckades: %s", e)
         await sync_users()
+        await _sync_history()
     finally:
         SYNC_STATE["running"] = False
+
+
+async def _sync_history():
+    """Tittarhistorik till statistiken (fel här får aldrig stoppa övrig synk)."""
+    try:
+        from . import stats
+        await stats.sync_history()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Synk av tittarhistorik misslyckades: %s", e)
 
 
 def _local_now():
@@ -966,6 +976,7 @@ async def sync_loop():
             except Exception as e:  # noqa: BLE001
                 log.warning("Seerr-synk misslyckades: %s", e)
             await sync_users()
+            await _sync_history()
         await nightly_check()
         await asyncio.sleep(max(5, config.PLEX_SYNC_MINUTES) * 60)
 
