@@ -24,6 +24,7 @@ from starlette.middleware import Middleware
 from starlette.routing import Route
 
 from . import webpush
+from . import blocklist
 from . import accounts, arr, auth, config, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
@@ -349,6 +350,11 @@ async def login_email(request):
     email, pw = str(b.get("email") or "").strip()[:200], str(b.get("password") or "")[:200]
     if not email or not pw:
         return err("Fyll i e-post och lösenord.", 400)
+    bid = blocklist.check_email(email)
+    if bid:
+        blocklist.hit(bid)
+        security.log_event(request, "email", False, ident=email, reason="blockerad e-postadress")
+        return err("Inloggningen är blockerad. Kontakta administratören.", 403)
     left = security.lock_status(email)
     if left:
         security.log_event(request, "email", False, ident=email, reason="spärrad")
@@ -447,6 +453,8 @@ async def admin_users(request):
         return ok({"users": accounts.list_users(), "sections": secs, "min_password": accounts.MIN_PASSWORD,
                    "me": u["id"], "radarr": arr.configured("radarr"), "sonarr": arr.configured("sonarr")})
     b = await body_json(request)
+    if blocklist.check_email(b.get("email")):
+        return err("E-postadressen är blockerad. Ta bort blockeringen under Blockerat först.", 400)
     try:
         rq = b.get("requests") or {}
         uid = await asyncio.to_thread(accounts.create, u["id"], b.get("name"), b.get("email"), b.get("password"),
@@ -593,6 +601,8 @@ async def admin_user(request):
             accounts.delete(uid, u["id"])
         else:
             b = await body_json(request)
+            if b.get("email") and blocklist.check_email(b.get("email")):
+                return err("E-postadressen är blockerad. Ta bort blockeringen under Blockerat först.", 400)
             await asyncio.to_thread(accounts.update, uid, b.get("name"), b.get("email"), b.get("password") or None,
                                     b["sections"] if "sections" in b else "keep",
                                     b.get("disabled") if "disabled" in b else None,
@@ -676,8 +686,49 @@ async def admin_logins(request):
         return e
     failed = request.query_params.get("failed") == "1"
     return ok([{"at": x["at"], "ok": bool(x["ok"]), "method": x["method"], "ident": x["ident"],
-                "name": x["username"], "ip": x["ip"], "device": security.device(x["user_agent"]), "reason": x["reason"]}
+                "name": x["username"], "ip": x["ip"], "device": security.device(x["user_agent"]), "reason": x["reason"],
+                "ip_protected": blocklist.is_protected(x["ip"]) if x["ip"] else True,
+                "ip_blocked": bool(blocklist.check_ip(x["ip"])),
+                "email_blocked": bool(blocklist.check_email(x["ident"])) if "@" in (x["ident"] or "") else False}
                for x in security.events(150, failed_only=failed)])
+
+
+def _block_json(r):
+    return {"id": r["id"], "kind": r["kind"], "value": r["value"], "reason": r["reason"], "created_at": r["created_at"],
+            "by": r["created_by_name"], "expires_at": r["expires_at"], "hits": r["hits"] or 0,
+            "last_hit": r["last_hit"], "active": r["active"]}
+
+
+@route("/api/local/admin/blocks", methods=("GET", "POST"))
+async def admin_blocks(request):
+    """Blockerade IP-adresser, nät och e-postadresser. POST {value, days (0 = för alltid), reason}."""
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    my_ip = _client_ip(request)
+    if request.method == "POST":
+        b = await body_json(request)
+        try:
+            kind, val = blocklist.add(b.get("value"), b.get("reason"), b.get("days"), u, my_ip)
+        except ValueError as ex:
+            return err(str(ex), 400)
+        log.warning("%s blockerade %s %s", u["username"], kind, val)
+        if kind == "email":   # logga ut konton med adressen direkt
+            for r in db.connect().execute("SELECT id FROM users WHERE lower(email)=?", (val,)).fetchall():
+                auth.revoke_all(r["id"])
+    return ok({"blocks": [_block_json(r) for r in blocklist.list_all()], "my_ip": my_ip,
+               "my_ip_protected": blocklist.is_protected(my_ip)})
+
+
+@route("/api/local/admin/blocks/{bid:int}", methods=("DELETE",))
+async def admin_block_delete(request):
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    if not blocklist.remove(request.path_params["bid"]):
+        return err("Blockeringen finns inte.", 404)
+    return ok({"blocks": [_block_json(r) for r in blocklist.list_all()], "my_ip": _client_ip(request),
+               "my_ip_protected": blocklist.is_protected(_client_ip(request))})
 
 
 ACTIVE_WINDOW = 5 * 60   # "aktiv just nu" = anrop de senaste 5 minuterna
@@ -1047,7 +1098,12 @@ async def plex_pin_check(request):
         log.warning("Plex-inloggning: %s", e)
         return err("Något gick fel vid Plex-inloggningen.", 502)
     _used_pins.add(pin_id)
-    brow = db.connect().execute("SELECT username, blocked FROM users WHERE id=?", (user_id,)).fetchone()
+    brow = db.connect().execute("SELECT username, blocked, email FROM users WHERE id=?", (user_id,)).fetchone()
+    bid = blocklist.check_email(brow["email"]) if brow else None
+    if bid:
+        blocklist.hit(bid)
+        security.log_event(request, "plex", False, user_id=user_id, ident=brow["username"], reason="blockerad e-postadress")
+        return err("Inloggningen är blockerad på Filmkväll. Kontakta administratören.", 403)
     if brow and brow["blocked"]:
         security.log_event(request, "plex", False, user_id=user_id, ident=brow["username"], reason="blockerat")
         security.add_alert("blocked_attempt", user_id=user_id, ident=brow["username"], request=request, dedupe=3600,
@@ -3308,6 +3364,18 @@ class SecurityMiddleware:
                 headers.extend(extra)
             await send(message)
 
+        bid = blocklist.check_ip(request.client.host if request.client else None)
+        if bid:
+            blocklist.hit(bid)
+            if path.startswith("/api/"):
+                resp = JSONResponse({"detail": "Åtkomst nekad.", "code": "blocked"}, status_code=403)
+            else:
+                resp = HTMLResponse("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                                    "<title>Åtkomst nekad</title><body style='font-family:sans-serif;background:#0b0b0e;"
+                                    "color:#ddd;display:grid;place-items:center;min-height:90vh'><p>Åtkomst nekad.</p>",
+                                    status_code=403)
+            resp.headers["Cache-Control"] = "no-store"
+            return await resp(scope, receive, send_with_headers)
         user = None if is_public(path) else auth.user_from_request(request)
         if user and user["must_change_password"] and path not in PASSWORD_CHANGE_PATHS:
             # Tillfälligt lösenord: inget annat får göras förrän ett eget lösenord är valt

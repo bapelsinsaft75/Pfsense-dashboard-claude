@@ -1159,10 +1159,65 @@
   }
   var METHOD = { email: "E-post", plex: "Plex" };
 
-  function eventsTable(events, showWho) {
-    var t = el("table", "sec-table");
+  // Blockera-rutan: välj IP, nät eller e-post, hur länge och anledning. Löses med true om något blockerades.
+  function blockSheet(o) {
+    return new Promise(function (resolve) {
+      var choices = [];
+      if (o.ip) {
+        choices.push({ v: o.ip, t: "IP-adressen", d: "Stoppar allt från adressen: inloggning och hela sidan" });
+        var m4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(o.ip);
+        if (m4) choices.push({ v: m4[1] + "." + m4[2] + ".0.0/16", t: "Hela nätet", d: "Om någon byter adress inom samma nät" });
+        else if (o.ip.indexOf(":") > 0) { var p = o.ip.split(":"); if (p.length >= 3) choices.push({ v: p.slice(0, 3).join(":") + "::/48", t: "Hela nätet", d: "Om någon byter adress inom samma nät" }); }
+      }
+      if (o.email) choices.push({ v: o.email, t: "E-postadressen", d: "Kan inte logga in eller få konto med adressen" });
+      if (!choices.length) { resolve(false); return; }
+      var dim = el("div", "fd-bsheet-dim");
+      var sh = el("div", "fd-bsheet fd-local-root"); sh.setAttribute("role", "dialog"); sh.setAttribute("aria-modal", "true"); sh.setAttribute("aria-label", "Blockera");
+      sh.appendChild(el("h3", null, "Blockera"));
+      var pick = 0, name = "fdb" + Date.now();
+      choices.forEach(function (c, i) {
+        var l = el("label", "fd-bopt"); var r = el("input"); r.type = "radio"; r.name = name; r.checked = i === 0;
+        r.addEventListener("change", function () { pick = i; });
+        var tx = el("span"); var b = el("strong", null, c.t + " "); tx.appendChild(b); tx.appendChild(document.createTextNode(c.v));
+        tx.appendChild(el("small", null, c.d)); l.appendChild(r); l.appendChild(tx); sh.appendChild(l);
+      });
+      sh.appendChild(el("div", "small", "Hur länge"));
+      var seg = el("div", "adm-seg fd-bdays"), days = 0;
+      [[1, "1 dygn"], [7, "7 dagar"], [30, "30 dagar"], [0, "För alltid"]].forEach(function (d) {
+        var b = el("button", d[0] === 0 ? "is-on" : null, d[1]); b.type = "button";
+        b.addEventListener("click", function () { days = d[0]; Array.prototype.forEach.call(seg.children, function (x) { x.classList.toggle("is-on", x === b); }); });
+        seg.appendChild(b);
+      });
+      sh.appendChild(seg);
+      sh.appendChild(el("div", "small", "Anledning (visas bara för admin)"));
+      var why = el("input", "fd-bwhy"); why.value = o.reason || ""; why.maxLength = 200; sh.appendChild(why);
+      var msg = el("p", "msg"); msg.setAttribute("role", "status"); sh.appendChild(msg);
+      var foot = el("div", "fd-bfoot");
+      var cancel = el("button", "btn small-btn", "Avbryt"); cancel.type = "button";
+      var go = el("button", "btn small-btn primary", "Blockera"); go.type = "button";
+      foot.appendChild(cancel); foot.appendChild(go); sh.appendChild(foot);
+      function close(v) { dim.remove(); sh.remove(); document.removeEventListener("keydown", esc); resolve(v); }
+      function esc(e) { if (e.key === "Escape") close(false); }
+      document.addEventListener("keydown", esc);
+      dim.addEventListener("click", function () { close(false); });
+      cancel.addEventListener("click", function () { close(false); });
+      go.addEventListener("click", async function () {
+        go.disabled = true; msg.className = "msg"; msg.textContent = "";
+        try {
+          await api("/api/local/admin/blocks", { method: "POST", body: JSON.stringify({ value: choices[pick].v, days: days, reason: why.value }) });
+          close(true);
+        } catch (err) { msg.className = "msg error"; msg.textContent = err.message; go.disabled = false; }
+      });
+      document.body.appendChild(dim); document.body.appendChild(sh);
+      go.focus();
+    });
+  }
+  window.fdBlockSheet = blockSheet;
+
+  function eventsTable(events, showWho, onBlocked) {
+    var t = el("table", "sec-table" + (onBlocked ? " is-cards" : ""));
     var head = el("tr");
-    ["Tid", showWho ? "Konto" : null, "Sätt", "Resultat", "IP-adress", "Enhet"].forEach(function (h) { if (h) head.appendChild(el("th", null, h)); });
+    ["Tid", showWho ? "Konto" : null, "Sätt", "Resultat", "IP-adress", "Enhet", onBlocked ? "" : null].forEach(function (h) { if (h !== null) head.appendChild(el("th", null, h)); });
     var thead = el("thead"); thead.appendChild(head); t.appendChild(thead);
     var tb = el("tbody");
     events.forEach(function (e) {
@@ -1171,8 +1226,20 @@
       if (showWho) tr.appendChild(el("td", null, e.name || e.ident || "–"));
       tr.appendChild(el("td", null, METHOD[e.method] || e.method || ""));
       tr.appendChild(el("td", null, e.ok ? ("Lyckad" + (e.reason ? " (" + e.reason + ")" : "")) : ("Misslyckad" + (e.reason ? ": " + e.reason : ""))));
-      tr.appendChild(el("td", null, e.ip || ""));
+      var ipTd = el("td", "sec-ip", e.ip || "");
+      if (onBlocked && e.ip_protected && e.ip) ipTd.appendChild(el("span", "adm-tag is-home", "Hemma"));
+      if (onBlocked && e.ip_blocked) ipTd.appendChild(el("span", "adm-tag is-off", "Blockerad"));
+      tr.appendChild(ipTd);
       tr.appendChild(el("td", null, e.device || ""));
+      if (onBlocked) {
+        var act = el("td", "sec-act");
+        var email = /@/.test(e.ident || "") ? e.ident : null;
+        var canIp = e.ip && !e.ip_protected && !e.ip_blocked, canMail = email && !e.email_blocked;
+        var bb = el("button", "btn small-btn" + (e.ok ? "" : " adm-del"), "Blockera ▾"); bb.type = "button";
+        if (!canIp && !canMail) { bb.disabled = true; bb.title = e.ip_protected ? "Hemmanätet går inte att blockera" : "Redan blockerad"; }
+        bb.addEventListener("click", function () { blockSheet({ ip: canIp ? e.ip : null, email: canMail ? email : null, reason: e.ok ? "" : "Misslyckade inloggningar" }).then(function (r) { if (r) onBlocked(); }); });
+        act.appendChild(bb); tr.appendChild(act);
+      }
       tb.appendChild(tr);
     });
     t.appendChild(tb);
@@ -1280,6 +1347,34 @@
     document.title = "Användare | Filmkväll";
     root.appendChild(el("h1", null, "Användare"));
     root.appendChild(el("p", "lead", "Hämta in Plex-kontona eller skapa konton som loggar in med e-post. Plex-konton följer behörigheterna i Plex om du inte ger dem egna här."));
+    // Flikar: Konton · Inloggningar · Varningar · Blockerat (#hash styr vilken som visas)
+    var TABS = [["konton", "Konton"], ["inloggningar", "Inloggningar"], ["varningar", "Varningar"], ["blockerat", "Blockerat"]];
+    var tabBar = el("div", "adm-tabs"); tabBar.setAttribute("role", "tablist");
+    var panes = {}, tabBtns = {};
+    TABS.forEach(function (t) {
+      var b = el("button", "adm-tab", t[1]); b.type = "button"; b.setAttribute("role", "tab");
+      b.addEventListener("click", function () { showTab(t[0], true); });
+      tabBar.appendChild(b); tabBtns[t[0]] = b;
+      var pane = el("section", "adm-pane"); pane.setAttribute("role", "tabpanel"); panes[t[0]] = pane;
+    });
+    root.appendChild(tabBar);
+    TABS.forEach(function (t) { root.appendChild(panes[t[0]]); });
+    var pK = panes.konton, pI = panes.inloggningar, pV = panes.varningar, pB = panes.blockerat;
+    function showTab(key, user) {
+      if (!panes[key]) key = "konton";
+      TABS.forEach(function (t) {
+        var on = t[0] === key; panes[t[0]].hidden = !on;
+        tabBtns[t[0]].classList.toggle("is-on", on); tabBtns[t[0]].setAttribute("aria-selected", on ? "true" : "false");
+      });
+      if (user) { try { history.replaceState(history.state, "", location.pathname + "#" + key); } catch (e) {} }
+      if (key === "blockerat" && window.fdLoadBlocks) window.fdLoadBlocks();
+      try { tabBtns[key].scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) {}
+    }
+    function tabFromHash() { showTab((location.hash || "").replace("#", "") || "konton"); }
+    tabFromHash();
+    var onHash = function () { if (!root.isConnected) { window.removeEventListener("hashchange", onHash); return; } tabFromHash(); };
+    window.addEventListener("hashchange", onHash);
+
     var msg = el("p", "msg"); msg.setAttribute("role", "status");
 
     function json(method, body) { return { method: method, body: body ? JSON.stringify(body) : undefined }; }
@@ -1356,7 +1451,7 @@
     var impMsg = el("span", "msg"); impMsg.setAttribute("role", "status");
     var impBtn = el("button", "btn primary", "Importera från Plex"); impBtn.type = "button";
     impRow.appendChild(impMsg); impRow.appendChild(impBtn); imp.appendChild(impRow);
-    root.appendChild(imp);
+    pK.appendChild(imp);
     impBtn.addEventListener("click", async function () {
       impBtn.disabled = true; impMsg.className = "msg"; impMsg.textContent = "Hämtar från plex.tv …";
       try {
@@ -1397,8 +1492,8 @@
     form.appendChild(foot);
     var created = el("div", "adm-created"); created.hidden = true;
     form.appendChild(created);
-    root.appendChild(form);
-    root.appendChild(msg);
+    pK.appendChild(form);
+    pK.appendChild(msg);
 
     var listHead = el("h2", "adm-h2", "Konton");
     var pickWrap = el("div", "adm-pick");
@@ -1411,7 +1506,7 @@
     pickMenu.appendChild(pickQ); pickMenu.appendChild(pickOpts);
     pickWrap.appendChild(pickBtn); pickWrap.appendChild(pickMenu);
     var list = el("ul", "adm-list");
-    root.appendChild(listHead); root.appendChild(pickWrap); root.appendChild(list);
+    pK.appendChild(listHead); pK.appendChild(pickWrap); pK.appendChild(list);
     var selUid = "", pickUsers = [];
     try { selUid = sessionStorage.getItem("fd_adm_uid") || ""; } catch (e) {}
     function showSel() {
@@ -1741,8 +1836,8 @@
     };
 
     // Säkerhetsvarningar (samma som visas som banners) – historik
-    var vh = el("div", "req-head"); vh.id = "varningar"; vh.appendChild(el("h2", "adm-h2", "Säkerhetsvarningar")); root.appendChild(vh);
-    root.appendChild(el("p", "small", "Inloggning utifrån från ett helt nytt nät (inte hemifrån eller via VPN), konton som spärrats efter för många felaktiga lösenord och blockerade konton som försökt logga in. Nya varningar visas som banners för alla administratörer tills någon trycker OK. Sparas i 90 dagar."));
+    var vh = el("div", "req-head"); vh.appendChild(el("h2", "adm-h2", "Säkerhetsvarningar")); pV.appendChild(vh);
+    pV.appendChild(el("p", "small", "Inloggning utifrån från ett helt nytt nät (inte hemifrån eller via VPN), konton som spärrats efter för många felaktiga lösenord och blockerade konton som försökt logga in. Nya varningar visas som banners för alla administratörer tills någon trycker OK. Sparas i 90 dagar."));
     // Push-notiser vid varningar (per enhet)
     var pCard = el("div", "adm-card push-card");
     pCard.appendChild(el("h3", null, "🔔 Push-notiser vid varningar"));
@@ -1750,7 +1845,7 @@
     var pBtns = el("div", "adm-acts"); pCard.appendChild(pBtns);
     var pMsg = el("p", "msg"); pMsg.setAttribute("role", "status"); pCard.appendChild(pMsg);
     var pDev = el("div", "push-devs"); pCard.appendChild(pDev);
-    root.appendChild(pCard);
+    pV.appendChild(pCard);
     function b64ToBytes(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); s += "===".slice((s.length + 3) % 4); var r = atob(s), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
     var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     var standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -1817,7 +1912,7 @@
     }
     pushSetup();
 
-    var alBox = el("div", "adm-alerts"); root.appendChild(alBox);
+    var alBox = el("div", "adm-alerts"); pV.appendChild(alBox);
     var AL = { new_ip: ["🌍", "Inloggning utifrån från nytt nät"], locked: ["🔒", "Konto spärrat"], blocked_attempt: ["⛔", "Blockerat konto försökte logga in"] };
     async function loadAlerts() {
       try {
@@ -1843,10 +1938,10 @@
 
     // Aktiva och inloggade användare
     var oh = el("div", "req-head"); oh.appendChild(el("h2", "adm-h2", "Aktiva och inloggade"));
-    var oSum = el("span", "on-sum"); oh.appendChild(oSum); root.appendChild(oh);
-    root.appendChild(el("p", "small", "Aktiv = har använt sidan de senaste 5 minuterna. Inloggad = har en giltig inloggning (upphör efter 14 dagar utan användning). Uppdateras var 30:e sekund."));
-    var playBox = el("div", "on-playing"); root.appendChild(playBox);
-    var onBox = el("div"); root.appendChild(onBox);
+    var oSum = el("span", "on-sum"); oh.appendChild(oSum); pI.appendChild(oh);
+    pI.appendChild(el("p", "small", "Aktiv = har använt sidan de senaste 5 minuterna. Inloggad = har en giltig inloggning (upphör efter 14 dagar utan användning). Uppdateras var 30:e sekund."));
+    var playBox = el("div", "on-playing"); pI.appendChild(playBox);
+    var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
       [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"],
       [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
@@ -1922,16 +2017,86 @@
     var lh = el("div", "req-head"); lh.appendChild(el("h2", "adm-h2", "Inloggningar"));
     var onlyBad = el("label", "adm-check"); var ob = el("input"); ob.type = "checkbox";
     onlyBad.appendChild(ob); onlyBad.appendChild(el("span", null, "Bara misslyckade"));
-    lh.appendChild(onlyBad); root.appendChild(lh);
-    root.appendChild(el("p", "small", "Senaste 150 inloggningsförsöken (sparas i 90 dagar). Efter 5 felaktiga lösenord spärras ett e-postkonto i 15 minuter, sedan längre för varje ny spärr."));
-    var logBox = el("div"); root.appendChild(logBox);
+    lh.appendChild(onlyBad); pI.appendChild(lh);
+    pI.appendChild(el("p", "small", "Senaste 150 inloggningsförsöken (sparas i 90 dagar). Efter 5 felaktiga lösenord spärras ett e-postkonto i 15 minuter, sedan längre för varje ny spärr."));
+    var logBox = el("div"); pI.appendChild(logBox);
     async function loadLog() {
       var evs = await api("/api/local/admin/logins" + (ob.checked ? "?failed=1" : ""));
       logBox.innerHTML = "";
-      logBox.appendChild(evs.length ? eventsTable(evs, true) : el("p", "small", "Inga inloggningar registrerade än."));
+      logBox.appendChild(evs.length ? eventsTable(evs, true, function () { loadLog(); if (window.fdLoadBlocks) window.fdLoadBlocks(); }) : el("p", "small", "Inga inloggningar registrerade än."));
     }
     ob.addEventListener("change", loadLog);
     await loadLog();
+
+    // Blockerat: IP-adresser, nät och e-postadresser
+    pB.appendChild(el("h2", "adm-h2", "Blockerat"));
+    pB.appendChild(el("p", "small", "Blockerade IP-adresser och nät stoppas från hela sidan. Blockerade e-postadresser kan inte logga in – varken med e-post eller med ett Plex-konto som har adressen. Hemmanätet och din egen adress kan inte blockeras."));
+    var bSeg = el("div", "adm-seg"), bKind = "ip";
+    var segIp = el("button", "is-on", "IP-adresser"); segIp.type = "button";
+    var segEm = el("button", null, "E-post"); segEm.type = "button";
+    bSeg.appendChild(segIp); bSeg.appendChild(segEm); pB.appendChild(bSeg);
+    var bForm = el("form", "adm-bform");
+    var bVal = el("input"); bVal.required = true; bVal.autocomplete = "off"; bVal.setAttribute("autocapitalize", "off");
+    var bDays = el("select");
+    [[0, "För alltid"], [1, "1 dygn"], [7, "7 dagar"], [30, "30 dagar"]].forEach(function (d) { var o = el("option", null, d[1]); o.value = d[0]; bDays.appendChild(o); });
+    var bWhy = el("input"); bWhy.placeholder = "Anledning (valfri)"; bWhy.maxLength = 200;
+    var bAdd = el("button", "btn small-btn primary", "＋ Lägg till"); bAdd.type = "submit";
+    bForm.appendChild(bVal); bForm.appendChild(bDays); bForm.appendChild(bWhy); bForm.appendChild(bAdd);
+    pB.appendChild(bForm);
+    var bMsg = el("p", "msg"); bMsg.setAttribute("role", "status"); pB.appendChild(bMsg);
+    var bList = el("div", "adm-blist"); pB.appendChild(bList);
+    var bData = null;
+    function paintSeg() {
+      segIp.classList.toggle("is-on", bKind === "ip"); segEm.classList.toggle("is-on", bKind === "email");
+      bVal.type = bKind === "email" ? "email" : "text";
+      bVal.placeholder = bKind === "email" ? "namn@exempel.se" : "1.2.3.4 eller 1.2.0.0/16";
+      if (!bData) return;
+      var n = function (k) { return bData.blocks.filter(function (b) { return k === "email" ? b.kind === "email" : b.kind !== "email"; }).length; };
+      segIp.textContent = "IP-adresser (" + n("ip") + ")"; segEm.textContent = "E-post (" + n("email") + ")";
+      tabBtns.blockerat.textContent = "Blockerat" + (bData.blocks.length ? " (" + bData.blocks.length + ")" : "");
+    }
+    function renderBlocks(d) {
+      bData = d; paintSeg(); bList.innerHTML = "";
+      var rows = d.blocks.filter(function (b) { return bKind === "email" ? b.kind === "email" : b.kind !== "email"; });
+      if (!rows.length) { bList.appendChild(el("p", "small", bKind === "email" ? "Inga blockerade e-postadresser." : "Inga blockerade IP-adresser eller nät.")); return; }
+      rows.forEach(function (b) {
+        var r = el("div", "adm-brow" + (b.active ? "" : " is-old"));
+        var top = el("div", "adm-brow-top");
+        var nm = el("div"); nm.appendChild(el("strong", null, b.value));
+        if (b.kind === "net") nm.appendChild(el("span", "adm-tag", "nät"));
+        if (!b.active) nm.appendChild(el("span", "adm-tag", "utgången"));
+        top.appendChild(nm);
+        var rm = el("button", "btn small-btn", b.active ? "Ta bort" : "Rensa"); rm.type = "button";
+        rm.addEventListener("click", async function () {
+          if (b.active && !confirm("Ta bort blockeringen av " + b.value + "?")) return;
+          try { renderBlocks(await api("/api/local/admin/blocks/" + b.id, json("DELETE"))); } catch (e) { bMsg.className = "msg error"; bMsg.textContent = e.message; }
+        });
+        top.appendChild(rm); r.appendChild(top);
+        r.appendChild(el("div", "small", (b.reason ? b.reason + " · " : "") + (b.expires_at ? (b.active ? "till " : "gick ut ") + fmtTs(b.expires_at) : "för alltid")));
+        var st = el("div", "small"); st.appendChild(document.createTextNode("Av " + (b.by || "?") + " " + fmtTs(b.created_at) + " · "));
+        st.appendChild(el("span", b.hits ? "adm-bhits" : null, b.hits + (b.hits === 1 ? " stoppat försök" : " stoppade försök")));
+        if (b.last_hit) st.appendChild(document.createTextNode(", senast " + fmtTs(b.last_hit)));
+        r.appendChild(st);
+        bList.appendChild(r);
+      });
+    }
+    window.fdLoadBlocks = async function () {
+      if (!pB.isConnected) { window.fdLoadBlocks = null; return; }
+      try { renderBlocks(await api("/api/local/admin/blocks")); } catch (e) { bMsg.className = "msg error"; bMsg.textContent = e.message; }
+    };
+    segIp.addEventListener("click", function () { bKind = "ip"; paintSeg(); if (bData) renderBlocks(bData); });
+    segEm.addEventListener("click", function () { bKind = "email"; paintSeg(); if (bData) renderBlocks(bData); });
+    bForm.addEventListener("submit", async function (e) {
+      e.preventDefault(); bAdd.disabled = true; bMsg.className = "msg"; bMsg.textContent = "";
+      try {
+        renderBlocks(await api("/api/local/admin/blocks", json("POST", { value: bVal.value, days: +bDays.value, reason: bWhy.value })));
+        bMsg.textContent = bVal.value.trim() + " är blockerad."; bVal.value = bWhy.value = "";
+      } catch (err) { bMsg.className = "msg error"; bMsg.textContent = err.message; }
+      bAdd.disabled = false;
+    });
+    paintSeg(); window.fdLoadBlocks();
+    window.fdBlocksChanged = function () { if (window.fdLoadBlocks) window.fdLoadBlocks(); if (typeof loadLog === "function") loadLog(); loadAlerts(); };
+
   }
 
 

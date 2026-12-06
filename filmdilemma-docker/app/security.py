@@ -178,6 +178,12 @@ def alerts(include_dismissed=False, limit=50):
         key = (d.get("user_email") or d.get("ident") or "").lower()
         d["user_locked_until"] = locks.get(key)
         d["user_blocked"] = bool(d.get("user_blocked"))
+        from . import blocklist
+        d["ip_protected"] = blocklist.is_protected(d["ip"]) if d.get("ip") else True
+        d["ip_blocked"] = bool(blocklist.check_ip(d.get("ip")))
+        em = d.get("user_email") or (d.get("ident") if "@" in (d.get("ident") or "") else None)
+        d["email"] = em
+        d["email_blocked"] = bool(blocklist.check_email(em)) if em else False
         out.append(d)
     return out
 

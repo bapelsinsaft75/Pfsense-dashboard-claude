@@ -6,7 +6,7 @@ import json
 import secrets
 import time
 
-from . import config, db
+from . import blocklist, config, db
 
 ACCESS_TTL = 60 * 60                  # 1 timme
 REFRESH_TTL = 60 * 60 * 24 * 30       # en inloggning gäller högst 30 dagar
@@ -180,6 +180,8 @@ def _active_user(uid):
         return None
     row = db.connect().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
     if not row or ("disabled" in row.keys() and row["disabled"]) or ("blocked" in row.keys() and row["blocked"]):
+        return None
+    if row["email"] and blocklist.check_email(row["email"]):
         return None
     return row
 

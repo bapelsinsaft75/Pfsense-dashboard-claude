@@ -156,6 +156,18 @@ CREATE TABLE IF NOT EXISTS admin_alerts (   -- varningar som visas som banners f
     dismissed_by INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_admin_alerts_open ON admin_alerts (dismissed_at, at);
+CREATE TABLE IF NOT EXISTS blocklist (      -- blockerade IP-adresser, nät och e-postadresser
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,            -- ip / net / email
+    value TEXT NOT NULL UNIQUE,
+    reason TEXT,
+    created_at INTEGER NOT NULL,
+    created_by INTEGER,
+    created_by_name TEXT,
+    expires_at INTEGER,            -- NULL = för alltid
+    hits INTEGER DEFAULT 0,
+    last_hit INTEGER
+);
 CREATE TABLE IF NOT EXISTS push_subs (      -- admins enheter som får push-notiser vid varningar
     endpoint TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL,

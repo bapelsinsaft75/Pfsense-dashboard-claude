@@ -796,6 +796,10 @@
         else if (!mine) acts.appendChild(el("button", { type: "button", class: "fd-alert-b fd-alert-danger", text: "Blockera",
           onclick: function () { if (confirm("Blockera " + (a.username || a.ident) + "? Kontot loggas ut överallt och kan inte logga in förrän du avblockerar det.")) alertAction("/api/local/admin/users/" + a.user_id + "/block", { blocked: true, reason: alertText(a)[1] }); } }));
       }
+      var bIp = a.ip && !a.ip_protected && !a.ip_blocked ? a.ip : null, bMail = a.email && !a.email_blocked && !mine ? a.email : null;
+      if ((bIp || bMail) && window.fdBlockSheet) acts.appendChild(el("button", { type: "button", class: "fd-alert-b fd-alert-danger",
+        text: bIp && bMail ? "Blockera IP/e-post" : bIp ? "Blockera IP" : "Blockera e-post",
+        onclick: function () { window.fdBlockSheet({ ip: bIp, email: bMail, reason: alertText(a)[1] }).then(function (r) { if (r) { window.fdAlerts(); if (window.fdBlocksChanged) window.fdBlocksChanged(); } }); } }));
       acts.appendChild(el("button", { type: "button", class: "fd-alert-b fd-alert-ok", text: "OK", title: "Stäng varningen",
         onclick: function () { alertAction("/api/local/admin/alerts/dismiss", { id: a.id }); } }));
       row.appendChild(acts);
