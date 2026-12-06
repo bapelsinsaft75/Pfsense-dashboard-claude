@@ -8,6 +8,7 @@
  */
 (function () {
   "use strict";
+  var START_HASH = location.hash, START_PATH = location.pathname;
 
   /* ---------- hjälpfunktioner ---------- */
   function token() { try { return localStorage.getItem("access_token"); } catch (e) { return null; } }
@@ -44,7 +45,7 @@
       await new Promise(function (ok) { setTimeout(ok, 1500 * tries); });
     }
     if (r.status === 401 && !retried && await refresh()) return api(path, opts, true);
-    if (r.status === 401) { location.replace("/plex-login?next=" + encodeURIComponent(location.pathname)); throw new Error("401"); }
+    if (r.status === 401) { location.replace("/plex-login?next=" + encodeURIComponent(location.pathname + location.search + location.hash)); throw new Error("401"); }
     var d = await r.json().catch(function () { return null; });
     if (r.status === 403 && d && d.code === "password_change_required") { location.replace("/plex-login?change=1"); throw new Error("401"); }
     if (!r.ok) throw new Error((d && d.detail) || "Fel " + r.status);
@@ -1214,6 +1215,62 @@
   }
   window.fdBlockSheet = blockSheet;
 
+  // Inloggningslogg som lista: prick (grön/röd), namn + typ + resultat + tid överst, IP och enhet under
+  var REASONS = [[/inte tillgång till den här Plex-servern/i, "Har inte tillgång till Plex-servern"], [/^fel lösenord$/i, "Fel lösenord"],
+    [/^spärrad$/i, "Spärrat konto"], [/^blockerat$/i, "Blockerat konto"], [/^blockerad e-postadress$/i, "Blockerad e-postadress"]];
+  function shortReason(r) {
+    r = String(r || "").trim().replace(/\.$/, "");
+    for (var i = 0; i < REASONS.length; i++) if (REASONS[i][0].test(r)) return REASONS[i][1];
+    r = r.charAt(0).toUpperCase() + r.slice(1);
+    return r.length > 70 ? r.slice(0, 67) + "…" : r;
+  }
+  function eventsSummary(events, failedOnly) {
+    var since = Date.now() / 1000 - 86400, okN = 0, bad = 0, ips = {};
+    events.forEach(function (e) { if (e.at < since) return; if (e.ok) okN++; else { bad++; if (e.ip) ips[e.ip] = 1; } });
+    var box = el("div", "ev-sum"), n = Object.keys(ips).length;
+    box.appendChild(document.createTextNode("Senaste dygnet: " + (failedOnly ? "" : okN + (okN === 1 ? " lyckad · " : " lyckade · "))));
+    box.appendChild(el("span", bad ? "ev-bad" : null, bad + (bad === 1 ? " misslyckad" : " misslyckade")));
+    if (bad && n) box.appendChild(document.createTextNode(" från " + n + (n === 1 ? " adress" : " adresser")));
+    return box;
+  }
+  function eventsList(events, showWho, onBlocked, failedOnly) {
+    var wrap = el("div", "ev-wrap");
+    if (onBlocked) wrap.appendChild(eventsSummary(events, failedOnly));
+    var ul = el("ul", "ev-list");
+    events.forEach(function (e) {
+      var li = el("li", "ev-row" + (e.ok ? "" : " is-bad"));
+      var dot = el("span", "ev-dot"); dot.setAttribute("aria-label", e.ok ? "Lyckad" : "Misslyckad"); li.appendChild(dot);
+      var mid = el("div", "ev-mid");
+      var l1 = el("div", "ev-l1"), who = el("div", "ev-who");
+      if (showWho) who.appendChild(el("strong", "ev-name", e.name || e.ident || (e.method === "plex" ? "Okänt Plex-konto" : "Okänt konto")));
+      who.appendChild(el("span", "adm-tag " + (e.method === "email" ? "is-mail" : "is-plex"), METHOD[e.method] || e.method || ""));
+      who.appendChild(el("span", "ev-res" + (e.ok ? "" : " ev-bad"), e.ok ? "Lyckad" + (e.reason ? " (" + e.reason + ")" : "") : shortReason(e.reason) || "Misslyckad"));
+      l1.appendChild(who); l1.appendChild(el("span", "ev-time", fmtTs(e.at)));
+      mid.appendChild(l1);
+      var l2 = el("div", "ev-l2");
+      if (e.ip) {
+        l2.appendChild(el("span", "ev-ip", e.ip));
+        if (onBlocked && e.ip_protected) l2.appendChild(el("span", "adm-tag is-home", "Hemma"));
+        if (onBlocked && e.ip_blocked) l2.appendChild(el("span", "adm-tag is-off", "Blockerad"));
+      }
+      if (e.device) l2.appendChild(el("span", "ev-dev", (e.ip ? " · " : "") + e.device));
+      mid.appendChild(l2); li.appendChild(mid);
+      if (onBlocked) {
+        var email = /@/.test(e.ident || "") ? e.ident : null;
+        var canIp = e.ip && !e.ip_protected && !e.ip_blocked, canMail = email && !e.email_blocked;
+        var kb = el("button", "ev-more", "⋯"); kb.type = "button";
+        kb.setAttribute("aria-label", "Blockera " + (e.ip || email || ""));
+        kb.title = canIp || canMail ? "Blockera …" : (e.ip_protected && !canMail ? "Hemmanätet går inte att blockera" : "Redan blockerad");
+        if (!canIp && !canMail) kb.disabled = true;
+        kb.addEventListener("click", function () { blockSheet({ ip: canIp ? e.ip : null, email: canMail ? email : null, reason: e.ok ? "" : "Misslyckade inloggningar" }).then(function (r) { if (r) onBlocked(); }); });
+        li.appendChild(kb);
+      }
+      ul.appendChild(li);
+    });
+    wrap.appendChild(ul);
+    return wrap;
+  }
+
   function eventsTable(events, showWho, onBlocked) {
     var t = el("table", "sec-table" + (onBlocked ? " is-cards" : ""));
     var head = el("tr");
@@ -1337,7 +1394,7 @@
     renderSessions(data.sessions);
 
     root.appendChild(el("h2", "adm-h2", "Senaste inloggningar"));
-    if (data.events.length) root.appendChild(eventsTable(data.events, false));
+    if (data.events.length) root.appendChild(eventsList(data.events, false));
     else root.appendChild(el("p", "small", "Inga inloggningar registrerade än."));
   }
 
@@ -2023,7 +2080,7 @@
     async function loadLog() {
       var evs = await api("/api/local/admin/logins" + (ob.checked ? "?failed=1" : ""));
       logBox.innerHTML = "";
-      logBox.appendChild(evs.length ? eventsTable(evs, true, function () { loadLog(); if (window.fdLoadBlocks) window.fdLoadBlocks(); }) : el("p", "small", "Inga inloggningar registrerade än."));
+      logBox.appendChild(evs.length ? eventsList(evs, true, function () { loadLog(); if (window.fdLoadBlocks) window.fdLoadBlocks(); }, ob.checked) : el("p", "small", "Inga inloggningar registrerade än."));
     }
     ob.addEventListener("change", loadLog);
     await loadLog();
@@ -2608,8 +2665,13 @@
     var key = location.pathname + location.search;
     if (root.getAttribute("data-rendered") === key) return;
     root.setAttribute("data-rendered", key);
+    // Next.js tar bort #ankare när sidan laddas från början – lägg tillbaka det som fanns när sidan öppnades
+    if (START_HASH && !location.hash && START_PATH === location.pathname) {
+      try { history.replaceState(history.state, "", location.pathname + location.search + START_HASH); } catch (e) {}
+    }
+    START_HASH = "";
     root.innerHTML = "";
-    if (!token()) { location.replace("/plex-login?next=" + encodeURIComponent(location.pathname + location.search)); return; }
+    if (!token()) { location.replace("/plex-login?next=" + encodeURIComponent(location.pathname + location.search + (location.hash || START_HASH))); return; }
     var p = location.pathname.replace(/\/+$/, "");
     var m;
     var job;

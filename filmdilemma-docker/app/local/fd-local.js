@@ -49,7 +49,7 @@
   }
 
   function loginUrl() {
-    var next = location.pathname + location.search;
+    var next = location.pathname + location.search + location.hash;
     if (/^\/(ka\/)?(login|register)/.test(location.pathname)) next = "/";
     return "/plex-login?next=" + encodeURIComponent(next);
   }

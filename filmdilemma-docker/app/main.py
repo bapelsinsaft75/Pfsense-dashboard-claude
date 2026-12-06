@@ -163,7 +163,7 @@ LOGIN_GATE = (
     "<script>(function(){try{var p=location.pathname;"
     "if(!localStorage.getItem('access_token')&&!/^\\/(plex-login|embed\\/)/.test(p)){"
     "document.documentElement.style.visibility='hidden';"
-    "location.replace('/plex-login?next='+encodeURIComponent(p+location.search));}}catch(e){}})();</script>"
+    "location.replace('/plex-login?next='+encodeURIComponent(p+location.search+location.hash));}}catch(e){}})();</script>"
 )
 
 

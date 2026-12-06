@@ -475,3 +475,28 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .adm-pf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;margin:4px 0 12px;border:1px solid var(--hairline,#2e2e36);border-radius:12px;font-size:13.5px;color:#9a9aa6}
 .fd-local-root .adm-pf.is-ok{border-color:#2f5d3a;color:#9fd8ad}
 .fd-local-root .adm-pf.is-bad{border-color:#6b2a2a;color:#ff9a9a}
+
+/* Inloggningslogg (lista med statusprick) */
+.ev-sum{background:#1b1b21;border:1px solid var(--hairline,#2e2e36);border-radius:10px;padding:8px 12px;margin:0 0 8px;font-size:13.5px;color:#9a9aa6}
+.ev-list{list-style:none;margin:0;padding:0}
+.ev-row{display:flex;gap:10px;align-items:flex-start;padding:10px 6px;border-bottom:1px solid #22222a}
+.ev-dot{width:9px;height:9px;border-radius:50%;margin-top:7px;flex:none;background:#3fbf6a}
+.ev-row.is-bad .ev-dot{background:#ff5b5b}
+.ev-mid{flex:1;min-width:0}
+.ev-l1{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.ev-who{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;min-width:0}
+.ev-name{overflow-wrap:anywhere}
+.ev-who .adm-tag{font-size:11px;padding:0 7px;line-height:1.5}
+.ev-res{color:#9a9aa6;font-size:14px}
+.ev-bad{color:#ff8080}
+.ev-time{color:#9a9aa6;font-size:13px;white-space:nowrap;flex:none}
+.ev-l2{color:#9a9aa6;font-size:13px;margin-top:1px;overflow-wrap:anywhere}
+.ev-l2 .adm-tag{margin-left:6px;font-size:11px;padding:0 7px;line-height:1.5}
+.ev-more{width:32px;height:32px;flex:none;border-radius:8px;border:1px solid #3a3a44;background:transparent;color:#ddd;font-size:16px;line-height:1;cursor:pointer;align-self:center}
+.ev-more:hover{background:#22222a}
+.ev-more:disabled{opacity:.3;cursor:default}
+@media (max-width:600px){
+  .ev-name{flex-basis:100%}
+  .ev-who{gap:2px 8px}
+  .ev-res{font-size:13.5px}
+}

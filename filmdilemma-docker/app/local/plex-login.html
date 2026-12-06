@@ -96,7 +96,7 @@
   var msg = document.getElementById("msg");
   var params = new URLSearchParams(location.search);
   // Inloggningen visas antingen på /plex-login?next=… eller direkt på den sökta adressen (t.ex. "/")
-  var next = params.get("next") || (location.pathname !== "/plex-login" ? location.pathname + location.search : "/");
+  var next = params.get("next") || (location.pathname !== "/plex-login" ? location.pathname + location.search + location.hash : "/");
   if (!/^\/[^/]/.test(next) && next !== "/") next = "/";
   var popup = null;
   var polling = false;
