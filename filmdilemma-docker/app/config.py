@@ -23,6 +23,11 @@ SEERR_URL = (env("SEERR_URL") or env("OVERSEERR_URL")).rstrip("/")
 SEERR_API_KEY = env("SEERR_API_KEY") or env("OVERSEERR_API_KEY")
 OVERSEERR_URL, OVERSEERR_API_KEY = SEERR_URL, SEERR_API_KEY
 RADARR_URL = env("RADARR_URL").rstrip("/")
+# pfSense (REST API-paketet pfSense-pkg-RESTAPI v2): blockerade IP-adresser skrivs till ett alias
+PFSENSE_URL = env("PFSENSE_URL").rstrip("/")
+PFSENSE_API_KEY = env("PFSENSE_API_KEY")
+PFSENSE_ALIAS = env("PFSENSE_ALIAS", "filmkvall_block") or "filmkvall_block"
+PFSENSE_VERIFY_TLS = env("PFSENSE_VERIFY_TLS", "off").lower() in ("1", "on", "true", "yes")
 RADARR_API_KEY = env("RADARR_API_KEY")
 RADARR_ROOT_FOLDER = env("RADARR_ROOT_FOLDER")
 RADARR_QUALITY_PROFILE = env("RADARR_QUALITY_PROFILE")

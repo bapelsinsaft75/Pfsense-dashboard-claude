@@ -25,6 +25,7 @@ from starlette.routing import Route
 
 from . import webpush
 from . import blocklist
+from . import pfsense
 from . import accounts, arr, auth, config, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, requests_view, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
@@ -482,7 +483,7 @@ async def admin_users_import_plex(request):
     return ok({**res, "users": accounts.list_users()})
 
 
-_DEFAULT_NAMES = {"plex": "Plex", "seerr": "Seerr", "radarr": "Radarr", "sonarr": "Sonarr", "tvdb": "TheTVDB", "imdb": "IMDb-data"}
+_DEFAULT_NAMES = {"plex": "Plex", "seerr": "Seerr", "radarr": "Radarr", "sonarr": "Sonarr", "tvdb": "TheTVDB", "imdb": "IMDb-data", "pfsense": "pfSense"}
 
 
 def _missing(*names):
@@ -511,6 +512,9 @@ async def admin_connections(request):
                {"service": "sonarr", "name": "Sonarr", "url": config.SONARR_URL or None,
                 "configured": arr.configured("sonarr"), "optional": True,
                 "settings": ["SONARR_URL", "SONARR_API_KEY"]},
+               {"service": "pfsense", "name": "pfSense", "url": config.PFSENSE_URL or None,
+                "configured": pfsense.configured(), "optional": True,
+                "settings": ["PFSENSE_URL", "PFSENSE_API_KEY"]},
               ] + [{"service": q["id"], "name": conncheck.qbit_name(q), "default_name": q["name"], "renamable": True,
                     "url": q["url"] or None, "configured": bool(q["url"]),
                     "optional": True, "settings": [f"{q['env']}_URL", f"{q['env']}_USERNAME", f"{q['env']}_PASSWORD"]}
@@ -533,7 +537,7 @@ async def admin_connection_name(request):
     if e:
         return e
     service = request.path_params["service"]
-    if service not in ("plex", "seerr", "radarr", "sonarr", "tvdb", "imdb") and not any(q["id"] == service for q in config.QBITTORRENTS):
+    if service not in ("plex", "seerr", "radarr", "sonarr", "tvdb", "imdb", "pfsense") and not any(q["id"] == service for q in config.QBITTORRENTS):
         return err("Okänd anslutning.", 404)
     name = " ".join(str((await body_json(request)).get("name") or "").split())[:40]
     db.set_meta(f"{service}_name", name)
@@ -577,7 +581,7 @@ async def admin_connection_test(request):
     u, e = _require_admin(request)
     if e:
         return e
-    fn = conncheck.get_test(request.path_params["service"])
+    fn = pfsense.test if request.path_params["service"] == "pfsense" else conncheck.get_test(request.path_params["service"])
     if not fn:
         return err("Okänd tjänst.", 404)
     if rate_limited(request, "conntest", 30, 60):
@@ -699,6 +703,23 @@ def _block_json(r):
             "last_hit": r["last_hit"], "active": r["active"]}
 
 
+def _pf_json():
+    st = pfsense.status() if pfsense.configured() else {}
+    return {"configured": pfsense.configured(), "alias": config.PFSENSE_ALIAS, "ok": st.get("ok"),
+            "error": st.get("error"), "at": st.get("at"), "count": st.get("count")}
+
+
+@route("/api/local/admin/blocks/sync", methods=("POST",))
+async def admin_blocks_sync(request):
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    if not pfsense.configured():
+        return err("pfSense är inte inställt (PFSENSE_URL och PFSENSE_API_KEY).", 400)
+    await pfsense.sync()
+    return ok({"pfsense": _pf_json()})
+
+
 @route("/api/local/admin/blocks", methods=("GET", "POST"))
 async def admin_blocks(request):
     """Blockerade IP-adresser, nät och e-postadresser. POST {value, days (0 = för alltid), reason}."""
@@ -713,11 +734,13 @@ async def admin_blocks(request):
         except ValueError as ex:
             return err(str(ex), 400)
         log.warning("%s blockerade %s %s", u["username"], kind, val)
+        if kind != "email":
+            pfsense.sync_bg()
         if kind == "email":   # logga ut konton med adressen direkt
             for r in db.connect().execute("SELECT id FROM users WHERE lower(email)=?", (val,)).fetchall():
                 auth.revoke_all(r["id"])
     return ok({"blocks": [_block_json(r) for r in blocklist.list_all()], "my_ip": my_ip,
-               "my_ip_protected": blocklist.is_protected(my_ip)})
+               "my_ip_protected": blocklist.is_protected(my_ip), "pfsense": _pf_json()})
 
 
 @route("/api/local/admin/blocks/{bid:int}", methods=("DELETE",))
@@ -727,8 +750,9 @@ async def admin_block_delete(request):
         return e
     if not blocklist.remove(request.path_params["bid"]):
         return err("Blockeringen finns inte.", 404)
+    pfsense.sync_bg()
     return ok({"blocks": [_block_json(r) for r in blocklist.list_all()], "my_ip": _client_ip(request),
-               "my_ip_protected": blocklist.is_protected(_client_ip(request))})
+               "my_ip_protected": blocklist.is_protected(_client_ip(request)), "pfsense": _pf_json()})
 
 
 ACTIVE_WINDOW = 5 * 60   # "aktiv just nu" = anrop de senaste 5 minuterna
@@ -3258,6 +3282,8 @@ async def lifespan(app):
         _start_thread(plex.watch_loop, "plex-bevakning")
     if tmdb_import.configured():
         _start_thread(tmdb_import.refresh_loop, "tmdb-nya-filmer")
+    if pfsense.configured():
+        tasks.append(asyncio.create_task(_safe(pfsense.loop())))
     yield
     for t in tasks:
         t.cancel()

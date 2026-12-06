@@ -2044,8 +2044,26 @@
     bForm.appendChild(bVal); bForm.appendChild(bDays); bForm.appendChild(bWhy); bForm.appendChild(bAdd);
     pB.appendChild(bForm);
     var bMsg = el("p", "msg"); bMsg.setAttribute("role", "status"); pB.appendChild(bMsg);
+    var pfBox = el("div", "adm-pf"); pB.appendChild(pfBox);
     var bList = el("div", "adm-blist"); pB.appendChild(bList);
     var bData = null;
+    function paintPf(pf) {
+      pfBox.innerHTML = "";
+      if (!pf || !pf.configured) { pfBox.hidden = true; return; }
+      pfBox.hidden = false;
+      var t = el("span", null);
+      if (pf.ok) { pfBox.className = "adm-pf is-ok"; t.textContent = "🛡️ Synkas till pfSense (alias " + pf.alias + ") · " + (pf.count || 0) + " adresser/nät · senast " + fmtTs(pf.at); }
+      else if (pf.error) { pfBox.className = "adm-pf is-bad"; t.textContent = "⚠ pfSense: " + pf.error; }
+      else { pfBox.className = "adm-pf"; t.textContent = "🛡️ pfSense: väntar på första synken …"; }
+      pfBox.appendChild(t);
+      var sb = el("button", "btn small-btn", "Synka nu"); sb.type = "button";
+      sb.addEventListener("click", async function () {
+        sb.disabled = true;
+        try { var d = await api("/api/local/admin/blocks/sync", json("POST", {})); if (bData) bData.pfsense = d.pfsense; paintPf(d.pfsense); }
+        catch (e) { bMsg.className = "msg error"; bMsg.textContent = e.message; sb.disabled = false; }
+      });
+      pfBox.appendChild(sb);
+    }
     function paintSeg() {
       segIp.classList.toggle("is-on", bKind === "ip"); segEm.classList.toggle("is-on", bKind === "email");
       bVal.type = bKind === "email" ? "email" : "text";
@@ -2055,8 +2073,9 @@
       segIp.textContent = "IP-adresser (" + n("ip") + ")"; segEm.textContent = "E-post (" + n("email") + ")";
       tabBtns.blockerat.textContent = "Blockerat" + (bData.blocks.length ? " (" + bData.blocks.length + ")" : "");
     }
+    function pfLater() { if (bData && bData.pfsense && bData.pfsense.configured) setTimeout(function () { if (window.fdLoadBlocks) window.fdLoadBlocks(); }, 3000); }
     function renderBlocks(d) {
-      bData = d; paintSeg(); bList.innerHTML = "";
+      bData = d; paintSeg(); bList.innerHTML = ""; paintPf(d.pfsense);
       var rows = d.blocks.filter(function (b) { return bKind === "email" ? b.kind === "email" : b.kind !== "email"; });
       if (!rows.length) { bList.appendChild(el("p", "small", bKind === "email" ? "Inga blockerade e-postadresser." : "Inga blockerade IP-adresser eller nät.")); return; }
       rows.forEach(function (b) {
@@ -2069,7 +2088,7 @@
         var rm = el("button", "btn small-btn", b.active ? "Ta bort" : "Rensa"); rm.type = "button";
         rm.addEventListener("click", async function () {
           if (b.active && !confirm("Ta bort blockeringen av " + b.value + "?")) return;
-          try { renderBlocks(await api("/api/local/admin/blocks/" + b.id, json("DELETE"))); } catch (e) { bMsg.className = "msg error"; bMsg.textContent = e.message; }
+          try { renderBlocks(await api("/api/local/admin/blocks/" + b.id, json("DELETE"))); pfLater(); } catch (e) { bMsg.className = "msg error"; bMsg.textContent = e.message; }
         });
         top.appendChild(rm); r.appendChild(top);
         r.appendChild(el("div", "small", (b.reason ? b.reason + " · " : "") + (b.expires_at ? (b.active ? "till " : "gick ut ") + fmtTs(b.expires_at) : "för alltid")));
@@ -2090,12 +2109,12 @@
       e.preventDefault(); bAdd.disabled = true; bMsg.className = "msg"; bMsg.textContent = "";
       try {
         renderBlocks(await api("/api/local/admin/blocks", json("POST", { value: bVal.value, days: +bDays.value, reason: bWhy.value })));
-        bMsg.textContent = bVal.value.trim() + " är blockerad."; bVal.value = bWhy.value = "";
+        bMsg.textContent = bVal.value.trim() + " är blockerad."; bVal.value = bWhy.value = ""; pfLater();
       } catch (err) { bMsg.className = "msg error"; bMsg.textContent = err.message; }
       bAdd.disabled = false;
     });
     paintSeg(); window.fdLoadBlocks();
-    window.fdBlocksChanged = function () { if (window.fdLoadBlocks) window.fdLoadBlocks(); if (typeof loadLog === "function") loadLog(); loadAlerts(); };
+    window.fdBlocksChanged = function () { if (window.fdLoadBlocks) { window.fdLoadBlocks(); setTimeout(function () { if (window.fdLoadBlocks) window.fdLoadBlocks(); }, 3000); } if (typeof loadLog === "function") loadLog(); loadAlerts(); };
 
   }
 
