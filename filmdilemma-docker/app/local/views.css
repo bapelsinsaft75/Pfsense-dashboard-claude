@@ -500,3 +500,6 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
   .ev-who{gap:2px 8px}
   .ev-res{font-size:13.5px}
 }
+.fd-local-root .adm-chk{margin-top:10px;padding:10px 14px;border:1px solid var(--hairline,#2e2e36);border-radius:12px;background:#15151a;font-size:14px}
+.fd-local-root .adm-chk ul{margin:6px 0 0;padding-left:18px}
+.fd-local-root .adm-chk li{margin:2px 0}

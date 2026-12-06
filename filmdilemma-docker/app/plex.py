@@ -693,15 +693,26 @@ async def nightly_check(force=False):
     db.set_meta("plex_nightly_date", today)
     log.info("Nattlig kontroll av Plex-konton")
     res = None
+    before = {r["id"] for r in db.connect().execute("SELECT id FROM users WHERE COALESCE(plex_missing,0)=1")}
+    lost_before = {r["id"] for r in db.connect().execute("SELECT id FROM users WHERE auth='plex' AND COALESCE(disabled,0)=1")}
     try:
         res = await import_users()
     except Exception as e:  # noqa: BLE001
         log.warning("Nattlig import av Plex-konton misslyckades: %s", e)
+        res = {"error": str(e)}
     try:
         await sync_users()
     except Exception as e:  # noqa: BLE001
         log.warning("Nattlig kontroll av åtkomst misslyckades: %s", e)
     db.set_meta("plex_nightly_at", str(int(time.time())))
+    conn = db.connect()
+    missing = conn.execute("SELECT id, username FROM users WHERE COALESCE(plex_missing,0)=1").fetchall()
+    lost = conn.execute("SELECT id, username FROM users WHERE auth='plex' AND COALESCE(disabled,0)=1").fetchall()
+    res = dict(res or {})
+    res["missing"] = [r["username"] for r in missing]
+    res["missing_new"] = [r["username"] for r in missing if r["id"] not in before]
+    res["no_access"] = [r["username"] for r in lost]
+    res["no_access_new"] = [r["username"] for r in lost if r["id"] not in lost_before]
     return res
 
 

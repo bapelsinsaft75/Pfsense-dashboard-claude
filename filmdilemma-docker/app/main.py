@@ -470,6 +470,21 @@ async def admin_users(request):
     return ok({"id": uid, "users": accounts.list_users()})
 
 
+@route("/api/local/admin/users/plex-check", methods=("POST",))
+async def admin_users_plex_check(request):
+    """Kör den nattliga kontrollen mot Plex nu och visar resultatet."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if not (config.PLEX_URL and config.PLEX_TOKEN):
+        return err("Plex-servern är inte konfigurerad.", 400)
+    if rate_limited(request, "plexcheck", 6, 300):
+        return err("Vänta några minuter innan du kör kontrollen igen.", 429)
+    res = await plex.nightly_check(force=True)
+    return ok({"result": res, "users": accounts.list_users(),
+               "plex_nightly_at": int(db.get_meta("plex_nightly_at") or 0) or None})
+
+
 @route("/api/local/admin/users/import-plex", methods=("POST",))
 async def admin_users_import_plex(request):
     """Hämtar alla Plex-konton med tillgång till servern och lägger in dem som användare på sidan."""

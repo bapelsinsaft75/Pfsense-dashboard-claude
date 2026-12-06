@@ -1513,7 +1513,31 @@
     var impRow = el("div", "adm-foot");
     var impMsg = el("span", "msg"); impMsg.setAttribute("role", "status");
     var impBtn = el("button", "btn primary", "Importera från Plex"); impBtn.type = "button";
-    impRow.appendChild(impMsg); impRow.appendChild(impBtn); imp.appendChild(impRow);
+    var chkBtn = el("button", "btn", "Kör kontroll nu"); chkBtn.type = "button";
+    impRow.appendChild(impMsg); impRow.appendChild(chkBtn); impRow.appendChild(impBtn); imp.appendChild(impRow);
+    var chkOut = el("div", "adm-chk"); chkOut.hidden = true; imp.appendChild(chkOut);
+    chkBtn.addEventListener("click", async function () {
+      chkBtn.disabled = impBtn.disabled = true; impMsg.className = "msg"; impMsg.textContent = "Kontrollerar mot Plex …"; chkOut.hidden = true;
+      try {
+        var d = await api("/api/local/admin/users/plex-check", json("POST", {}));
+        var r = d.result || {};
+        impMsg.textContent = "";
+        chkOut.innerHTML = ""; chkOut.hidden = false;
+        chkOut.appendChild(el("strong", null, "Kontroll mot Plex " + fmtTs(d.plex_nightly_at)));
+        var ul = el("ul");
+        function line(txt, bad) { ul.appendChild(el("li", bad ? "ev-bad" : null, txt)); }
+        if (r.error) line("Kunde inte hämta kontona från plex.tv: " + r.error, true);
+        else {
+          line(r.total + " konton har tillgång till din Plex-server" + (r.added ? " · " + r.added + " nya hämtades in" : " · inga nya"));
+          if (r.pending) line(r.pending + (r.pending === 1 ? " inbjudan har" : " inbjudningar har") + " inte accepterats än");
+        }
+        line(r.missing && r.missing.length ? "Finns inte längre i Plex: " + r.missing.join(", ") + (r.missing_new && r.missing_new.length ? " (nytt: " + r.missing_new.join(", ") + ")" : "") : "Alla Plex-konton på sidan finns kvar i Plex", !!(r.missing && r.missing.length));
+        line(r.no_access && r.no_access.length ? "Ingen åtkomst i Plex: " + r.no_access.join(", ") + (r.no_access_new && r.no_access_new.length ? " (nytt: " + r.no_access_new.join(", ") + ")" : "") : "Alla som loggat in har fortfarande åtkomst", !!(r.no_access && r.no_access.length));
+        chkOut.appendChild(ul);
+        renderList(d.users);
+      } catch (err) { impMsg.className = "msg error"; impMsg.textContent = err.message; }
+      chkBtn.disabled = impBtn.disabled = false;
+    });
     pK.appendChild(imp);
     impBtn.addEventListener("click", async function () {
       impBtn.disabled = true; impMsg.className = "msg"; impMsg.textContent = "Hämtar från plex.tv …";
