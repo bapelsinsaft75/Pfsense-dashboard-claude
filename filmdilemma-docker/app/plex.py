@@ -211,11 +211,12 @@ async def import_users(admin_id=None):
         r = await c.get(f"{root}/api/users", headers=_headers(config.PLEX_TOKEN))
         r.raise_for_status()
         friends = _xml_or_json(r, "User")
-        shared = {}
+        shared, ss_list = {}, []
         try:
             r = await c.get(f"{root}/api/servers/{mid}/shared_servers", headers=_headers(config.PLEX_TOKEN))
             if r.status_code == 200:
                 for ss in _xml_or_json(r, "SharedServer"):
+                    ss_list.append(ss)
                     secs = [str(x.get("key") or x.get("id")) for x in ss.get("Section", [])
                             if str(x.get("shared", "1")) in ("1", "true", "True")]
                     shared[str(ss.get("userID") or ss.get("userId") or "")] = secs
@@ -225,20 +226,40 @@ async def import_users(admin_id=None):
     all_keys = [r[0] for r in conn.execute("SELECT key FROM plex_sections")]
     people = [{"id": int(me["id"]), "name": me.get("username") or me.get("title") or me.get("email"),
                "email": me.get("email"), "thumb": me.get("thumb"), "owner": True, "sections": all_keys}]
+    seen = {people[0]["id"]}
     for f in friends:
         servers = f.get("Server", [])
         srv = next((s for s in servers if s.get("machineIdentifier") == mid), None)
-        if not srv:
-            continue                      # vän utan tillgång till just den här servern
         uid = str(f.get("id"))
+        home = str(f.get("home", "0")) in ("1", "true", "True")
+        if not srv and uid not in shared and not home:
+            continue                      # vän utan tillgång till just den här servern
         if uid in shared:
             secs = shared[uid]
-        elif str(srv.get("allLibraries", "0")) in ("1", "true", "True"):
+        elif srv and str(srv.get("allLibraries", "0")) in ("1", "true", "True"):
             secs = all_keys
         else:
             secs = None                   # okänt: sätts när personen loggar in
         people.append({"id": int(f["id"]), "name": f.get("username") or f.get("title") or f.get("email") or f"plex{f['id']}",
                        "email": f.get("email") or None, "thumb": f.get("thumb"), "owner": False, "sections": secs})
+        seen.add(int(f["id"]))
+    # Delningar som bara syns på servern (t.ex. via Plex nya delning) – och inbjudningar som inte accepterats än
+    pending = 0
+    for ss in ss_list:
+        try:
+            sid = int(ss.get("userID") or ss.get("userId") or 0)
+        except ValueError:
+            sid = 0
+        accepted = str(ss.get("acceptedAt") or "1") not in ("0", "")
+        if not sid or not accepted:
+            pending += 1
+            continue
+        if sid in seen:
+            continue
+        seen.add(sid)
+        people.append({"id": sid, "name": ss.get("username") or ss.get("email") or f"plex{sid}",
+                       "email": ss.get("email") or None, "thumb": ss.get("thumb"), "owner": False,
+                       "sections": shared.get(str(sid))})
     added = updated = 0
     with conn:
         for p in people:
@@ -260,8 +281,23 @@ async def import_users(admin_id=None):
                 conn.execute("DELETE FROM user_sections WHERE user_id=?", (uid,))
                 conn.executemany("INSERT INTO user_sections(user_id, section_key) VALUES(?,?)",
                                  [(uid, k) for k in p["sections"]])
-    log.info("Plex-import: %d nya, %d uppdaterade konton", added, updated)
-    return {"added": added, "updated": updated, "total": len(people)}
+    db.set_meta("plex_users_import_at", str(int(time.time())))
+    log.info("Plex-import: %d nya, %d uppdaterade konton, %d väntande inbjudningar", added, updated, pending)
+    return {"added": added, "updated": updated, "total": len(people), "pending": pending}
+
+
+async def import_users_if_stale(max_age, timeout=None):
+    """Automatisk import av Plex-konton om det var längre än max_age sekunder sedan. Fel loggas bara."""
+    if not (config.PLEX_URL and config.PLEX_TOKEN):
+        return None
+    if time.time() - int(db.get_meta("plex_users_import_at") or 0) < max_age:
+        return None
+    try:
+        coro = import_users()
+        return await (asyncio.wait_for(coro, timeout) if timeout else coro)
+    except Exception as e:  # noqa: BLE001
+        log.info("Automatisk import av Plex-konton misslyckades: %s", e)
+        return None
 
 
 # ---------- Bibliotek och sett-historik ----------
@@ -639,6 +675,7 @@ async def sync_loop():
             except Exception as e:  # noqa: BLE001
                 log.warning("Seerr-synk misslyckades: %s", e)
             await sync_users()
+        await import_users_if_stale(3600)
         await asyncio.sleep(max(5, config.PLEX_SYNC_MINUTES) * 60)
 
 

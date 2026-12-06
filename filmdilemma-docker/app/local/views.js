@@ -1503,7 +1503,7 @@
     var imp = el("div", "adm-card adm-import");
     imp.appendChild(el("h2", null, "Plex-konton"));
     imp.appendChild(el("p", "small", "Hämtar alla som har tillgång till din Plex-server (vänner och hemanvändare). " +
-      "De loggar in med sitt Plex-konto som vanligt. Behörigheterna från Plex gäller tills du ger ett konto egna behörigheter här."));
+      "De loggar in med sitt Plex-konto som vanligt. Nya Plex-konton hämtas automatiskt när du öppnar den här sidan och varje timme. Behörigheterna från Plex gäller tills du ger ett konto egna behörigheter här."));
     var impRow = el("div", "adm-foot");
     var impMsg = el("span", "msg"); impMsg.setAttribute("role", "status");
     var impBtn = el("button", "btn primary", "Importera från Plex"); impBtn.type = "button";
@@ -1515,6 +1515,7 @@
         var d = await api("/api/local/admin/users/import-plex", json("POST"));
         impMsg.textContent = d.added ? d.added + (d.added === 1 ? " nytt konto" : " nya konton") + " importerades (" + d.total + " totalt i Plex)."
           : "Inga nya konton – alla " + d.total + " finns redan.";
+        if (d.pending) impMsg.textContent += " " + d.pending + (d.pending === 1 ? " inbjudan" : " inbjudningar") + " i Plex har inte accepterats än – de kommer in när de accepterats.";
         renderList(d.users);
       } catch (err) { impMsg.className = "msg error"; impMsg.textContent = err.message; }
       impBtn.disabled = false;

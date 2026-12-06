@@ -449,6 +449,7 @@ async def admin_users(request):
     if e:
         return e
     if request.method == "GET":
+        await plex.import_users_if_stale(600, timeout=8)   # nya Plex-konton syns utan att trycka Importera
         secs = [{"key": r["key"], "title": r["title"], "type": r["type"]}
                 for r in db.connect().execute("SELECT * FROM plex_sections ORDER BY rowid")]
         return ok({"users": accounts.list_users(), "sections": secs, "min_password": accounts.MIN_PASSWORD,
