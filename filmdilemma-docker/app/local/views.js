@@ -152,12 +152,21 @@
       var play = el("a", "btn d-btn", "Watch on Plex");
       play.href = d.plex_url; play.target = "_blank"; play.rel = "noopener"; actions.appendChild(play);
     }
+    if (window.fdReport) {
+      var rp = el("button", "btn d-btn d-report", "⚑ Problem?"); rp.type = "button"; rp.title = "Rapportera ett problem med titeln";
+      rp.addEventListener("click", function () {
+        dlg.close();
+        window.fdReport({ movie_id: d.film_url ? Number(d.film_url.split("/").pop()) : null, rating_key: ratingKey,
+                          is_show: d.type === "show", title: d.title + (d.year ? " (" + d.year + ")" : "") });
+      });
+    }
     if (d.film_url) {
       var fl = el("a", "btn d-btn", d.type === "show" ? "Öppna seriesida" : "Öppna filmsida");
       fl.href = d.film_url;
       fl.addEventListener("click", function (e) { e.preventDefault(); dlg.close(); go(d.film_url); });
       actions.appendChild(fl);
     }
+    if (rp) actions.appendChild(rp);
     head.appendChild(actions);
     top.appendChild(head);
     body.appendChild(top);
@@ -1463,9 +1472,93 @@
     });
     renderSessions(data.sessions);
 
+    root.appendChild(userPushCard());
+
     root.appendChild(el("h2", "adm-h2", "Senaste inloggningar"));
     if (data.events.length) root.appendChild(eventsList(data.events, false));
     else root.appendChild(el("p", "small", "Inga inloggningar registrerade än."));
+  }
+
+  /* Notiser för alla: när önskningar finns i Plex och svar från admin */
+  function pushB64(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); s += "===".slice((s.length + 3) % 4); var r = atob(s), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+  function userPushCard() {
+    var card = el("section", "adm-card push-card");
+    card.appendChild(el("h2", null, "🔔 Notiser"));
+    card.appendChild(el("p", "small", "Få en notis på telefonen eller datorn när något du önskat finns i Plex, när admin svarar dig och när ett problem du rapporterat är åtgärdat – även när sidan är stängd."));
+    var txt = el("p", "small"), btns = el("div", "adm-acts"), msg = el("p", "msg"), devs = el("div", "push-devs");
+    msg.setAttribute("role", "status");
+    var optL = el("label", "push-opt"), opt = el("input"); opt.type = "checkbox";
+    optL.appendChild(opt); optL.appendChild(el("span", null, "Notis när en önskad film eller serie finns i Plex"));
+    card.appendChild(txt); card.appendChild(btns); card.appendChild(optL); card.appendChild(msg); card.appendChild(devs);
+    var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    var standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+    function body(m, b) { return { method: m, body: b ? JSON.stringify(b) : undefined }; }
+    opt.addEventListener("change", async function () {
+      try { await api("/api/local/push", body("PUT", { notify_ready: opt.checked })); msg.className = "msg"; msg.textContent = "Sparat."; }
+      catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
+    });
+    async function setup() {
+      btns.innerHTML = ""; devs.innerHTML = "";
+      var info;
+      try { info = await api("/api/local/push"); } catch (e) { txt.textContent = e.message; return; }
+      opt.checked = !!info.notify_ready;
+      optL.hidden = !info.devices.length;
+      var supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+      var sub = null, reg = null;
+      if (supported) {
+        try { reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" }); await navigator.serviceWorker.ready; sub = await reg.pushManager.getSubscription(); } catch (e) { supported = false; }
+      }
+      var onHere = !!(sub && info.devices.some(function (d) { return d.endpoint === sub.endpoint; }));
+      if (!supported) {
+        txt.textContent = isIOS && !standalone
+          ? "På iPhone och iPad fungerar notiser bara när Filmkväll ligger på hemskärmen: tryck Dela (rutan med pilen) → Lägg till på hemskärmen, öppna Filmkväll från ikonen och slå på notiserna här."
+          : "Den här webbläsaren kan inte ta emot notiser.";
+      } else if (Notification.permission === "denied") {
+        txt.textContent = "Notiser är blockerade för Filmkväll i webbläsarens eller telefonens inställningar. Tillåt dem där och ladda om sidan.";
+      } else {
+        txt.textContent = onHere ? "Notiser är på för den här enheten." : "Notiser är av på den här enheten.";
+        var tg = el("button", "btn small-btn" + (onHere ? "" : " primary push-on"), onHere ? "Stäng av på den här enheten" : "Slå på notiser"); tg.type = "button";
+        tg.addEventListener("click", async function () {
+          tg.disabled = true; msg.className = "msg"; msg.textContent = "";
+          try {
+            if (onHere) {
+              await api("/api/local/push/subscribe", body("DELETE", { endpoint: sub.endpoint }));
+              await sub.unsubscribe();
+            } else {
+              if (await Notification.requestPermission() !== "granted") throw new Error("Notiser tilläts inte.");
+              if (sub) await sub.unsubscribe();
+              sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushB64(info.public_key) });
+              var sj = sub.toJSON(); sj.origin = location.origin;
+              await api("/api/local/push/subscribe", body("POST", sj));
+              msg.textContent = "Klart! Tryck Skicka testnotis för att prova.";
+            }
+          } catch (e) { msg.className = "msg error"; msg.textContent = e.message || String(e); }
+          setup();
+        });
+        btns.appendChild(tg);
+      }
+      if (info.devices.length) {
+        var tb = el("button", "btn small-btn", "Skicka testnotis"); tb.type = "button";
+        tb.addEventListener("click", async function () {
+          tb.disabled = true;
+          try { var d = await api("/api/local/push/test", body("POST", { origin: location.origin }));
+                msg.className = d.sent ? "msg" : "msg error"; msg.textContent = d.sent ? "Testnotis skickad." : "Ingen enhet tog emot notisen."; }
+          catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
+          tb.disabled = false;
+        });
+        btns.appendChild(tb);
+        devs.appendChild(el("span", "small", "Enheter med notiser:"));
+        info.devices.forEach(function (d) {
+          var row = el("div", "push-dev");
+          row.appendChild(el("span", null, d.device + (sub && d.endpoint === sub.endpoint ? " (den här)" : "") + " · sedan " + fmtTs(d.created_at)));
+          var rm = el("button", "btn small-btn", "Ta bort"); rm.type = "button";
+          rm.addEventListener("click", async function () { await api("/api/local/push/subscribe", body("DELETE", { endpoint: d.endpoint })); setup(); });
+          row.appendChild(rm); devs.appendChild(row);
+        });
+      }
+    }
+    setup();
+    return card;
   }
 
   /* ---------- Användare (bara administratören) ---------- */
@@ -2331,19 +2424,35 @@
     h.appendChild(el("span", "msg-time", fmtTime(m.created_at)));
     if (admin && !m.read) h.appendChild(el("span", "msg-new", "Ny"));
     if (!admin && m.reply_new) h.appendChild(el("span", "msg-new", "Nytt svar"));
+    if (m.category === "problem") {
+      h.appendChild(el("span", "msg-status msg-status-" + m.status, m.status_label));
+    }
     c.appendChild(h);
+    if (m.category === "problem" && m.title) {
+      var tl = el(m.url ? "a" : "strong", "msg-title", m.title); if (m.url) tl.href = m.url;
+      c.appendChild(tl);
+    }
     c.appendChild(el("p", "msg-body", m.body));
     if (m.reply) {
       var r = el("div", "msg-reply");
       r.appendChild(el("span", "msg-reply-h", (admin ? "Ditt svar" : "Svar från admin") + " · " + fmtTime(m.replied_at)));
       r.appendChild(el("p", null, m.reply));
       c.appendChild(r);
-    } else if (!admin) c.appendChild(el("p", "small msg-wait", "Inget svar ännu."));
+    } else if (!admin && m.category === "problem" && m.status !== "open") {
+    } else if (!admin) c.appendChild(el("p", "small msg-wait", m.category === "problem" ? "Admin har fått rapporten." : "Inget svar ännu."));
     if (admin) {
       var act = el("div", "msg-act");
       var rb = el("button", "btn small-btn", m.reply ? "Ändra svar" : "Svara"); rb.type = "button";
       var lb = el("button", "btn small-btn", m.read ? "Markera som oläst" : "Markera som läst"); lb.type = "button";
       var db_ = el("button", "btn small-btn msg-del", "Ta bort"); db_.type = "button";
+      if (m.category === "problem") {
+        [["fixed", "✓ Åtgärdad"], ["wontfix", "Går inte att åtgärda"], ["open", "Öppna igen"]].forEach(function (x) {
+          if (x[0] === m.status || (x[0] === "open" && m.status === "open")) return;
+          var sb2 = el("button", "btn small-btn" + (x[0] === "fixed" ? " msg-fix" : ""), x[1]); sb2.type = "button";
+          sb2.addEventListener("click", function () { upd({ status: x[0] }); });
+          act.appendChild(sb2);
+        });
+      }
       act.appendChild(rb); act.appendChild(lb); act.appendChild(db_); c.appendChild(act);
       var em = el("p", "msg"); c.appendChild(em);
       async function upd(body, method) {
@@ -2392,7 +2501,7 @@
     var foot = el("div", "msg-foot"); foot.appendChild(cnt); foot.appendChild(send);
     form.appendChild(cats); form.appendChild(ta); form.appendChild(foot); form.appendChild(fm);
     root.appendChild(form);
-    var lh = el("h2", "adm-h2", "Dina meddelanden"); root.appendChild(lh);
+    var lh = el("h2", "adm-h2", "Dina meddelanden och rapporter"); root.appendChild(lh);
     var list = el("div", "msg-list"); root.appendChild(list);
     function draw(msgs) {
       list.innerHTML = "";
@@ -2418,9 +2527,9 @@
     root.classList.add("fd-narrow");
     document.title = "Meddelanden | Filmkväll";
     var head = el("div", "req-head"); head.appendChild(el("h1", null, "Meddelanden")); root.appendChild(head);
-    root.appendChild(el("p", "lead", "Det användarna skickat via Kontakt. Olästa ligger överst. Ditt svar syns för användaren under Kontakt."));
+    root.appendChild(el("p", "lead", "Det användarna skickat via Kontakt och problem de rapporterat på titlar. Olästa ligger överst. Ditt svar och när du markerar ett problem som åtgärdat syns för användaren under Kontakt – och som notis om de har slagit på det."));
     var filt = el("div", "msg-filter"), list = el("div", "msg-list"), mode = "all";
-    [["all", "Alla"], ["unread", "Olästa"], ["bug", "Fel"], ["idea", "Idéer"], ["question", "Frågor"]].forEach(function (f) {
+    [["all", "Alla"], ["unread", "Olästa"], ["problem", "Problem"], ["bug", "Fel"], ["idea", "Idéer"], ["question", "Frågor"]].forEach(function (f) {
       var b = el("button", "chip" + (f[0] === "all" ? " on" : ""), f[1]); b.type = "button"; b.setAttribute("data-f", f[0]);
       b.addEventListener("click", function () { mode = f[0]; filt.querySelectorAll("button").forEach(function (x) { x.classList.toggle("on", x === b); }); draw(cur); });
       filt.appendChild(b);

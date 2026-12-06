@@ -582,3 +582,15 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .st-chips button.tab.active{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .fd-local-root .st-pop{list-style:decimal}
 .fd-local-root .st-pop li::marker{color:var(--text-3)}
+/* Problemrapporter i Meddelanden/Kontakt */
+.fd-local-root .msg-cat-problem{background:rgba(255,150,60,.16);color:#ffab66}
+.fd-local-root .msg-status{padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;border:1px solid currentColor}
+.fd-local-root .msg-status-open{color:#ffab66}
+.fd-local-root .msg-status-fixed{color:var(--success,#4cc38a)}
+.fd-local-root .msg-status-wontfix{color:var(--text-3)}
+.fd-local-root .msg-title{display:inline-block;margin:6px 0 0;font-weight:700;color:var(--text);text-decoration:none}
+.fd-local-root a.msg-title:hover{color:var(--accent)}
+.fd-local-root .msg-fix{border-color:var(--success,#4cc38a);color:var(--success,#4cc38a)}
+.fd-local-root .push-opt{display:flex;align-items:center;gap:10px;margin:12px 0 0;font-size:15px;cursor:pointer}
+.fd-local-root .push-opt input{width:18px;height:18px;accent-color:var(--accent)}
+.fd-local-root .push-on{width:auto}

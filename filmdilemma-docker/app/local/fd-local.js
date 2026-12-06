@@ -277,6 +277,14 @@
       }
       children.push(el("span", { class: "fd-plex-badge fd-plex-src-plex", text: "Finns i Plex" }));
       if (st.watched) children.push(el("span", { class: "fd-plex-badge fd-plex-seen", text: "✓ Sedd" }));
+      if (st.logged_in !== false) {
+        var rep = el("button", { type: "button", class: "fd-plex-link fd-report-link", text: "⚑ Rapportera problem" });
+        rep.addEventListener("click", function () {
+          window.fdReport({ movie_id: mid, rating_key: st.plex_rating_key, is_show: isTv,
+                            title: (document.querySelector("main h1") || {}).textContent || "" });
+        });
+        children.push(rep);
+      }
     } else if (!st.logged_in) {
       linkBadges(st, children);
       children.push(el("a", { class: "fd-plex-btn", href: loginUrl(), text: "Logga in via Plex för att önska" }));
@@ -742,6 +750,66 @@
   };
   setTimeout(window.fdMsgBadges, 1500);
   setInterval(function () { if (!document.hidden) window.fdMsgBadges(); }, 120000);
+  /* ---------- Rapportera problem med en titel (filmsidan, Plex-rutan och spelaren) ---------- */
+  var PROBLEMS = null;
+  window.fdReport = async function (o) {
+    o = o || {};
+    if (!PROBLEMS) {
+      var r0 = await api("/api/local/reports");
+      PROBLEMS = (r0 && r0.ok && r0.data && r0.data.problems) || { other: "Annat" };
+    }
+    var dlg = el("dialog", { class: "fd-report", "aria-label": "Rapportera problem" });
+    var form = el("form", { method: "dialog" });
+    form.appendChild(el("h2", { text: "Rapportera problem" }));
+    if (o.title) form.appendChild(el("p", { class: "fd-report-title", text: o.title }));
+    form.appendChild(el("p", { class: "fd-report-lead", text: "Vad är fel? Admin får rapporten och du ser svaret under Kontakt." }));
+    var opts = el("div", { class: "fd-report-opts" });
+    Object.keys(PROBLEMS).forEach(function (k, i) {
+      var inp = el("input", { type: "radio", name: "fd-problem", value: k });
+      if (o.problem ? o.problem === k : i === 0) inp.checked = true;
+      opts.appendChild(el("label", { class: "fd-report-opt" }, [inp, el("span", { text: PROBLEMS[k] })]));
+    });
+    form.appendChild(opts);
+    var ep = null;
+    if (o.is_show) {
+      ep = el("input", { type: "text", class: "fd-report-ep", maxlength: "120", placeholder: "Vilket avsnitt? T.ex. S02E05 (valfritt)" });
+      form.appendChild(ep);
+    }
+    var ta = el("textarea", { rows: "3", maxlength: "1000", placeholder: "Beskriv gärna lite mer (valfritt) – t.ex. var i filmen det händer." });
+    form.appendChild(ta);
+    var msg = el("p", { class: "fd-report-msg", role: "status" });
+    var send = el("button", { type: "submit", class: "fd-report-send", text: "Skicka rapport" });
+    var cancel = el("button", { type: "button", class: "fd-report-cancel", text: "Avbryt" });
+    form.appendChild(msg);
+    form.appendChild(el("div", { class: "fd-report-acts" }, [cancel, send]));
+    dlg.appendChild(form);
+    cancel.addEventListener("click", function () { dlg.close(); });
+    dlg.addEventListener("close", function () { dlg.remove(); });
+    dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      var pick = form.querySelector("input[name=fd-problem]:checked");
+      send.disabled = true; msg.className = "fd-report-msg"; msg.textContent = "Skickar …";
+      var r = await api("/api/local/reports", { method: "POST", body: {
+        movie_id: o.movie_id || null, rating_key: o.rating_key || null, show_rating_key: o.show_rating_key || null,
+        title: o.title || null, problem: pick ? pick.value : "other", episode: ep ? ep.value : "", body: ta.value } }).catch(function () { return null; });
+      if (r && r.ok) {
+        form.innerHTML = "";
+        form.appendChild(el("h2", { text: "Tack!" }));
+        form.appendChild(el("p", { class: "fd-report-lead", text: "Rapporten är skickad till admin. Du ser svaret och när det är åtgärdat under Kontakt – och får en notis om du har slagit på notiser under Konto och säkerhet." }));
+        var ok = el("button", { type: "button", class: "fd-report-send", text: "Stäng" });
+        ok.addEventListener("click", function () { dlg.close(); });
+        form.appendChild(el("div", { class: "fd-report-acts" }, [ok]));
+        ok.focus();
+        return;
+      }
+      send.disabled = false; msg.className = "fd-report-msg is-err";
+      msg.textContent = (r && r.data && r.data.detail) || "Kunde inte skicka. Försök igen.";
+    });
+    document.body.appendChild(dlg);
+    dlg.showModal();
+  };
+
   /* ---------- Årskavalkaden: banner på startsidan och Plex i december/januari ---------- */
   function wrappedYear() { var d = new Date(); return d.getMonth() === 11 ? d.getFullYear() : d.getMonth() === 0 ? d.getFullYear() - 1 : null; }
   function wrappedBanner() {

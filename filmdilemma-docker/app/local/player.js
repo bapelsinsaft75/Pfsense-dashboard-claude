@@ -230,6 +230,7 @@
     P.session = d.session;
     P.offset = d.offset || 0;
     P.ratingKey = d.rating_key || ratingKey;
+    P.showKey = d.show_rating_key || null;
     P.title.textContent = d.title || opts.title || "";
     var first = !P.loadedOnce;
     P.loadedOnce = true;
@@ -313,8 +314,10 @@
     delBtn.title = "Ta bort den egna undertexten";
     var file = el("input"); file.type = "file"; file.accept = ".srt,.vtt,text/vtt,application/x-subrip"; file.hidden = true;
     var restart = el("button", "fd-player-btn", "Börja om"); restart.type = "button"; restart.hidden = true;
+    var reportBtn = el("button", "fd-player-btn fd-player-report", "⚑ Problem?"); reportBtn.type = "button";
+    reportBtn.title = "Rapportera ett problem med det här till admin"; reportBtn.hidden = !window.fdReport;
     var closeBtn = el("button", "fd-player-close", "✕"); closeBtn.type = "button"; closeBtn.setAttribute("aria-label", "Stäng spelaren");
-    bar.appendChild(title); bar.appendChild(info); bar.appendChild(audioWrap); bar.appendChild(subWrap); bar.appendChild(syncWrap); bar.appendChild(delBtn); bar.appendChild(file); bar.appendChild(restart); bar.appendChild(closeBtn);
+    bar.appendChild(title); bar.appendChild(info); bar.appendChild(audioWrap); bar.appendChild(subWrap); bar.appendChild(syncWrap); bar.appendChild(delBtn); bar.appendChild(file); bar.appendChild(restart); bar.appendChild(reportBtn); bar.appendChild(closeBtn);
     var stage = el("div", "fd-player-stage");
     var video = el("video", "fd-player-video");
     video.controls = true; video.autoplay = true; video.playsInline = true; video.preload = "auto";
@@ -333,6 +336,11 @@
     P.onKey = function (e) { if (e.key === "Escape" && !document.fullscreenElement) close(); };
     document.addEventListener("keydown", P.onKey);
     closeBtn.addEventListener("click", close);
+    reportBtn.addEventListener("click", function () {
+      try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+      try { video.pause(); } catch (e) {}
+      window.fdReport({ rating_key: P.ratingKey, show_rating_key: P.showKey, title: P.title.textContent });
+    });
     overlay.addEventListener("click", function (e) { if (e.target === overlay) close(); });
     restart.addEventListener("click", function () {
       restart.hidden = true; P.info.textContent = "";

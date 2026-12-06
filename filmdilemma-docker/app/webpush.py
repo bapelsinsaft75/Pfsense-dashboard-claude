@@ -175,3 +175,40 @@ def notify_admins_bg(title, body, url="/anvandare#varningar", tag=None):
     except RuntimeError:
         return
     loop.create_task(notify_admins(title, body, url, tag))
+
+
+async def notify_users(user_ids, title, body, url="/", tag=None):
+    """Push till vissa användares enheter (de som slagit på notiser). Returnerar antal enheter som tog emot."""
+    ids = sorted({int(i) for i in user_ids if i})
+    if not ids:
+        return 0
+    conn = db.connect()
+    subs = conn.execute(f"""SELECT s.* FROM push_subs s JOIN users u ON u.id=s.user_id
+                            WHERE s.user_id IN ({','.join('?' * len(ids))}) AND COALESCE(u.blocked,0)=0
+                            AND COALESCE(u.disabled,0)=0""", ids).fetchall()
+    if not subs:
+        return 0
+    data = {"title": title, "body": body, "url": url, "tag": tag or "filmkvall"}
+    sent = 0
+    async with httpx.AsyncClient(timeout=15) as client:
+        for s in subs:
+            try:
+                st = await send(s, data, client)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Push till %s misslyckades: %s", urlparse(s["endpoint"]).netloc, e)
+                continue
+            if st in (404, 410):
+                conn.execute("DELETE FROM push_subs WHERE endpoint=?", (s["endpoint"],))
+            elif 200 <= st < 300:
+                sent += 1
+                conn.execute("UPDATE push_subs SET last_ok=? WHERE endpoint=?", (int(time.time()), s["endpoint"]))
+    conn.commit()
+    return sent
+
+
+def notify_users_bg(user_ids, title, body, url="/", tag=None):
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    loop.create_task(notify_users(user_ids, title, body, url, tag))

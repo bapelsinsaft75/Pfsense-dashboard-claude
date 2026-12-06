@@ -435,3 +435,23 @@ header button.fd-has-msg::after{content:"";position:absolute;top:6px;left:34px;w
 .fd-wrapped-go span{font-size:14px;opacity:.85}
 .fd-wrapped-x{width:40px;border:0;background:rgba(255,255,255,.08);color:#fff;font-size:20px;cursor:pointer}
 .fd-wrapped-x:hover,.fd-wrapped-go:hover{background:rgba(255,255,255,.12)}
+/* Rapportera problem */
+.fd-report{width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:22px;border:1px solid var(--hairline-2,#3e3e48);border-radius:16px;background:var(--bg,#0d0d10);color:var(--text,#f2efe8);font-family:"Source Sans 3",system-ui,sans-serif;z-index:2147483647}
+.fd-report::backdrop{background:rgba(5,5,8,.75)}
+.fd-report h2{margin:0 0 4px;font-family:"Fraunces Display",Georgia,serif;font-size:24px;font-weight:600}
+.fd-report-title{margin:0 0 8px;font-weight:700;color:var(--accent,#f5c400)}
+.fd-report-lead{margin:0 0 14px;color:var(--text-2,#b9b5ad);font-size:15px}
+.fd-report-opts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}
+.fd-report-opt{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--hairline-2,#3e3e48);border-radius:10px;cursor:pointer;font-size:14px}
+.fd-report-opt:has(input:checked){border-color:var(--accent,#f5c400);background:rgba(245,196,0,.08)}
+.fd-report-opt input{accent-color:var(--accent,#f5c400);margin:0}
+.fd-report textarea,.fd-report-ep{width:100%;box-sizing:border-box;margin:0 0 10px;padding:10px 12px;border-radius:10px;border:1px solid var(--hairline-2,#3e3e48);background:var(--surface,#18181d);color:inherit;font:inherit;font-size:15px}
+.fd-report-msg{min-height:20px;margin:0 0 8px;font-size:14px;color:var(--text-2,#b9b5ad)}
+.fd-report-msg.is-err{color:var(--error,#ff6b6b)}
+.fd-report-acts{display:flex;justify-content:flex-end;gap:8px}
+.fd-report-send,.fd-report-cancel{min-height:42px;padding:0 18px;border-radius:10px;font:inherit;font-weight:700;cursor:pointer}
+.fd-report-send{border:0;background:var(--accent,#f5c400);color:var(--accent-ink,#111)}
+.fd-report-send:disabled{opacity:.6}
+.fd-report-cancel{border:1px solid var(--hairline-2,#3e3e48);background:transparent;color:inherit}
+.fd-report-link{background:none;border:0;padding:0;font:inherit;cursor:pointer}
+@media (max-width:420px){.fd-report-opts{grid-template-columns:1fr}}

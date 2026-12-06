@@ -24,6 +24,7 @@ from starlette.middleware import Middleware
 from starlette.routing import Route
 
 from . import webpush
+from . import notices
 from . import blocklist
 from . import pfsense
 from . import accounts, arr, auth, config, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, requests_view, stats, subtitles, tmdb_import
@@ -943,25 +944,16 @@ async def service_worker(request):
                         headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
 
 
-@route("/api/local/admin/push", methods=("GET",))
-async def admin_push_info(request):
-    """VAPID-nyckeln och vilka enheter som får push (för admin)."""
-    u, e = _alerts_admin(request)
-    if e:
-        return e
+def _push_info(u):
     rows = db.connect().execute("SELECT endpoint, user_agent, created_at, last_ok FROM push_subs WHERE user_id=? ORDER BY created_at",
                                 (u["id"],)).fetchall()
-    return ok({"public_key": webpush.public_key(),
-               "devices": [{"endpoint": r["endpoint"], "device": security.device(r["user_agent"]),
-                            "created_at": r["created_at"], "last_ok": r["last_ok"]} for r in rows]})
+    return {"public_key": webpush.public_key(), "notify_ready": bool(u["notify_ready"] if "notify_ready" in u.keys() else 1),
+            "devices": [{"endpoint": r["endpoint"], "device": security.device(r["user_agent"]),
+                         "created_at": r["created_at"], "last_ok": r["last_ok"]} for r in rows]}
 
 
-@route("/api/local/admin/push/subscribe", methods=("POST", "DELETE"))
-async def admin_push_subscribe(request):
+async def _push_subscribe(request, u):
     """Slå på (POST {endpoint, keys:{p256dh, auth}}) eller av (DELETE {endpoint}) push på en enhet."""
-    u, e = _alerts_admin(request)
-    if e:
-        return e
     b = await body_json(request)
     ep = str(b.get("endpoint") or "")
     if not ep.startswith("https://") or len(ep) > 1000:
@@ -978,12 +970,67 @@ async def admin_push_subscribe(request):
                 raise ValueError
         except ValueError:
             return err("Ogiltig prenumeration.", 400)
+        if conn.execute("SELECT COUNT(*) FROM push_subs WHERE user_id=?", (u["id"],)).fetchone()[0] >= 20:
+            return err("Du har redan notiser på många enheter. Ta bort någon först.", 400)
         conn.execute("""INSERT INTO push_subs(endpoint,user_id,p256dh,auth,user_agent,created_at) VALUES(?,?,?,?,?,?)
                         ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, p256dh=excluded.p256dh,
                         auth=excluded.auth, user_agent=excluded.user_agent""",
                      (ep, u["id"], p256, au, (request.headers.get("user-agent") or "")[:300], int(time.time())))
     conn.commit()
-    return await admin_push_info(request)
+    return ok(_push_info(u))
+
+
+@route("/api/local/admin/push", methods=("GET",))
+async def admin_push_info(request):
+    """VAPID-nyckeln och vilka enheter som får push (för admin)."""
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    return ok(_push_info(u))
+
+
+@route("/api/local/admin/push/subscribe", methods=("POST", "DELETE"))
+async def admin_push_subscribe(request):
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    return await _push_subscribe(request, u)
+
+
+@route("/api/local/push", methods=("GET", "PUT"))
+async def user_push_info(request):
+    """Alla användare: enheter med notiser och om man vill ha notis när önskningar finns i Plex (PUT {notify_ready})."""
+    u, e = require_user(request)
+    if e:
+        return e
+    if request.method == "PUT":
+        b = await body_json(request)
+        conn = db.connect()
+        conn.execute("UPDATE users SET notify_ready=? WHERE id=?", (1 if b.get("notify_ready") else 0, u["id"]))
+        conn.commit()
+        u = conn.execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()
+    return ok(_push_info(u))
+
+
+@route("/api/local/push/subscribe", methods=("POST", "DELETE"))
+async def user_push_subscribe(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    return await _push_subscribe(request, u)
+
+
+@route("/api/local/push/test", methods=("POST",))
+async def user_push_test(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    if rate_limited(request, "pushtest", 5, 300):
+        return err("Vänta en stund innan du provar igen.", 429)
+    b = await body_json(request)
+    webpush.remember_origin(b.get("origin"))
+    n = await webpush.notify_users([u["id"]], "Filmkväll", "Testnotis – notiserna fungerar 🎉", "/konto", "filmkvall-test")
+    return ok({"sent": n})
 
 
 @route("/api/local/admin/push/test", methods=("POST",))
@@ -2371,17 +2418,27 @@ async def admin_tour_texts(request):
 
 
 MSG_CATEGORIES = {"bug": "Fel på sidan", "idea": "Idé eller önskemål", "question": "Fråga", "other": "Annat"}
+MSG_LABELS = dict(MSG_CATEGORIES, problem="Problem med titel")
+PROBLEMS = {"play": "Spelar inte", "video": "Fel på bilden", "audio": "Fel på ljudet", "subs": "Undertexter saknas eller är fel",
+            "wrong": "Fel film eller avsnitt", "quality": "Dålig kvalitet", "missing": "Avsnitt saknas", "other": "Annat"}
+REPORT_STATUS = {"open": "Rapporterad", "fixed": "Åtgärdad", "wontfix": "Går inte att åtgärda"}
 
 
 def _msg_json(r, admin=False):
-    d = {"id": r["id"], "category": r["category"], "category_label": MSG_CATEGORIES.get(r["category"], "Annat"),
+    d = {"id": r["id"], "category": r["category"], "category_label": MSG_LABELS.get(r["category"], "Annat"),
          "body": r["body"], "created_at": r["created_at"], "reply": r["reply"], "replied_at": r["replied_at"],
          "read": bool(r["read_at"])}
+    if r["category"] == "problem":
+        st = r["status"] or "open"
+        d.update(movie_id=r["movie_id"], title=r["title"], url=f"/movies/{r['movie_id']}" if r["movie_id"] else None,
+                 problem=r["problem"], problem_label=PROBLEMS.get(r["problem"], "Annat"), status=st,
+                 status_label=REPORT_STATUS.get(st, st))
     if admin:
         d["username"] = r["username"]
         d["user_id"] = r["user_id"]
     else:
-        d["reply_new"] = bool(r["reply"]) and not r["reply_seen"]
+        d["reply_new"] = bool(r["reply"] or (r["category"] == "problem" and (r["status"] or "open") != "open")) \
+            and not r["reply_seen"]
     return d
 
 
@@ -2411,9 +2468,75 @@ async def local_messages(request):
     rows = conn.execute("SELECT * FROM messages WHERE user_id=? ORDER BY created_at DESC LIMIT 50", (u["id"],)).fetchall()
     out = [_msg_json(r) for r in rows]
     if request.method == "GET" and request.query_params.get("seen") == "1":
-        conn.execute("UPDATE messages SET reply_seen=1 WHERE user_id=? AND reply IS NOT NULL", (u["id"],))
+        conn.execute("UPDATE messages SET reply_seen=1 WHERE user_id=? AND (reply IS NOT NULL OR (category='problem' AND COALESCE(status,'open')<>'open'))", (u["id"],))
         conn.commit()
     return ok({"messages": out, "categories": MSG_CATEGORIES})
+
+
+@route("/api/local/reports", methods=("GET", "POST"))
+async def local_reports(request):
+    """Rapportera problem med en titel i Plex (hamnar hos admin under Meddelanden).
+    POST {movie_id, rating_key?, problem, body?}. GET ?movie_id= -> egna rapporter för titeln."""
+    u, e = require_user(request)
+    if e:
+        return e
+    conn = db.connect()
+    if request.method == "GET":
+        mid = request.query_params.get("movie_id") or ""
+        if not mid.isdigit():
+            return ok({"problems": PROBLEMS, "reports": []})
+        rows = conn.execute("""SELECT * FROM messages WHERE user_id=? AND category='problem' AND movie_id=?
+                               ORDER BY created_at DESC LIMIT 10""", (u["id"], int(mid))).fetchall()
+        return ok({"problems": PROBLEMS, "reports": [_msg_json(r) for r in rows]})
+    b = await body_json(request)
+    rk = str(b.get("rating_key") or "")
+    rk = rk if plex.valid_rk(rk) else None
+    try:
+        mid = int(b.get("movie_id"))
+    except (TypeError, ValueError):
+        mid = None
+    from_player = mid is None
+    if mid is None and rk:          # från spelaren: titel-id i Plex (film, eller serien för ett avsnitt)
+        keys = [rk] + [str(k) for k in (b.get("show_rating_key"),) if k and plex.valid_rk(str(k))]
+        row = conn.execute(f"SELECT tmdb_id FROM plex_items WHERE rating_key IN ({','.join('?' * len(keys))}) "
+                           "AND tmdb_id IS NOT NULL LIMIT 1", keys).fetchone()
+        mid = row[0] if row else None
+    movie = conn.execute("SELECT id, title, year FROM movies WHERE id=?", (mid,)).fetchone() if mid else None
+    if not movie and not rk:
+        return err("Titeln finns inte.", 404)
+    mid = movie["id"] if movie else None
+    problem = b.get("problem") if b.get("problem") in PROBLEMS else None
+    if not problem:
+        return err("Välj vad som är fel.", 400)
+    text = str(b.get("body") or "").strip()[:1000]
+    if problem == "other" and len(text) < 3:
+        return err("Beskriv kort vad som är fel.", 400)
+    n = conn.execute("SELECT COUNT(*) FROM messages WHERE user_id=? AND created_at>?",
+                     (u["id"], int(time.time()) - 86400)).fetchone()[0]
+    if n >= 10:
+        return err("Du har skickat många rapporter i dag. Försök igen i morgon.", 429)
+    if conn.execute("""SELECT 1 FROM messages WHERE user_id=? AND category='problem' AND (movie_id=? OR rating_key=?)
+                       AND problem=? AND COALESCE(status,'open')='open'""", (u["id"], mid, rk, problem)).fetchone():
+        return err("Du har redan rapporterat det här – admin tittar på det.", 409)
+    ep = str(b.get("episode") or "").strip()[:120]
+    given = str(b.get("title") or "").strip()[:200]
+    if movie:
+        title = movie["title"] + (f" ({movie['year']})" if movie["year"] else "")
+        if from_player and given and given != movie["title"] and not ep:
+            ep = given                 # t.ex. avsnittet från spelaren
+            if ep.startswith(movie["title"] + " – "):
+                ep = ep[len(movie["title"]) + 3:]
+    else:
+        title = given or "Okänd titel"
+    body = PROBLEMS[problem] + (f" · {ep}" if ep else "") + (f"\n{text}" if text else "")
+    conn.execute("""INSERT INTO messages(user_id,username,category,body,created_at,movie_id,rating_key,title,problem,status)
+                    VALUES(?,?,?,?,?,?,?,?,?,'open')""",
+                 (u["id"], u["username"], "problem", body, int(time.time()), mid, rk, title, problem))
+    conn.commit()
+    log.info("Problem rapporterat av %s: %s (%s)", u["username"], title, problem)
+    webpush.notify_admins_bg("⚑ Problem: " + title, f"{u['username']}: {PROBLEMS[problem]}" + (f" – {text[:80]}" if text else ""),
+                             "/meddelanden", f"report-{mid or rk}")
+    return ok({"ok": True})
 
 
 @route("/api/local/messages/unread", methods=("GET",))
@@ -2423,7 +2546,7 @@ async def local_messages_unread(request):
     if e:
         return e
     conn = db.connect()
-    replies = conn.execute("SELECT COUNT(*) FROM messages WHERE user_id=? AND reply IS NOT NULL AND reply_seen=0",
+    replies = conn.execute("SELECT COUNT(*) FROM messages WHERE user_id=? AND (reply IS NOT NULL OR (category='problem' AND COALESCE(status,'open')<>'open')) AND reply_seen=0",
                            (u["id"],)).fetchone()[0]
     inbox = conn.execute("SELECT COUNT(*) FROM messages WHERE read_at IS NULL").fetchone()[0] if u["is_admin"] else 0
     return ok({"replies": replies, "inbox": inbox})
@@ -2454,10 +2577,23 @@ async def admin_message_update(request):
         b = await body_json(request)
         if "read" in b:
             conn.execute("UPDATE messages SET read_at=? WHERE id=?", (int(time.time()) if b["read"] else None, mid))
+        row = conn.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone()
+        note = None
+        if b.get("status") in REPORT_STATUS and row["category"] == "problem" and b["status"] != (row["status"] or "open"):
+            conn.execute("UPDATE messages SET status=?, reply_seen=0, read_at=COALESCE(read_at, ?) WHERE id=?",
+                         (b["status"], int(time.time()), mid))
+            if b["status"] == "fixed":
+                note = (f"✅ Åtgärdat: {row['title']}", "Problemet du rapporterade är fixat. Tack för att du sa till!")
+            elif b["status"] == "wontfix":
+                note = (f"{row['title']}", "Admin har tittat på problemet du rapporterade. Läs svaret under Kontakt.")
         if "reply" in b:
             rep = str(b.get("reply") or "").strip()[:2000]
             conn.execute("UPDATE messages SET reply=?, replied_at=?, reply_seen=0, read_at=COALESCE(read_at, ?) WHERE id=?",
                          (rep or None, int(time.time()) if rep else None, int(time.time()), mid))
+            if rep and rep != (row["reply"] or ""):
+                note = note or ("💬 Svar från Filmkväll", rep[:140])
+        if note and row["user_id"] != u["id"]:
+            webpush.notify_users_bg([row["user_id"]], note[0], note[1], "/kontakt", f"msg-{mid}")
     conn.commit()
     rows = conn.execute("SELECT * FROM messages ORDER BY (read_at IS NOT NULL), created_at DESC LIMIT 300").fetchall()
     return ok({"messages": [_msg_json(r, True) for r in rows]})
@@ -3430,6 +3566,7 @@ async def lifespan(app):
         _start_thread(tmdb_import.refresh_loop, "tmdb-nya-filmer")
     if pfsense.configured():
         tasks.append(asyncio.create_task(_safe(pfsense.loop())))
+    tasks.append(asyncio.create_task(_safe(notices.loop())))
     yield
     for t in tasks:
         t.cancel()
