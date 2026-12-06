@@ -168,6 +168,13 @@ CREATE TABLE IF NOT EXISTS blocklist (      -- blockerade IP-adresser, nät och 
     hits INTEGER DEFAULT 0,
     last_hit INTEGER
 );
+CREATE TABLE IF NOT EXISTS request_shares (   -- önskemål som admin visar för en annan användare (under Mina)
+    item_key TEXT NOT NULL,        -- req-<id> (önskningstjänsten) eller local-<id>
+    user_id INTEGER NOT NULL,
+    created_by INTEGER,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (item_key, user_id)
+);
 CREATE TABLE IF NOT EXISTS push_subs (      -- admins enheter som får push-notiser vid varningar
     endpoint TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL,

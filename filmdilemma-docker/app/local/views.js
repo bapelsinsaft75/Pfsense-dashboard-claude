@@ -721,7 +721,66 @@
         var d = el("button", "btn small-btn rq-btn-del", "Ta bort"); d.type = "button";
         d.addEventListener("click", function (e) { e.stopPropagation(); remove(it, d); }); row.appendChild(d);
       }
+      if (DATA && DATA.is_admin && !opts.noDelete && it.shared_with) return shareBox(it, row);
       return row;
+    }
+    // Admin: visa önskan för andra användare (hamnar under deras Mina önskemål). Inget skickas i deras namn.
+    var shareUsers = null, shareOpen = null;
+    function shareBox(it, row) {
+      var wrap = el("div", "rq-share");
+      var b = el("button", "btn small-btn", "👥 Visa för …"); b.type = "button"; row.appendChild(b);
+      wrap.appendChild(row);
+      var who = el("p", "small rq-share-who"); wrap.appendChild(who);
+      function paintWho() {
+        who.textContent = it.shared_with.length ? "Visas även för: " + it.shared_with.map(function (x) { return x.name; }).join(", ") : "";
+        who.hidden = !it.shared_with.length;
+      }
+      paintWho();
+      var panel = el("div", "rq-share-panel"); panel.hidden = true; wrap.appendChild(panel);
+      async function open() {
+        shareOpen = it.id; panel.hidden = false; panel.textContent = "Hämtar användare …";
+        try { shareUsers = shareUsers || await api("/api/local/requests/share-users"); }
+        catch (er) { panel.textContent = er.message; return; }
+        panel.textContent = "";
+        panel.appendChild(el("p", "small", "Önskan visas under deras Mina önskemål. De kan följa den men inte ta bort den."));
+        var q = el("input", "rq-share-q"); q.type = "search"; q.placeholder = "Sök namn eller e-post"; panel.appendChild(q);
+        var list = el("div", "rq-share-list"); panel.appendChild(list);
+        var chosen = {}; it.shared_with.forEach(function (x) { chosen[x.id] = true; });
+        shareUsers.forEach(function (x) {
+          var lab = el("label", "rq-share-item");
+          var cb = el("input"); cb.type = "checkbox"; cb.checked = !!chosen[x.id];
+          cb.addEventListener("change", function () { chosen[x.id] = cb.checked; });
+          lab.appendChild(cb);
+          var tx = el("span", null, x.name); if (x.email) tx.appendChild(el("small", null, x.email));
+          lab.appendChild(tx);
+          lab.dataset.s = (x.name + " " + (x.email || "")).toLowerCase();
+          list.appendChild(lab);
+        });
+        q.addEventListener("input", function () {
+          var v = q.value.trim().toLowerCase();
+          Array.prototype.forEach.call(list.children, function (l) { l.hidden = v && l.dataset.s.indexOf(v) < 0; });
+        });
+        var bar = el("div", "rq-actions");
+        var save = el("button", "btn small-btn rq-btn-search", "Spara"); save.type = "button";
+        var cancel = el("button", "btn small-btn", "Avbryt"); cancel.type = "button";
+        var msg = el("p", "small"); msg.hidden = true;
+        bar.appendChild(save); bar.appendChild(cancel); panel.appendChild(bar); panel.appendChild(msg);
+        cancel.addEventListener("click", function (e) { e.stopPropagation(); shareOpen = null; panel.hidden = true; });
+        save.addEventListener("click", async function (e) {
+          e.stopPropagation(); save.disabled = true;
+          var ids = shareUsers.filter(function (x) { return chosen[x.id]; }).map(function (x) { return x.id; });
+          try {
+            var r = await api("/api/local/requests/item/" + encodeURIComponent(it.id) + "/share",
+              { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user_ids: ids }) });
+            it.shared_with = r.shared_with; paintWho(); shareOpen = null; panel.hidden = true;
+          } catch (er) { msg.hidden = false; msg.className = "small error"; msg.textContent = er.message; save.disabled = false; }
+        });
+        q.focus();
+      }
+      b.addEventListener("click", function (e) { e.stopPropagation(); if (panel.hidden) open(); else { shareOpen = null; panel.hidden = true; } });
+      panel.addEventListener("click", function (e) { e.stopPropagation(); });
+      if (shareOpen === it.id) open();
+      return wrap;
     }
     // Admin: tvinga genomsökning av Plex-biblioteket, eller koppla önskan till en titel som redan finns i Plex
     var linkOpen = null;                                // id för önskan vars kopplingsruta är öppen
@@ -887,7 +946,7 @@
       var title = el(it.url ? "a" : "span", "rq-title2"); if (it.url) title.href = it.url;
       title.appendChild(document.createTextNode(it.title)); if (it.year) title.appendChild(el("span", "rq-year", " (" + it.year + ")"));
       t.appendChild(title);
-      t.appendChild(el("div", "rq-meta", [it.requested_by ? "Begärd av " + it.requested_by : "Begärd",
+      t.appendChild(el("div", "rq-meta", [it.shared && it.shared_by ? "Önskad åt dig av " + it.shared_by : it.requested_by ? "Begärd av " + it.requested_by : "Begärd",
         it.quality ? it.quality.split(" · ")[0] : null, it.media_type === "tv" ? "Serie" : null].filter(Boolean).join(" · ")));
       h.appendChild(t);
       if (withChip !== false) h.appendChild(rqChip(it));
@@ -989,7 +1048,7 @@
         var h = el("h2", "rq-c-h"); h.appendChild(document.createTextNode(it.title));
         if (it.year) h.appendChild(el("span", "rq-year", " (" + it.year + ")"));
         panel.appendChild(h);
-        panel.appendChild(el("div", "rq-meta", (it.requested_by ? "Begärd av " + it.requested_by : "") + (it.media_type === "tv" ? " · Serie" : "")));
+        panel.appendChild(el("div", "rq-meta", (it.shared && it.shared_by ? "Önskad åt dig av " + it.shared_by : it.requested_by ? "Begärd av " + it.requested_by : "") + (it.media_type === "tv" ? " · Serie" : "")));
         var tbl = el("div", "rq-c-steps");
         it.steps.forEach(function (s) {
           var r = el("button", "rq-c-step " + s.state + (openStep[it.id] === s.key ? " open" : "")); r.type = "button";

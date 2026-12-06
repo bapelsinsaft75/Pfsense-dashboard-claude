@@ -2188,6 +2188,44 @@ async def _admin_request_item(request):
     return u, it, None
 
 
+@route("/api/local/requests/share-users", methods=("GET",))
+async def local_request_share_users(request):
+    """Admin: användare som ett önskemål kan visas för."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    rows = db.connect().execute("""SELECT id, username, email FROM users WHERE id<>? AND COALESCE(disabled,0)=0
+                                   AND COALESCE(blocked,0)=0 ORDER BY LOWER(username)""", (u["id"],)).fetchall()
+    return ok([{"id": r["id"], "name": r["username"], "email": r["email"]} for r in rows])
+
+
+@route("/api/local/requests/item/{key}/share", methods=("POST",))
+async def local_request_share(request):
+    """Admin: visa önskan för andra användare (under deras Mina önskemål). Inget skickas i deras namn.
+    body: {"user_ids": [..]} – ersätter listan."""
+    u, it, e = await _admin_request_item(request)
+    if e:
+        return e
+    b = await body_json(request)
+    ids = b.get("user_ids")
+    if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids) or len(ids) > 200:
+        return err("Välj användare.", 400)
+    conn = db.connect()
+    valid = {r[0] for r in conn.execute("SELECT id FROM users WHERE COALESCE(disabled,0)=0")}
+    ids = sorted({i for i in ids if i in valid and i != u["id"]})
+    now = int(time.time())
+    with conn:
+        conn.execute("DELETE FROM request_shares WHERE item_key=?" + (
+            f" AND user_id NOT IN ({','.join('?' * len(ids))})" if ids else ""), (it["id"], *ids))
+        conn.executemany("INSERT OR IGNORE INTO request_shares(item_key, user_id, created_by, created_at) VALUES(?,?,?,?)",
+                         [(it["id"], i, u["id"], now) for i in ids])
+    requests_view.invalidate()
+    sw = [{"id": r[0], "name": r[1]} for r in conn.execute(
+        f"SELECT id, username FROM users WHERE id IN ({','.join('?' * len(ids))}) ORDER BY LOWER(username)", ids)] if ids else []
+    log.info("%s visar önskan %s för: %s", u["username"], it["id"], ", ".join(x["name"] for x in sw) or "ingen")
+    return ok({"shared_with": sw})
+
+
 @route("/api/local/requests/item/{key}/plex-scan", methods=("POST",))
 async def local_request_plex_scan(request):
     """Admin: tvinga en genomsökning av Plex-biblioteket för den här önskan (filmer eller serier)."""
@@ -2475,6 +2513,9 @@ async def local_request_delete_item(request):
         good, text = await _delete_request(u, request.path_params["key"])
     except httpx.HTTPError as ex:
         good, text = False, f"Kunde inte nå tjänsten: {ex}"
+    if good:
+        db.connect().execute("DELETE FROM request_shares WHERE item_key=?", (request.path_params["key"],))
+        db.connect().commit()
     requests_view.invalidate()
     return ok({"ok": True, "detail": text}) if good else err(text, 400)
 

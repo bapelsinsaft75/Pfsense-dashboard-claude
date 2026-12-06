@@ -420,23 +420,46 @@ def _track(c):
             and ap != "declined"}
 
 
-async def _seerr_list(user_row, show_all):
-    """Önskningar i Seerr: den inloggades egna, eller allas (bara admin)."""
+def shares(conn, user_id=None):
+    """Delade önskemål: {item_key: [user_id, ...]} (alla) eller {item_key: created_by} för en användare."""
+    if user_id is None:
+        out = {}
+        for r in conn.execute("SELECT item_key, user_id FROM request_shares ORDER BY created_at"):
+            out.setdefault(r["item_key"], []).append(r["user_id"])
+        return out
+    return {r["item_key"]: r["created_by"] for r in
+            conn.execute("SELECT item_key, created_by FROM request_shares WHERE user_id=?", (user_id,))}
+
+
+async def _seerr_list(user_row, show_all, shared_ids=()):
+    """Önskningar i Seerr: den inloggades egna (plus de som admin delat med kontot), eller allas (bara admin)."""
     params = {"take": 100, "skip": 0, "sort": "added", "filter": "all"}
     async with plex._lan_client() as c:
         sid = await plex.seerr_user_id(c, user_row)
+        results = []
+        if not show_all and not sid and not shared_ids:
+            return None, "Dina önskningar kunde inte hämtas – kontot är inte kopplat än. Be administratören."
+        if show_all or sid:
+            if not show_all:
+                params["requestedBy"] = sid
+            r = await c.get(f"{config.SEERR_URL}/api/v1/request", params=params, headers=plex._seerr_headers())
+            r.raise_for_status()
+            results = r.json().get("results", [])
         if not show_all:
-            if not sid:
-                return None, "Dina önskningar kunde inte hämtas – kontot är inte kopplat än. Be administratören."
-            params["requestedBy"] = sid
-        r = await c.get(f"{config.SEERR_URL}/api/v1/request", params=params, headers=plex._seerr_headers())
-        r.raise_for_status()
-        results = r.json().get("results", [])
-    if not show_all:
-        # Spärr ifall Seerr skulle ignorera filtret: visa aldrig någon annans önskningar
-        results = [q for q in results if (q.get("requestedBy") or {}).get("id") == sid]
+            # Spärr ifall Seerr skulle ignorera filtret: visa aldrig någon annans önskningar
+            results = [q for q in results if sid and (q.get("requestedBy") or {}).get("id") == sid]
+            have = {q.get("id") for q in results}
+            for i in shared_ids:
+                if i in have:
+                    continue
+                try:
+                    r = await c.get(f"{config.SEERR_URL}/api/v1/request/{int(i)}", headers=plex._seerr_headers())
+                except httpx.HTTPError:
+                    continue
+                if r.status_code == 200 and isinstance(r.json(), dict) and r.json().get("id") == int(i):
+                    results.append({**r.json(), "_shared": True})
     for q in results:
-        q["_mine"] = bool(sid) and (q.get("requestedBy") or {}).get("id") == sid
+        q["_mine"] = bool(sid) and (q.get("requestedBy") or {}).get("id") == sid and not q.get("_shared")
     return results, None
 
 
@@ -532,9 +555,11 @@ async def build(user_row, scope="mine"):
 
     raw = []      # (bas, ctx-delar, arr-tips)
     use_seerr = config.request_backend() == "seerr" and not (accounts.is_local(user_row) and not user_row["is_admin"])
+    my_shares = {} if show_all else shares(conn, user_row["id"])
     if use_seerr:
         try:
-            results, note = await _seerr_list(user_row, show_all)
+            results, note = await _seerr_list(user_row, show_all, [int(k[4:]) for k in my_shares
+                                                                     if k.startswith("req-") and k[4:].isdigit()])
         except (httpx.HTTPError, ValueError):
             results, note = None, "Statusen kunde inte hämtas just nu. Försök igen om en stund."
         for q in results or []:
@@ -561,6 +586,7 @@ async def build(user_row, scope="mine"):
                 "requested_by": who.get("displayName") or who.get("plexUsername") or who.get("email"),
                 "created_at": q.get("createdAt"), "mine": q.get("_mine", False),
                 "deletable": bool(user_row["is_admin"]) or bool(q.get("_mine")), "movie_id": lid,
+                "shared": bool(q.get("_shared")),
                 "seasons": len(q.get("seasons") or []) or None, "_title_info": info,
             }, {
                 "media": mtype, "requested_at": req_at,
@@ -577,7 +603,9 @@ async def build(user_row, scope="mine"):
         local_where = "1=1"
     seerr_lids = {b["movie_id"] for b, _c, _h in raw}
 
-    where = local_where + ("" if show_all else f" AND r.user_id={int(user_row['id'])}")
+    shared_local = [int(k[6:]) for k in my_shares if k.startswith("local-") and k[6:].isdigit()]
+    mine_sql = f"r.user_id={int(user_row['id'])}" + (f" OR r.id IN ({','.join(map(str, shared_local))})" if shared_local else "")
+    where = local_where + ("" if show_all else f" AND ({mine_sql})")
     rows = conn.execute(f"""SELECT r.*, u.username, m.title, m.year, m.poster_path, m.media_type mt FROM requests r
             JOIN users u ON u.id=r.user_id JOIN movies m ON m.id=r.movie_id WHERE {where}
             ORDER BY r.created_at DESC""").fetchall()
@@ -595,7 +623,7 @@ async def build(user_row, scope="mine"):
             "id": f"local-{r['id']}", "local_id": r["id"], "source": "local", "media_type": r["mt"] or "movie",
             "title": r["title"], "year": r["year"], "poster_url": poster_url(r["poster_path"], "w185"),
             "url": f"/movies/{r['movie_id']}", "requested_by": r["username"], "created_at": r["created_at"],
-            "mine": r["user_id"] == user_row["id"],
+            "mine": r["user_id"] == user_row["id"], "shared": r["user_id"] != user_row["id"] and not show_all,
             "deletable": bool(user_row["is_admin"]) or r["user_id"] == user_row["id"], "movie_id": r["movie_id"],
         }, {
             "media": r["mt"] or "movie", "requested_at": _epoch(r["created_at"]), "requested_by": r["username"],
@@ -627,7 +655,7 @@ async def build(user_row, scope="mine"):
         p = pinfo.get(lid)
         if p and not p.get("at") and ctx.get("plex_at"):
             p = {**p, "at": ctx["plex_at"]}
-        ctx.update(arr=det, torrents=torrents, plex=p, can_search=bool(aid),
+        ctx.update(arr=det, torrents=torrents, plex=p, can_search=bool(aid) and not base.get("shared"),
                    own=[o for o in own.get(lid, []) if o["kind"] == "search"])
         if not det and not ctx.get("seerr_downloads") and ctx.get("seerr_status") in (2, 3) \
                 and ctx.get("approval") in ("approved", "auto") and config.QBITTORRENTS and any(q["url"] for q in config.QBITTORRENTS):
@@ -650,6 +678,16 @@ async def build(user_row, scope="mine"):
                         "open_url": None if accounts.is_local(user_row) else config.plex_web_url(p.get("rk"))}
         items.append({**base, **tr, "summary": tr["now"], "plex": plex_out,
                       "failed": tr["status"] == "problem", "done": tr["status"] == "done"})
+    # Admin: vilka andra användare önskan visas för. Användaren: vem som önskade den åt en.
+    if user_row["is_admin"]:
+        all_sh = shares(conn)
+        names = {r["id"]: r["username"] for r in conn.execute("SELECT id, username FROM users")}
+        for it in items:
+            it["shared_with"] = [{"id": i, "name": names.get(i) or "?"} for i in all_sh.get(it["id"], [])]
+    for it in items:
+        if it.get("shared"):
+            it["deletable"] = False
+            it["shared_by"] = it.get("requested_by")
     items.sort(key=lambda i: str(i.get("created_at") or ""), reverse=True)
     data = {"items": items, "note": note, "theme": theme(),
             "is_admin": bool(user_row["is_admin"]), "scope": "all" if show_all else "mine",
