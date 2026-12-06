@@ -2498,6 +2498,19 @@ def _user_section_keys(u):
     return [r[0] for r in conn.execute("SELECT section_key FROM user_sections WHERE user_id=?", (u["id"],))]
 
 
+def _visible_section_keys(u, keys=None):
+    """Biblioteken som visas för personen. Båda Plex-servrarna har samma filmer: ett bibliotek på den andra
+    servern döljs om personen redan ser ett med samma namn och sort på huvudservern (titlarna i det används
+    ändå vid uppspelning). Annars syns inte att det finns två servrar."""
+    keys = list(_user_section_keys(u) if keys is None else keys)
+    if not any(str(k).startswith("s2:") for k in keys):
+        return keys
+    rows = {r["key"]: (str(r["title"] or "").strip().lower(), r["type"])
+            for r in db.connect().execute("SELECT key, title, type FROM plex_sections")}
+    main_ = {rows[k] for k in keys if not str(k).startswith("s2:") and k in rows}
+    return [k for k in keys if not (str(k).startswith("s2:") and rows.get(k) in main_)]
+
+
 def _borrowed(u, section_key):
     """Plex-konto (admin eller med egna behörigheter) som öppnar ett bibliotek som inte delats med det i Plex: då används
     serverns token och tittarhistoriken sparas på sidan (som för e-postkonton)."""
@@ -2510,7 +2523,7 @@ async def local_plex_sections(request):
     u, e = require_user(request)
     if e:
         return e
-    keys = _user_section_keys(u)
+    keys = _visible_section_keys(u)
     if not keys and not u["is_admin"] and not accounts.is_local(u):
         # Biblioteksbehörighet har inte synkats än för den här användaren
         asyncio.create_task(_safe(plex.sync_watched(u["id"])))
@@ -2531,7 +2544,7 @@ async def local_plex_new(request):
         since = 0
     if since <= 0:
         since = int(time.time()) - 7 * 86400
-    keys = _user_section_keys(u)
+    keys = _visible_section_keys(u)
     if not keys:
         return ok({"count": 0, "since": since})
     n = db.connect().execute("SELECT COUNT(*) FROM plex_items WHERE added_at > ? AND section_key IN (%s)"
@@ -2717,7 +2730,7 @@ async def local_plex_latest(request):
     if e:
         return e
     group = LATEST_GROUPS.get(request.query_params.get("group") or "")
-    keys = set(_user_section_keys(u))
+    keys = set(_visible_section_keys(u))
     if group:
         kind = "episodes" if group["type"] == "show" else "movies"
         year = None
