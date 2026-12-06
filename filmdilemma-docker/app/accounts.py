@@ -260,7 +260,7 @@ def list_users():
         out.append({"id": r["id"], "name": r["username"], "email": r["email"], "type": "local" if local else "plex",
                     "plex_owner": bool(r["plex_owner"]) if not local else False,
                     "is_admin": bool(r["is_admin"]), "disabled": bool(r["disabled"]), "sections": secs,
-                    "blocked": bool(r["blocked"]), "blocked_at": r["blocked_at"], "blocked_reason": r["blocked_reason"],
+                    "blocked": bool(r["blocked"]), "plex_missing": bool(r["plex_missing"]) if not local else False, "blocked_at": r["blocked_at"], "blocked_reason": r["blocked_reason"],
                     "created_at": r["created_at"], "last_login": r["last_login"],
                     "locked_until": locks.get((r["email"] or "").lower()) if local else None,
                     "must_change_password": bool(r["must_change_password"]) if local else False,

@@ -1503,7 +1503,13 @@
     var imp = el("div", "adm-card adm-import");
     imp.appendChild(el("h2", null, "Plex-konton"));
     imp.appendChild(el("p", "small", "Hämtar alla som har tillgång till din Plex-server (vänner och hemanvändare). " +
-      "De loggar in med sitt Plex-konto som vanligt. Nya Plex-konton hämtas automatiskt när du öppnar den här sidan och varje timme. Behörigheterna från Plex gäller tills du ger ett konto egna behörigheter här."));
+      "De loggar in med sitt Plex-konto som vanligt. Nya Plex-konton hämtas automatiskt när du öppnar den här sidan och varje natt. Behörigheterna från Plex gäller tills du ger ett konto egna behörigheter här."));
+    var impInfo = el("p", "small adm-impinfo");
+    impInfo.textContent = "Nattlig kontroll mot Plex kl. " + String(data.nightly_hour).padStart(2, "0") + ":00" +
+      (data.plex_nightly_at ? " · senast " + fmtTs(data.plex_nightly_at) : "") +
+      (data.plex_import_at ? " · senaste hämtning " + fmtTs(data.plex_import_at) : "") +
+      ". Konton som tagits bort i Plex märks ”Finns inte längre i Plex” men tas inte bort.";
+    imp.appendChild(impInfo);
     var impRow = el("div", "adm-foot");
     var impMsg = el("span", "msg"); impMsg.setAttribute("role", "status");
     var impBtn = el("button", "btn primary", "Importera från Plex"); impBtn.type = "button";
@@ -1578,6 +1584,7 @@
       if (u.blocked) t.push(["Blockerad", "is-off"]);
       else if (u.locked_until) t.push(["Spärrad", "is-off"]);
       else if (u.disabled) t.push([u.type === "local" ? "Avstängd" : "Ingen åtkomst", "is-off"]);
+      if (u.plex_missing) t.push(["Finns inte i Plex", "is-off"]);
       if (u.id === data.me) t.push(["Du", "is-admin"]);
       return t;
     }
@@ -1627,7 +1634,7 @@
     });
     function fillPicker(users) {
       if (selUid && !users.some(function (u) { return String(u.id) === selUid; })) selUid = "";
-      pickUsers = users.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), "sv"); });
+      pickUsers = users.slice().sort(function (a, b) { return (a.plex_missing ? 1 : 0) - (b.plex_missing ? 1 : 0) || String(a.name).localeCompare(String(b.name), "sv"); });
       if (!pickMenu.hidden) renderOpts();
       paintPickBtn();
     }
@@ -1672,6 +1679,7 @@
         if (u.type !== "local" && !u.signed_in_ever) top.appendChild(el("span", "adm-tag", "Har inte loggat in"));
         if (u.blocked) top.appendChild(el("span", "adm-tag is-off", "Blockerad" + (u.blocked_at ? " sedan " + fmtTs(u.blocked_at) : "")));
         if (u.disabled && !u.blocked) top.appendChild(el("span", "adm-tag is-off", u.type === "local" ? "Avstängd" : "Ingen åtkomst i Plex"));
+        if (u.plex_missing) top.appendChild(el("span", "adm-tag is-off", "Finns inte längre i Plex"));
         if (u.locked_until) top.appendChild(el("span", "adm-tag is-off", "Spärrad till " + fmtTs(u.locked_until)));
         if (u.must_change_password) top.appendChild(el("span", "adm-tag", "Ska välja eget lösenord"));
         who.appendChild(top);

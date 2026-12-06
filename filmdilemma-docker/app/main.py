@@ -453,6 +453,8 @@ async def admin_users(request):
         secs = [{"key": r["key"], "title": r["title"], "type": r["type"]}
                 for r in db.connect().execute("SELECT * FROM plex_sections ORDER BY rowid")]
         return ok({"users": accounts.list_users(), "sections": secs, "min_password": accounts.MIN_PASSWORD,
+                   "plex_import_at": int(db.get_meta("plex_users_import_at") or 0) or None,
+                   "plex_nightly_at": int(db.get_meta("plex_nightly_at") or 0) or None, "nightly_hour": config.NIGHTLY_HOUR,
                    "me": u["id"], "radarr": arr.configured("radarr"), "sonarr": arr.configured("sonarr")})
     b = await body_json(request)
     if blocklist.check_email(b.get("email")):

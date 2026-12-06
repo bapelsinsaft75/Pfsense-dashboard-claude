@@ -343,7 +343,7 @@ MIGRATIONS = [("plex_items", "art", "TEXT"), ("plex_items", "imdb_id", "TEXT"), 
               ("users", "plex_owner", "INTEGER DEFAULT 0"), ("users", "admin_granted", "INTEGER DEFAULT 0"),
               ("users", "site_perms", "INTEGER DEFAULT 0"),
               ("users", "blocked", "INTEGER DEFAULT 0"), ("users", "blocked_at", "INTEGER"),
-              ("users", "blocked_reason", "TEXT")]
+              ("users", "blocked_reason", "TEXT"), ("users", "plex_missing", "INTEGER DEFAULT 0")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000

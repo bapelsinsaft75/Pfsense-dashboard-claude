@@ -25,6 +25,9 @@ OVERSEERR_URL, OVERSEERR_API_KEY = SEERR_URL, SEERR_API_KEY
 RADARR_URL = env("RADARR_URL").rstrip("/")
 # pfSense (REST API-paketet pfSense-pkg-RESTAPI v2): blockerade IP-adresser skrivs till ett alias
 PFSENSE_URL = env("PFSENSE_URL").rstrip("/")
+# Nattlig kontroll av Plex-konton (lokal tid i TZ, standard Europe/Stockholm): timme 0–23
+TZ = env("TZ", "Europe/Stockholm") or "Europe/Stockholm"
+NIGHTLY_HOUR = int(env("NIGHTLY_HOUR", "3") or 3)
 PFSENSE_API_KEY = env("PFSENSE_API_KEY")
 PFSENSE_ALIAS = env("PFSENSE_ALIAS", "filmkvall_block") or "filmkvall_block"
 PFSENSE_VERIFY_TLS = env("PFSENSE_VERIFY_TLS", "off").lower() in ("1", "on", "true", "yes")

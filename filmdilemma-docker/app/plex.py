@@ -211,10 +211,11 @@ async def import_users(admin_id=None):
         r = await c.get(f"{root}/api/users", headers=_headers(config.PLEX_TOKEN))
         r.raise_for_status()
         friends = _xml_or_json(r, "User")
-        shared, ss_list = {}, []
+        shared, ss_list, ss_ok = {}, [], False
         try:
             r = await c.get(f"{root}/api/servers/{mid}/shared_servers", headers=_headers(config.PLEX_TOKEN))
             if r.status_code == 200:
+                ss_ok = True
                 for ss in _xml_or_json(r, "SharedServer"):
                     ss_list.append(ss)
                     secs = [str(x.get("key") or x.get("id")) for x in ss.get("Section", [])
@@ -281,6 +282,17 @@ async def import_users(admin_id=None):
                 conn.execute("DELETE FROM user_sections WHERE user_id=?", (uid,))
                 conn.executemany("INSERT INTO user_sections(user_id, section_key) VALUES(?,?)",
                                  [(uid, k) for k in p["sections"]])
+        # Plex-konton som inte längre finns hos Plex (tas inte bort – blir aktiva igen om de läggs till)
+        if ss_ok:
+            ids = [p["id"] for p in people]
+            marks = ",".join("?" * len(ids))
+            gone = conn.execute(f"""SELECT id, username FROM users WHERE auth='plex' AND COALESCE(plex_owner,0)=0
+                                    AND plex_id IS NOT NULL AND COALESCE(plex_missing,0)=0 AND plex_id NOT IN ({marks})""",
+                                ids).fetchall()
+            for g in gone:
+                log.info("Plex-konto %s finns inte längre hos Plex", g["username"])
+            conn.execute(f"""UPDATE users SET plex_missing=CASE WHEN plex_id IN ({marks}) THEN 0 ELSE 1 END
+                             WHERE auth='plex' AND COALESCE(plex_owner,0)=0 AND plex_id IS NOT NULL""", ids)
     db.set_meta("plex_users_import_at", str(int(time.time())))
     log.info("Plex-import: %d nya, %d uppdaterade konton, %d väntande inbjudningar", added, updated, pending)
     return {"added": added, "updated": updated, "total": len(people), "pending": pending}
@@ -661,6 +673,38 @@ async def sync_all(claimed=False):
         SYNC_STATE["running"] = False
 
 
+def _local_now():
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime
+        return datetime.datetime.now(ZoneInfo(config.TZ))
+    except Exception:  # noqa: BLE001
+        import datetime
+        return datetime.datetime.now()
+
+
+async def nightly_check(force=False):
+    """En gång per natt (från NIGHTLY_HOUR lokal tid): hämta nya Plex-konton, markera konton som inte längre
+    finns hos Plex och kontrollera åtkomsten för alla som loggat in."""
+    now = _local_now()
+    today = now.strftime("%Y-%m-%d")
+    if not force and (now.hour < config.NIGHTLY_HOUR or db.get_meta("plex_nightly_date") == today):
+        return None
+    db.set_meta("plex_nightly_date", today)
+    log.info("Nattlig kontroll av Plex-konton")
+    res = None
+    try:
+        res = await import_users()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Nattlig import av Plex-konton misslyckades: %s", e)
+    try:
+        await sync_users()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Nattlig kontroll av åtkomst misslyckades: %s", e)
+    db.set_meta("plex_nightly_at", str(int(time.time())))
+    return res
+
+
 async def sync_loop():
     """Biblioteken var PLEX_LIBRARY_SYNC_HOURS (standard 12 h), sett-historik och Seerr var PLEX_SYNC_MINUTES."""
     await asyncio.sleep(5)
@@ -675,7 +719,7 @@ async def sync_loop():
             except Exception as e:  # noqa: BLE001
                 log.warning("Seerr-synk misslyckades: %s", e)
             await sync_users()
-        await import_users_if_stale(3600)
+        await nightly_check()
         await asyncio.sleep(max(5, config.PLEX_SYNC_MINUTES) * 60)
 
 
