@@ -763,3 +763,20 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-news-banner button.nb-yes{background:var(--accent,#f5c400);border-color:var(--accent,#f5c400);color:var(--accent-ink,#111)}
 .fd-news-banner .nb-x{position:absolute;top:8px;right:8px;width:32px;height:32px;padding:0;border:0;font-size:20px;line-height:1}
 @media (max-width:767px){.fd-news-banner{bottom:calc(78px + env(safe-area-inset-bottom,0px))}}
+
+/* Nytt i Plex: mallredigering (admin) */
+.nw-admin{margin-top:40px;padding-top:24px;border-top:1px solid var(--hairline,#2c2c34);max-width:760px}
+.nw-admin h2{margin:0 0 6px}
+.nw-vars{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:12px 0}
+.nw-var{font:600 13px ui-monospace,Menlo,monospace;padding:5px 9px;border-radius:8px;border:1px solid var(--hairline-2,#3e3e48);background:var(--surface,#18181d);color:var(--text,#f2efe8);cursor:pointer}
+.nw-var:hover{border-color:var(--accent,#f5c400)}
+.nw-form{display:flex;flex-direction:column;gap:12px}
+.nw-field{display:flex;flex-direction:column;gap:5px;font-size:14px;font-weight:600;color:var(--text-2,#b9b5ad)}
+.nw-field input,.nw-field textarea{font:400 15px "Source Sans 3",system-ui,sans-serif;color:var(--text,#f2efe8);background:var(--surface,#18181d);border:1px solid var(--hairline-2,#3e3e48);border-radius:10px;padding:10px 12px;resize:vertical;box-sizing:border-box;width:100%}
+.nw-field input:focus,.nw-field textarea:focus{outline:2px solid var(--accent,#f5c400);outline-offset:1px}
+.nw-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0 8px}
+.nw-pv-h{margin:22px 0 6px;font-size:16px}
+.nw-pv-subject{margin:0 0 8px;font-size:14px;word-break:break-word}
+.nw-preview{width:100%;height:640px;border:1px solid var(--hairline-2,#3e3e48);border-radius:12px;background:#0d0d10;display:block}
+@media (max-width:520px){.nw-preview{height:520px}}
+.nw-actions .btn{width:auto;flex:0 0 auto;margin:0}

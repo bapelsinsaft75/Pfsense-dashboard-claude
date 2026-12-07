@@ -625,6 +625,65 @@ async def local_news_send(request):
     return ok(r)
 
 
+@route("/api/local/admin/nytt/template", methods=("GET", "PUT", "DELETE"))
+async def admin_news_template(request):
+    """Mallen för veckobrevet: GET (mall, standard, variabler), PUT {mall} sparar, DELETE återställer."""
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    if request.method == "PUT":
+        newsletter.save_template(await body_json(request))
+    elif request.method == "DELETE":
+        db.set_meta("news_template", "")
+    return ok({"template": newsletter.template(), "default": newsletter.DEFAULT_TEMPLATE,
+               "limits": newsletter.TEMPLATE_LIMITS, "variables": newsletter.VARIABLES,
+               "subscribers": db.connect().execute(
+                   "SELECT COUNT(*) FROM users WHERE COALESCE(news_email,0)=1 OR COALESCE(news_push,0)=1").fetchone()[0]})
+
+
+async def _news_sample(u):
+    """Förhandsvisningen använder adminens egen vecka; är den tom visas några exempeltitlar ur Plex."""
+    newsletter.KEYS_FN = newsletter.KEYS_FN or _visible_section_keys
+    d = await newsletter.digest(u)
+    if d["movies"] or d["shows"] or d["episodes"]:
+        return d, False
+    d = await newsletter.digest(u, 60)
+    if not (d["movies"] or d["shows"] or d["episodes"]):
+        rows = db.connect().execute("""SELECT m.id, m.title, m.year, m.poster_path, m.vote_average FROM plex_library p
+                                       JOIN movies m ON m.id=p.tmdb_id WHERE m.poster_path IS NOT NULL
+                                       ORDER BY m.popularity DESC LIMIT 4""").fetchall()
+        d["movies"] = [{"id": r["id"], "title": r["title"], "year": r["year"], "added_at": int(time.time()),
+                        "poster": poster_url(r["poster_path"], "w342"),
+                        "rating": round(r["vote_average"], 1) if r["vote_average"] else None} for r in rows]
+    return d, True
+
+
+@route("/api/local/admin/nytt/preview", methods=("POST",))
+async def admin_news_preview(request):
+    """Förhandsvisa veckobrevet med en (osparad) mall. {mall, send: true} skickar det dessutom till mig."""
+    u, e = _alerts_admin(request)
+    if e:
+        return e
+    b = await body_json(request)
+    tpl = newsletter.clean_template(b.get("template") or {})
+    d, sample = await _news_sample(u)
+    subject, text, html_body = newsletter.email_body(u["username"] or "", d, tpl)
+    sent = None
+    if b.get("send"):
+        if not u["email"]:
+            return err("Ditt konto har ingen e-postadress.", 400)
+        if not mailer.configured():
+            return err("E-post är inte inställt (SMTP).", 400)
+        if rate_limited(request, "news-test-%s" % u["id"], 5, 3600):
+            return err("Du har skickat flera test – vänta en stund.", 429)
+        try:
+            await mailer.send(u["email"], subject, text, html_body)
+        except Exception as ex:  # noqa: BLE001
+            return err("Kunde inte skicka: %s" % ex, 502)
+        sent = u["email"]
+    return ok({"subject": subject, "html": html_body, "text": text, "sample": sample, "sent": sent})
+
+
 @route("/api/local/kalender", methods=("GET",))
 async def calendar_get(request):
     u, e = require_user(request)

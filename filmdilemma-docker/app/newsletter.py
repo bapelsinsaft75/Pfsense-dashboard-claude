@@ -3,6 +3,7 @@ Valfritt: e-post och/eller notis varje fredag eftermiddag. Inställningarna ligg
 import asyncio
 import datetime
 import html
+import json
 import logging
 import time
 
@@ -140,11 +141,79 @@ def _count_text(d):
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " och " + parts[-1]
 
 
-def email_body(name, d):
+# Redigerbar mall (admin). Texten fylls i med variablerna nedan; listan med titlar byggs alltid automatiskt.
+DEFAULT_TEMPLATE = {
+    "subject": "Nytt i Plex: {antal}",
+    "greeting": "Hej {namn}!",
+    "intro": "Den senaste veckan har det kommit {antal}.",
+    "outro": "",
+    "button": "Öppna Filmkväll",
+}
+TEMPLATE_LIMITS = {"subject": 150, "greeting": 150, "intro": 1500, "outro": 1500, "button": 40}
+VARIABLES = {"{namn}": "personens namn", "{antal}": "t.ex. \"5 filmer och 3 nya avsnitt\"",
+             "{vecka}": "veckonumret", "{datum}": "dagens datum", "{sida}": "namnet på sidan (Filmkväll)"}
+
+
+def template():
+    t = dict(DEFAULT_TEMPLATE)
+    saved = db.get_meta("news_template")
+    if isinstance(saved, str):
+        try:
+            saved = json.loads(saved)
+        except ValueError:
+            saved = None
+    if isinstance(saved, dict):
+        t.update({k: str(v) for k, v in saved.items() if k in DEFAULT_TEMPLATE and v is not None})
+    return t
+
+
+def clean_template(raw):
+    out = {}
+    for k, default in DEFAULT_TEMPLATE.items():
+        v = (raw or {}).get(k, default)
+        v = str(v if v is not None else "").replace("\r\n", "\n").strip()[:TEMPLATE_LIMITS[k]]
+        if k in ("subject", "button", "greeting"):
+            v = " ".join(v.split())
+        if k in ("subject", "button") and not v:
+            v = default
+        out[k] = v
+    return out
+
+
+def save_template(raw):
+    t = clean_template(raw)
+    db.set_meta("news_template", json.dumps(t))
+    return t
+
+
+def _fill(text, name, d):
+    now = _now()
+    months = ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober",
+              "november", "december"]
+    vals = {"{namn}": name or "", "{antal}": _count_text(d) or "inget nytt", "{vecka}": str(now.isocalendar()[1]),
+            "{datum}": f"{now.day} {months[now.month - 1]}", "{sida}": "Filmkväll"}
+    for k, v in vals.items():
+        text = text.replace(k, v)
+    return text
+
+
+def _paras(text, style):
+    e = html.escape
+    out = []
+    for block in [b for b in text.split("\n\n") if b.strip()]:
+        out.append(f'<p style="{style}">' + "<br>".join(e(x) for x in block.strip().split("\n")) + "</p>")
+    return "".join(out)
+
+
+def email_body(name, d, tpl=None):
     base = (config.PUBLIC_URL or "").rstrip("/")
     e = html.escape
-    summary = _count_text(d)
-    lines = [f"Hej {name}!", "", f"Nytt i Plex den senaste veckan: {summary}.", ""]
+    tpl = tpl or template()
+    greeting = _fill(tpl["greeting"], name, d)
+    intro = _fill(tpl["intro"], name, d)
+    outro = _fill(tpl["outro"], name, d)
+    subject = _fill(tpl["subject"], name, d)
+    lines = [greeting, "", intro, ""]
 
     def card(title, sub, poster, href):
         img = (f'<img src="{e(poster)}" width="64" height="96" alt="" style="display:block;border-radius:6px;'
@@ -183,28 +252,31 @@ def email_body(name, d):
         blocks.append(f'<h2 style="font-size:16px;color:#f5c400;margin:26px 0 12px">Nya avsnitt</h2>'
                       f'<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%">{"".join(rows)}</table>')
     page = f"{base}/nytt-i-plex" if base else ""
-    lines += [f"Hela listan: {page}" if page else "", "",
+    if outro:
+        lines += [outro, ""]
+    lines += [f"{tpl['button']}: {page}" if page else "", "",
               "Du får det här för att du valt veckobrevet. Stäng av det under Nytt i Plex i profilmenyn."]
     body = f"""<!doctype html><html><body style="margin:0;background:#0d0d10;font-family:Helvetica,Arial,sans-serif;color:#f2efe8">
 <div style="max-width:560px;margin:0 auto;padding:32px 24px">
 <p style="font-size:20px;font-weight:700;color:#f5c400;margin:0 0 18px">🎬 Nytt i Plex</p>
-<p style="font-size:16px;margin:0 0 6px">Hej {e(name)}!</p>
-<p style="font-size:15px;line-height:1.5;margin:0;color:#d6d2ca">Den senaste veckan har det kommit {e(summary)}.</p>
+{f'<p style="font-size:16px;margin:0 0 6px">{e(greeting)}</p>' if greeting else ""}
+{_paras(intro, "font-size:15px;line-height:1.5;margin:0 0 10px;color:#d6d2ca")}
 {"".join(blocks)}
-{f'<p style="margin:26px 0 0"><a href="{e(page)}" style="display:inline-block;background:#f5c400;color:#111;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px">Öppna Filmkväll</a></p>' if page else ""}
+{_paras(outro, "font-size:15px;line-height:1.5;margin:22px 0 0;color:#d6d2ca")}
+{f'<p style="margin:26px 0 0"><a href="{e(page)}" style="display:inline-block;background:#f5c400;color:#111;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px">{e(tpl["button"])}</a></p>' if page else ""}
 <p style="font-size:12px;color:#7d7a73;margin:28px 0 0">Du får det här för att du valt veckobrevet. Stäng av det under <i>Nytt i Plex</i> i profilmenyn.</p>
 </div></body></html>"""
-    return f"Nytt i Plex: {summary}", "\n".join(lines), body
+    return subject, "\n".join(lines), body
 
 
-async def send_to(u, d=None, email=True, push=True):
+async def send_to(u, d=None, email=True, push=True, tpl=None):
     """Skickar veckobrevet till en person. Returnerar {"email": bool|str, "push": int} (str = felmeddelande)."""
     d = d or await digest(u)
     res = {"email": False, "push": 0, "empty": not _count_text(d)}
     if res["empty"]:
         return res
     if email and u["email"] and mailer.configured():
-        subject, text, body = email_body(u["username"] or "", d)
+        subject, text, body = email_body(u["username"] or "", d, tpl)
         try:
             await mailer.send(u["email"], subject, text, body)
             res["email"] = True

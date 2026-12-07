@@ -3623,6 +3623,8 @@
     var setBox = el("section", "nw-settings"); root.appendChild(setBox);
     var body = el("div", "nw-body"); root.appendChild(body);
     body.appendChild(el("p", "small", "Hämtar det senaste …"));
+    var meU = {}; try { meU = JSON.parse(localStorage.getItem("user") || "{}") || {}; } catch (e) {}
+    if (meU.is_admin) { var adminBox = el("section", "nw-admin"); root.appendChild(adminBox); newsTemplateEditor(adminBox).catch(function (e) { adminBox.remove(); }); }
     var d = await api("/api/local/nytt");
     var s = d.settings;
     body.innerHTML = "";
@@ -3699,6 +3701,97 @@
     grid("Filmer", d.movies, function (it) { return [it.year, ago(it.added_at)].filter(Boolean).join(" · "); });
     grid("Nya serier", d.shows, function (it) { return [it.year, ago(it.added_at)].filter(Boolean).join(" · "); });
     grid("Nya avsnitt", d.episodes, function (g) { return (g.label || "") + (g.count > 1 ? " · " + g.count + " avsnitt" : ""); });
+  }
+
+  /* Admin: redigera mallen för veckobrevet, med förhandsvisning och testutskick */
+  async function newsTemplateEditor(box) {
+    var d = await api("/api/local/admin/nytt/template");
+    box.appendChild(el("h2", null, "Mall för veckobrevet"));
+    box.appendChild(el("p", "small", "Texten runt listan i e-posten. Listan med filmer, serier och avsnitt fylls i automatiskt för varje person. " +
+      (d.subscribers === 1 ? "1 person" : d.subscribers + " personer") + " har valt veckobrevet."));
+    var vars = el("p", "nw-vars");
+    vars.appendChild(el("span", "small", "Variabler: "));
+    Object.keys(d.variables).forEach(function (k) {
+      var c = el("button", "nw-var", k); c.type = "button"; c.title = d.variables[k] + " – klicka för att lägga in";
+      c.addEventListener("click", function () { insert(k); });
+      vars.appendChild(c);
+    });
+    box.appendChild(vars);
+    var fields = [["subject", "Ämnesrad", false], ["greeting", "Hälsning", false], ["intro", "Inledning (före listan)", true],
+                  ["outro", "Avslutning (efter listan)", true], ["button", "Knapptext", false]];
+    var inputs = {}, lastFocus = null;
+    var form = el("div", "nw-form");
+    fields.forEach(function (f) {
+      var lab = el("label", "nw-field");
+      lab.appendChild(el("span", null, f[1]));
+      var inp = el(f[2] ? "textarea" : "input");
+      if (!f[2]) inp.type = "text"; else inp.rows = 3;
+      inp.maxLength = d.limits[f[0]];
+      inp.value = d.template[f[0]] || "";
+      inp.placeholder = d["default"][f[0]] || (f[0] === "outro" ? "Tomt = ingen avslutning" : "");
+      inp.addEventListener("focus", function () { lastFocus = inp; });
+      inp.addEventListener("input", function () { dirty(true); schedule(); });
+      lab.appendChild(inp); form.appendChild(lab); inputs[f[0]] = inp;
+    });
+    box.appendChild(form);
+    function insert(k) {
+      var inp = lastFocus || inputs.intro;
+      var a = inp.selectionStart != null ? inp.selectionStart : inp.value.length, b = inp.selectionEnd != null ? inp.selectionEnd : a;
+      inp.value = inp.value.slice(0, a) + k + inp.value.slice(b);
+      inp.focus(); inp.selectionStart = inp.selectionEnd = a + k.length;
+      dirty(true); schedule();
+    }
+    function cur() { var t = {}; Object.keys(inputs).forEach(function (k) { t[k] = inputs[k].value; }); return t; }
+    var row = el("div", "nw-actions");
+    var save = el("button", "btn primary", "Spara mallen"); save.type = "button";
+    var test = el("button", "btn ghost", "Skicka test till mig"); test.type = "button";
+    var reset = el("button", "btn ghost", "Återställ standard"); reset.type = "button";
+    var msg = el("span", "small nw-msg");
+    row.appendChild(save); row.appendChild(test); row.appendChild(reset); row.appendChild(msg);
+    box.appendChild(row);
+    var pvHead = el("p", "nw-pv-subject");
+    var frame = el("iframe", "nw-preview"); frame.setAttribute("sandbox", ""); frame.title = "Förhandsvisning av veckobrevet";
+    box.appendChild(el("h3", "nw-pv-h", "Förhandsvisning"));
+    box.appendChild(pvHead); box.appendChild(frame);
+    function dirty(on) { save.disabled = !on; if (on) msg.textContent = "Ej sparad"; }
+    dirty(false);
+    var timer = null, seq = 0;
+    function schedule() { clearTimeout(timer); timer = setTimeout(preview, 450); }
+    async function preview(send) {
+      var my = ++seq;
+      try {
+        var r = await api("/api/local/admin/nytt/preview", { method: "POST", body: JSON.stringify({ template: cur(), send: !!send }) });
+        if (my !== seq && !send) return;
+        pvHead.textContent = "";
+        pvHead.appendChild(el("b", null, "Ämne: ")); pvHead.appendChild(document.createTextNode(r.subject));
+        if (r.sample) pvHead.appendChild(el("span", "small", " · exempeltitlar (inget nytt i Plex den här veckan)"));
+        frame.srcdoc = r.html;
+        return r;
+      } catch (e) { if (send) throw e; msg.textContent = e.message; }
+    }
+    save.addEventListener("click", async function () {
+      save.disabled = true; msg.textContent = "Sparar …";
+      try {
+        var r = await api("/api/local/admin/nytt/template", { method: "PUT", body: JSON.stringify(cur()) });
+        Object.keys(inputs).forEach(function (k) { inputs[k].value = r.template[k] || ""; });
+        msg.textContent = "Sparad ✓"; preview();
+      } catch (e) { msg.textContent = e.message; save.disabled = false; }
+    });
+    test.addEventListener("click", async function () {
+      test.disabled = true; msg.textContent = "Skickar …";
+      try { var r = await preview(true); msg.textContent = "Skickat till " + r.sent + "."; }
+      catch (e) { msg.textContent = e.message; }
+      test.disabled = false;
+    });
+    reset.addEventListener("click", async function () {
+      if (!confirm("Återställa mallen till standardtexten?")) return;
+      try {
+        var r = await api("/api/local/admin/nytt/template", { method: "DELETE" });
+        Object.keys(inputs).forEach(function (k) { inputs[k].value = r.template[k] || ""; });
+        dirty(false); msg.textContent = "Återställd ✓"; preview();
+      } catch (e) { msg.textContent = e.message; }
+    });
+    preview();
   }
 
   async function calendarView(root) {
