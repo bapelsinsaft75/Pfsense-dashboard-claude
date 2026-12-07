@@ -168,7 +168,7 @@ async def for_user(user_id, days=90):
     conn = db.connect()
     names = _titles(conn, list(tv) + list(movies))
     plex = _in_plex(conn, list(tv) + list(movies))
-    auto = {r[0]: r for r in conn.execute("SELECT * FROM auto_requests WHERE user_id=?", (user_id,))}
+    auto = {r["movie_id"]: r for r in conn.execute("SELECT * FROM auto_requests WHERE user_id=?", (user_id,))}
     reqs = {r[0]: r["status"] for r in conn.execute("SELECT movie_id, status FROM requests WHERE user_id=?", (user_id,))}
     start = (dt.date.today() - dt.timedelta(days=7)).isoformat()
     end = (dt.date.today() + dt.timedelta(days=days)).isoformat()
