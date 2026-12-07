@@ -27,7 +27,7 @@ from . import webpush
 from . import notices
 from . import blocklist
 from . import pfsense
-from . import accounts, arr, auth, config, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
+from . import accounts, arr, auth, config, curated, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -61,6 +61,30 @@ def tv_mode(request):
     ref = request.headers.get("referer") or ""
     path = urllib.parse.urlparse(ref).path
     return path.startswith(("/tv-shows", "/tv-forslag", "/ka/tv-shows", "/ka/tv-forslag"))
+
+
+def browse_media(request):
+    """Movies-sidan visar filmer och serier tillsammans. Returnerar None (båda), "movie" eller "tv",
+    eller False när anropet inte kommer från Movies-sidan."""
+    import urllib.parse
+    ref = urllib.parse.urlparse(request.headers.get("referer") or "")
+    if ref.path.rstrip("/") not in ("/movies", "/ka/movies"):
+        return False
+    m = (urllib.parse.parse_qs(ref.query).get("media") or [""])[0]
+    return m if m in ("movie", "tv") else None
+
+
+def _apply_media(request, p):
+    if tv_mode(request):
+        p["media"] = "tv"
+        return
+    if p.get("media") in ("movie", "tv"):
+        return
+    bm = browse_media(request)
+    if bm == "tv":
+        p["media"] = "tv"
+    elif bm is None:
+        p["include_tv"] = "1"
 
 
 def current_user(request):
@@ -1239,8 +1263,7 @@ async def movies_search(request):
         except Exception as ex:  # noqa: BLE001
             log.info("TMDB-sökning för %r misslyckades: %s", q, ex)
     p = merged_params(request, body)
-    if tv_mode(request):
-        p["media"] = "tv"
+    _apply_media(request, p)
     return ok(search(p, uid(request)))
 
 
@@ -1250,8 +1273,7 @@ async def movies_count(request):
     p = merged_params(request, body)
     p["page_size"] = 1
     p["light"] = "1"
-    if tv_mode(request):
-        p["media"] = "tv"
+    _apply_media(request, p)
     r = search(p, uid(request))
     return ok({"total": r["total"], "count": r["total"]})
 
@@ -1526,6 +1548,59 @@ async def lists_by_movie(request):
     mid = request.path_params["mid"]
     return ok(_lists_query("WHERE l.id IN (SELECT list_id FROM list_movies WHERE movie_id=?)", (mid,),
                            "l.popularity DESC", 30))
+
+
+# ------------------------------------------------------------------ collections (startsidan)
+
+@route("/api/local/collections", methods=("GET",))
+async def collections_get(request):
+    cfg = curated.config()
+    u = current_user(request)
+    admin = bool(u and u["is_admin"])
+    return ok({"enabled": cfg.get("enabled", True), "is_admin": admin,
+               "items": curated.items(include_disabled=admin)})
+
+
+def _coll_admin(request):
+    return _alerts_admin(request)
+
+
+@route("/api/local/admin/collections", methods=("POST", "PUT"))
+async def collections_admin(request):
+    u, e = _coll_admin(request)
+    if e:
+        return e
+    body = await body_json(request)
+    if request.method == "PUT":          # hela raden av/på och ordningen
+        if "enabled" in body:
+            curated.set_section(body["enabled"])
+        if isinstance(body.get("order"), list):
+            curated.reorder([str(k) for k in body["order"]])
+        return ok({"enabled": curated.config().get("enabled", True), "items": curated.items(True)})
+    try:
+        key = curated.add(body.get("title"), body.get("url"), body.get("note"))
+    except ValueError as ex:
+        return err(str(ex), 400)
+    curated.build_bg([key])
+    return ok({"key": key, "items": curated.items(True)})
+
+
+@route("/api/local/admin/collections/{key}", methods=("PUT", "DELETE"))
+async def collections_admin_one(request):
+    u, e = _coll_admin(request)
+    if e:
+        return e
+    key = request.path_params["key"]
+    if request.method == "DELETE":
+        if not curated.remove(key):
+            return err("Finns inte.", 404)
+    else:
+        body = await body_json(request)
+        if body.get("rebuild"):
+            curated.build_bg([key])
+        elif not curated.update(key, **{k: body[k] for k in ("enabled", "title", "note") if k in body}):
+            return err("Finns inte.", 404)
+    return ok({"enabled": curated.config().get("enabled", True), "items": curated.items(True)})
 
 
 @route("/api/v1/lists/{lid:int}", methods=("GET",))
@@ -3621,7 +3696,7 @@ async def import_if_empty():
         await asyncio.to_thread(_run_import_thread, tmdb_import.MAX_MOVIES)
     elif count == 0:
         log.warning("Databasen är tom och TMDB_TOKEN saknas – sidan kommer att vara tom.")
-    elif conn.execute("SELECT COUNT(*) FROM lists").fetchone()[0] == 0:
+    elif conn.execute("SELECT COUNT(*) FROM lists WHERE kind != 'curated'").fetchone()[0] == 0:
         log.info("Inga listor finns – bygger listor.")
         await asyncio.to_thread(tmdb_import.build_lists_standalone)
 
@@ -3633,6 +3708,7 @@ async def lifespan(app):
     tasks = [asyncio.create_task(_safe(import_if_empty()))]
     if imdb.ENABLED:
         tasks.append(asyncio.create_task(_safe(imdb.loop())))
+    tasks.append(asyncio.create_task(_safe(curated.loop())))
     if plex.configured():
         _start_thread(plex.sync_loop, "plex-sync")
         _start_thread(plex.watch_loop, "plex-bevakning")

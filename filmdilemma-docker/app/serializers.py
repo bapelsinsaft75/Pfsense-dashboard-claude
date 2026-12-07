@@ -178,6 +178,7 @@ def list_summary(row, previews=None):
         "views_count": int(row["popularity"] or 0),
         "for_poster_previews": previews or [],
         "is_public": True,
+        "order_matters": row["kind"] in ("curated", "collection"),
     }
 
 

@@ -109,7 +109,7 @@
   }
   new MutationObserver(function () {
     patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileChrome(); hideExtraLinks(); patchLogo(); addDilemmaScope();
-    addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen();
+    addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections();
   })
     .observe(document.documentElement, { childList: true, subtree: true });
 
@@ -568,7 +568,7 @@
       }
       var res = await api("/api/v1/movies/random/?limit=1&media=" + kind + "&exclude_ids=" + recent(kind).join(","));
       var m = res.ok && Array.isArray(res.data) && res.data[0];
-      if (!m) { inAppGo(kind === "tv" ? "/tv-shows" : "/movies"); return; }
+      if (!m) { location.href = kind === "tv" ? "/movies?media=tv" : "/movies?media=movie"; return; }
       recent(kind, m.id);
       location.href = "/movies/" + m.id;
     } finally {
@@ -813,6 +813,139 @@
     dlg.showModal();
   };
 
+  /* ---------- Collections på startsidan: våra topplistor i stället för originalets (admin kan ändra) ---------- */
+  var COLL = { data: null, busy: false };
+  var COLL_CARD = "fd-coll fd-card-lift snap-start shrink-0 flex w-[var(--way-card-w,13rem)] min-h-[6.5rem] flex-col justify-between gap-3 rounded-card border border-hairline bg-surface p-4 text-left hover:-translate-y-1 hover:border-hairline-2 transition-[transform,border-color] duration-150";
+  async function loadColl() {
+    COLL.busy = true;
+    var r = await api("/api/local/collections").catch(function () { return null; });
+    COLL.busy = false;
+    if (r && r.ok && r.data) COLL.data = r.data;
+    return COLL.data;
+  }
+  function patchCollections() {
+    if (location.pathname !== "/" || !token()) return;
+    var sec = document.querySelector('section[aria-label="Collections"]');
+    var scroller = sec && sec.querySelector(".no-scrollbar");
+    if (!scroller) return;
+    sec.classList.add("fd-coll-sec");
+    if (!COLL.data) { if (!COLL.busy) loadColl().then(function (d) { if (d) patchCollections(); }); return; }
+    var d = COLL.data;
+    var shown = d.items.filter(function (i) { return i.enabled; });
+    var sig = JSON.stringify([d.enabled, d.is_admin, shown.map(function (i) { return [i.key, i.title, i.note, i.href]; })]);
+    if (scroller.getAttribute("data-fd-sig") === sig && scroller.querySelector(".fd-coll")) return;
+    scroller.setAttribute("data-fd-sig", sig);
+    scroller.querySelectorAll(".fd-coll").forEach(function (n) { n.remove(); });
+    sec.classList.toggle("fd-coll-hidden", !d.enabled && !d.is_admin);
+    sec.classList.toggle("fd-coll-off", !d.enabled && d.is_admin);
+    var h2 = sec.querySelector("h2");
+    if (h2 && d.is_admin && !h2.querySelector(".fd-coll-manage")) {
+      var mb = el("button", { type: "button", class: "fd-coll-manage", text: "Hantera" });
+      mb.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); collDialog(); });
+      h2.appendChild(mb);
+    }
+    if (h2) {
+      var off = h2.querySelector(".fd-coll-offnote");
+      if (!d.enabled && d.is_admin && !off) h2.appendChild(el("span", { class: "fd-coll-offnote", text: "Avstängd – bara admin ser raden" }));
+      if (d.enabled && off) off.remove();
+    }
+    shown.forEach(function (i) {
+      var a = el("a", { class: COLL_CARD + (i.href ? "" : " fd-coll-wait"), href: i.href || "#" }, [
+        el("span", { class: "flex items-start gap-2 font-semibold text-text text-[15px] leading-5" }, [el("span", { class: "min-w-0", text: i.title })]),
+        el("span", { class: "text-meta text-text-3", text: i.href ? (i.note || "") + (i.count ? " · " + i.count + " titlar" : "") : "Byggs …" })]);
+      a.addEventListener("click", function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault(); e.stopPropagation();
+        if (i.href) location.href = i.href;   // Movies-sidan läser filtren vid start
+      }, true);
+      scroller.appendChild(a);
+    });
+    if (!shown.length && d.is_admin) scroller.appendChild(el("span", { class: "fd-coll fd-coll-empty", text: "Inga aktiva collections – klicka på Hantera." }));
+  }
+  window.addEventListener("popstate", function () { if (location.pathname === "/") loadColl().then(patchCollections); });
+
+  function collDialog() {
+    var dlg = el("dialog", { class: "fd-report fd-colld", "aria-label": "Hantera collections" });
+    var body = el("div");
+    dlg.appendChild(body);
+    var msg = el("p", { class: "fd-report-msg", role: "status" });
+    function fmt(ts) { return ts ? new Date(ts * 1000).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""; }
+    async function call(path, method, b) {
+      msg.className = "fd-report-msg"; msg.textContent = "";
+      var r = await api(path, { method: method, body: b }).catch(function () { return null; });
+      if (r && r.ok && r.data && r.data.items) { COLL.data = Object.assign({}, COLL.data || {}, { enabled: r.data.enabled != null ? r.data.enabled : (COLL.data || {}).enabled, items: r.data.items, is_admin: true }); render(); patchCollections(); }
+      else { msg.className = "fd-report-msg is-err"; msg.textContent = (r && r.data && r.data.detail) || "Det gick inte. Försök igen."; }
+      return r;
+    }
+    function render() {
+      var d = COLL.data;
+      body.innerHTML = "";
+      body.appendChild(el("h2", { text: "Collections" }));
+      body.appendChild(el("p", { class: "fd-report-lead", text: "Korten på startsidan. Listorna hämtas från IMDb och TMDB och uppdateras varje dygn." }));
+      var secT = el("input", { type: "checkbox" }); secT.checked = !!d.enabled;
+      secT.addEventListener("change", function () { call("/api/local/admin/collections", "PUT", { enabled: secT.checked }); });
+      body.appendChild(el("label", { class: "fd-colld-sec" }, [secT, el("span", { text: "Visa Collections på startsidan" })]));
+      var ul = el("ul", { class: "fd-colld-list" });
+      d.items.forEach(function (i, idx) {
+        var on = el("input", { type: "checkbox", "aria-label": "Aktiv" }); on.checked = i.enabled;
+        on.addEventListener("change", function () { call("/api/local/admin/collections/" + i.key, "PUT", { enabled: on.checked }); });
+        var st = i.building ? "Hämtar listan …" : i.error ? "Fel: " + i.error : i.count ? i.count + " titlar · uppdaterad " + fmt(i.built_at) : "Inte hämtad än";
+        function mv(dir) {
+          var keys = d.items.map(function (x) { return x.key; });
+          var j = idx + dir; if (j < 0 || j >= keys.length) return;
+          keys.splice(j, 0, keys.splice(idx, 1)[0]);
+          call("/api/local/admin/collections", "PUT", { order: keys });
+        }
+        var up = el("button", { type: "button", class: "fd-colld-b", "aria-label": "Flytta upp", text: "↑" }); up.disabled = idx === 0; up.onclick = function () { mv(-1); };
+        var dn = el("button", { type: "button", class: "fd-colld-b", "aria-label": "Flytta ned", text: "↓" }); dn.disabled = idx === d.items.length - 1; dn.onclick = function () { mv(1); };
+        var re = el("button", { type: "button", class: "fd-colld-b", title: "Hämta listan igen", "aria-label": "Uppdatera", text: "↻" });
+        re.onclick = function () { call("/api/local/admin/collections/" + i.key, "PUT", { rebuild: 1 }).then(poll); };
+        var rm = el("button", { type: "button", class: "fd-colld-b fd-colld-rm", "aria-label": "Ta bort", text: "Ta bort" });
+        rm.onclick = function () { if (confirm("Ta bort ”" + i.title + "”?")) call("/api/local/admin/collections/" + i.key, "DELETE"); };
+        var src = el("a", { href: i.url, target: "_blank", rel: "noopener", class: "fd-colld-src", text: i.url.replace(/^https?:\/\/(www\.)?/, "") });
+        ul.appendChild(el("li", { class: "fd-colld-item" + (i.enabled ? "" : " is-off") }, [
+          el("label", { class: "fd-colld-on" }, [on]),
+          el("div", { class: "fd-colld-txt" }, [el("b", { text: i.title }), src, el("small", { class: i.error ? "is-err" : "", text: st })]),
+          el("div", { class: "fd-colld-acts" }, [up, dn, re, rm])]));
+      });
+      body.appendChild(ul);
+      var f = el("form", { class: "fd-colld-add" });
+      var nm = el("input", { type: "text", maxlength: "80", placeholder: "Namn, t.ex. TMDb Popular TV", required: "" });
+      var url = el("input", { type: "url", placeholder: "Länk till IMDb- eller TMDB-listan", required: "" });
+      f.appendChild(el("h3", { text: "Lägg till" }));
+      f.appendChild(nm); f.appendChild(url);
+      f.appendChild(el("p", { class: "fd-colld-help", text: "Fungerar med IMDb Top 250 (filmer/TV), TMDB:s topplistor (t.ex. themoviedb.org/tv/top-rated), TMDB-listor (themoviedb.org/list/…) och TMDB-samlingar (themoviedb.org/collection/…)." }));
+      var add = el("button", { type: "submit", class: "fd-report-send", text: "Lägg till" });
+      var close = el("button", { type: "button", class: "fd-report-cancel", text: "Stäng" });
+      close.onclick = function () { dlg.close(); };
+      f.appendChild(msg);
+      f.appendChild(el("div", { class: "fd-report-acts" }, [close, add]));
+      f.addEventListener("submit", function (e) {
+        e.preventDefault(); add.disabled = true;
+        call("/api/local/admin/collections", "POST", { title: nm.value, url: url.value }).then(function (r) { add.disabled = false; if (r && r.ok) poll(); });
+      });
+      body.appendChild(f);
+    }
+    var polling = false;
+    function poll() {
+      if (polling) return; polling = true;
+      var n = 0;
+      (function tick() {
+        setTimeout(async function () {
+          if (!dlg.open) { polling = false; return; }
+          await loadColl(); render(); patchCollections();
+          if (++n < 40 && COLL.data.items.some(function (i) { return i.building || !i.count && !i.error; })) tick(); else polling = false;
+        }, 3000);
+      })();
+    }
+    dlg.addEventListener("close", function () { dlg.remove(); });
+    dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
+    render();
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    loadColl().then(function () { render(); if (COLL.data.items.some(function (i) { return i.building; })) poll(); });
+  }
+
   /* ---------- Årskavalkaden: banner på startsidan och Plex i december/januari ---------- */
   function wrappedYear() { var d = new Date(); return d.getMonth() === 11 ? d.getFullYear() : d.getMonth() === 0 ? d.getFullYear() - 1 : null; }
   function wrappedBanner() {
@@ -982,21 +1115,21 @@
       // Bort med "Menu" (den stora rutmenyn) – allt finns i profilmenyn och snabbvalen
       nav.querySelectorAll("button").forEach(function (b) { if (/^\s*menu\s*$/i.test(b.textContent || "")) hide(b); });
       var movies = nav.querySelector('a[href="/movies"]');
-      var shows = document.getElementById("fd-tab-shows");
+      var shows = document.getElementById("fd-tab-foryou");
       if (movies && !shows) {
         shows = movies.cloneNode(true);
-        shows.id = "fd-tab-shows";
-        shows.setAttribute("href", "/tv-shows");
+        shows.id = "fd-tab-foryou";
+        shows.setAttribute("href", "/for-dig");
         var svg = shows.querySelector("svg");
-        if (svg) { var tmp = document.createElement("span"); tmp.innerHTML = TV_ICON; var ic = tmp.firstChild;
+        if (svg) { var tmp = document.createElement("span"); tmp.innerHTML = SPARK_ICON; var ic = tmp.firstChild;
                    ic.setAttribute("class", svg.getAttribute("class") || ""); svg.replaceWith(ic); }
-        var spans = shows.querySelectorAll("span"); if (spans.length) spans[spans.length - 1].textContent = "Shows";
-        shows.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); location.href = "/tv-shows"; }, true);
+        var spans = shows.querySelectorAll("span"); if (spans.length) spans[spans.length - 1].textContent = "För dig";
+        shows.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); inAppGo("/for-dig"); }, true);
         movies.insertAdjacentElement("afterend", shows);
       }
-      var tv = /^\/(ka\/)?tv-(shows|forslag)/.test(location.pathname);
+      var fy = /^\/for-dig/.test(location.pathname);
       if (shows) {
-        [[shows, tv], [movies, tv ? false : null]].forEach(function (d) {
+        [[shows, fy], [movies, fy ? false : null]].forEach(function (d) {
           var a = d[0], on = d[1];
           if (!a || on === null) return;
           a.classList.toggle("fd-nav-tab--on", on); a.classList.toggle("text-accent", on); a.classList.toggle("text-text-2", !on);
@@ -1150,12 +1283,21 @@
 
   function addTvNav() {
     var navLinks = Array.prototype.slice.call(document.querySelectorAll("header nav a"));
-    [["/movies", "/tv-shows", "TV-shows", "fd-nav-tvshows"]].forEach(function (d) {
+    // Movies och TV-shows är ett och samma menyval (Movies visar båda); i stället får "För dig" plats
+    var mv = navLinks.filter(function (a) { return a.getAttribute("href") === "/movies" && !a.id; })[0];
+    if (mv) {
+      var ml = mv.querySelector("span") || mv;
+      if (ml.textContent !== "Movies & TV") ml.textContent = "Movies & TV";
+    }
+    [["/movies", "/for-dig", "För dig", "fd-nav-foryou"]].forEach(function (d) {
       if (document.getElementById(d[3])) return;
       var src = navLinks.filter(function (a) { return a.getAttribute("href") === d[0]; })[0];
-      if (!src) return;
+      // Klona ett menyval som inte är markerat (Lists), annars följer "aktiv"-stilen med
+      var tpl = navLinks.filter(function (a) { return /^\/(lists|dilemma|movies)$/.test(a.getAttribute("href") || "") && !a.getAttribute("aria-current"); })[0] || src;
+      if (!src || !tpl) return;
       var item = src.parentElement && src.parentElement.getAttribute("data-fit-item") !== null ? src.parentElement : src;
-      var clone = item.cloneNode(true);
+      var titem = tpl.parentElement && tpl.parentElement.getAttribute("data-fit-item") !== null ? tpl.parentElement : tpl;
+      var clone = titem.cloneNode(true);
       var a = clone.tagName === "A" ? clone : clone.querySelector("a");
       a.id = d[3];
       a.setAttribute("href", d[1]);
@@ -1166,13 +1308,14 @@
         if (e.metaKey || e.ctrlKey || e.shiftKey) return;
         e.preventDefault();
         e.stopPropagation();
-        location.href = d[1];
+        inAppGo(d[1]);
       }, true);
       item.insertAdjacentElement("afterend", clone);
     });
     // Markera aktivt menyval
     var p = location.pathname;
-    [["fd-nav-tvforslag", "/tv-forslag"], ["fd-nav-tvshows", "/tv-shows"]].forEach(function (d) {
+    if (mv) mv.classList.toggle("fd-nav-active", /^\/(movies|tv-shows)\/?$/.test(p));
+    [["fd-nav-tvforslag", "/tv-forslag"], ["fd-nav-foryou", "/for-dig"]].forEach(function (d) {
       var a = document.getElementById(d[0]);
       if (a) a.classList.toggle("fd-nav-active", p.indexOf(d[1]) === 0);
     });
@@ -1194,6 +1337,8 @@
      Sidorna är desamma, så appen skulle annars visa filmer på TV-shows och tvärtom. */
   var TV_PATH = /^\/(ka\/)?tv-(shows|forslag)(\/|$)/;
   var startedAsTv = TV_PATH.test(location.pathname);
+  // TV-shows finns inte längre som eget menyval – gamla länkar går till Movies & TV (bara serier)
+  if (/^\/(ka\/)?tv-shows\/?$/.test(location.pathname)) location.replace("/movies?media=tv");
   function guardMediaSwitch() {
     var nowTv = TV_PATH.test(location.pathname);
     var appPage = /^\/(ka\/)?(movies|dilemma|tv-shows|tv-forslag)\/?$/.test(location.pathname);
@@ -1201,9 +1346,46 @@
   }
   window.addEventListener("popstate", function () { setTimeout(guardMediaSwitch, 0); });
 
+  /* Movies & TV: välj Alla / Filmer / Serier (sidan visar båda som standard) */
+  function mediaParam() { var m = new URLSearchParams(location.search).get("media"); return m === "movie" || m === "tv" ? m : ""; }
+  function mediaChips() {
+    var old = document.getElementById("fd-media-chips");
+    if (!/^\/movies\/?$/.test(location.pathname) || new URLSearchParams(location.search).get("list_id")) { if (old) old.remove(); return; }
+    var search = document.querySelector('main input[placeholder^="Search titles"]');
+    var box = search && (search.closest("form") || search.parentElement);
+    if (!box || !box.parentElement) return;
+    if (old && old.nextElementSibling === box) {
+      old.querySelectorAll("button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-m") === mediaParam()); });
+      return;
+    }
+    if (old) old.remove();
+    var row = el("div", { id: "fd-media-chips", class: "fd-media-chips", role: "group", "aria-label": "Visa" });
+    [["", "Alla"], ["movie", "Filmer"], ["tv", "Serier"]].forEach(function (c) {
+      var b = el("button", { type: "button", "data-m": c[0], text: c[1], class: mediaParam() === c[0] ? "on" : "" });
+      b.addEventListener("click", function () {
+        if (mediaParam() === c[0]) return;
+        var q = new URLSearchParams(location.search);
+        if (c[0]) q.set("media", c[0]); else q.delete("media");
+        q.set("page", "1");
+        location.href = "/movies?" + q.toString();   // ladda om så att appens sökminne töms
+      });
+      row.appendChild(b);
+    });
+    box.parentElement.insertBefore(row, box);
+  }
+
   /* Texter på TV-sidorna (sidorna är samma som Movies/Vad ska jag se?) */
   function tvTexts() {
     var p = location.pathname;
+    mediaChips();
+    if (/^\/movies\/?$/.test(p) && mediaParam() !== "movie") {
+      var w2 = document.createTreeWalker(document.querySelector("main") || document.body, NodeFilter.SHOW_TEXT), n2;
+      var word = mediaParam() === "tv" ? "serier" : "titlar";
+      while ((n2 = w2.nextNode())) {
+        var t2 = n2.nodeValue;
+        if (t2 && /^\s*[\d,.\s]+ movies?\s*$/i.test(t2)) n2.nodeValue = t2.replace(/movies?/i, word);
+      }
+    }
     var shows = /^\/tv-shows/.test(p), sugg = /^\/tv-forslag/.test(p);
     if (!shows && !sugg) return;
     if (shows && /movies/i.test(document.title)) document.title = "TV-shows | Filmkväll";

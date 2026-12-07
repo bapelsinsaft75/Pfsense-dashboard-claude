@@ -50,6 +50,18 @@ def _truthy(params, name):
     return str(params.get(name, "")).lower() in ("1", "true", "yes", "on")
 
 
+# Serier har sammanslagna genrer hos TMDB – en filmgenre ska också hitta motsvarande serier
+TV_GENRES = {"action": "Action & Adventure", "adventure": "Action & Adventure", "science fiction": "Sci-Fi & Fantasy",
+             "fantasy": "Sci-Fi & Fantasy", "war": "War & Politics", "politics": "War & Politics"}
+
+
+def _genre_eq(g):
+    out = [g]
+    if TV_GENRES.get(str(g).lower()):
+        out.append(TV_GENRES[str(g).lower()])
+    return out
+
+
 def search(params, user_id=None):
     where, args, joins = [], [], []
 
@@ -67,12 +79,15 @@ def search(params, user_id=None):
     genres = _multi(params, "genres", "genre")
     genres_or = _multi(params, "genres_or")
     for g in genres:
-        where.append("EXISTS (SELECT 1 FROM json_each(m.genres) j WHERE j.value = ? COLLATE NOCASE)")
-        args.append(g)
-    if genres_or:
+        eq = _genre_eq(g)
         where.append("EXISTS (SELECT 1 FROM json_each(m.genres) j WHERE j.value COLLATE NOCASE IN (%s))"
-                     % ",".join("?" * len(genres_or)))
-        args += genres_or
+                     % ",".join("?" * len(eq)))
+        args += eq
+    if genres_or:
+        eq = [x for g in genres_or for x in _genre_eq(g)]
+        where.append("EXISTS (SELECT 1 FROM json_each(m.genres) j WHERE j.value COLLATE NOCASE IN (%s))"
+                     % ",".join("?" * len(eq)))
+        args += eq
     for g in _multi(params, "exclude_genres"):
         where.append("NOT EXISTS (SELECT 1 FROM json_each(m.genres) j WHERE j.value = ? COLLATE NOCASE)")
         args.append(g)
@@ -171,7 +186,7 @@ def search(params, user_id=None):
         order_sql = f"pc.{pcol[1]} {order}"
     elif sort_by in ("my_rating",) and pcol and pcol[0] == "ratings" and user_id:
         order_sql = f"pc.rating {order}"
-    elif sort_by in ("rank", "list_order") and list_id:
+    elif sort_by in ("rank", "list_order", "list_position") and list_id:
         order_sql = f"lm.rank {'DESC' if order == 'DESC' and sort_by != 'rank' else 'ASC'}"
     elif sort_by == "rating":
         # Viktat betyg så att filmer med få röster inte hamnar överst
@@ -186,11 +201,15 @@ def search(params, user_id=None):
     sql_where = ("WHERE " + " AND ".join(where)) if where else ""
     conn = db.connect()
     total = conn.execute(f"SELECT COUNT(*) {sql_from} {sql_where}", args).fetchone()[0]
-    rows = conn.execute(f"SELECT m.* {sql_from} {sql_where} ORDER BY {order_sql}, m.id LIMIT ? OFFSET ?",
+    rank_col = ", lm.rank AS fd_rank" if list_id else ""
+    rows = conn.execute(f"SELECT m.*{rank_col} {sql_from} {sql_where} ORDER BY {order_sql}, m.id LIMIT ? OFFSET ?",
                         args + [page_size, (page - 1) * page_size]).fetchall()
 
     st = UserState(user_id)
     movies = [movie_card(r, st) for r in rows]
+    if list_id:
+        for mv, r in zip(movies, rows):
+            mv["list_order"] = r["fd_rank"]
     breakdown = []
     if not _truthy(params, "light") and total:
         gb = conn.execute(f"""SELECT j.value g, COUNT(*) n {sql_from}, json_each(m.genres) j {sql_where}

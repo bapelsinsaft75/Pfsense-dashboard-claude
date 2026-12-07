@@ -577,8 +577,9 @@ def build_lists(conn):
         rows.append((i, name, desc, kind, src, sum(movies[m]["popularity"] or 0 for m in mids[:20])))
         links += [(i, m, rank) for rank, m in enumerate(mids, start=1)]
     with conn:
-        conn.execute("DELETE FROM list_movies")
-        conn.execute("DELETE FROM lists")
+        # Admins collections (kind='curated', id >= 900000) byggs separat och ska vara kvar
+        conn.execute("DELETE FROM list_movies WHERE list_id NOT IN (SELECT id FROM lists WHERE kind='curated')")
+        conn.execute("DELETE FROM lists WHERE kind != 'curated'")
         conn.executemany("INSERT INTO lists(id,name,description,kind,source_id,popularity) VALUES(?,?,?,?,?,?)", rows)
         conn.executemany("INSERT INTO list_movies(list_id,movie_id,rank) VALUES(?,?,?)", links)
     log.info("Klart: %d listor", len(rows))
