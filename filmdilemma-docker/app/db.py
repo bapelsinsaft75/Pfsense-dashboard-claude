@@ -341,6 +341,56 @@ CREATE TABLE IF NOT EXISTS rec_hidden (        -- "Inte intresserad" i För dig
     created_at INTEGER,
     PRIMARY KEY (user_id, movie_id)
 );
+CREATE TABLE IF NOT EXISTS swipe_sessions (    -- gemensamt filmval
+    code TEXT PRIMARY KEY,
+    created_by INTEGER,
+    created_at INTEGER,
+    source TEXT,                  -- plex / all
+    media TEXT,                   -- movie / tv / both
+    genres TEXT,
+    deck TEXT                     -- JSON-lista med titlar
+);
+CREATE TABLE IF NOT EXISTS swipe_members (
+    code TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    joined_at INTEGER,
+    PRIMARY KEY (code, user_id)
+);
+CREATE TABLE IF NOT EXISTS swipe_votes (
+    code TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    movie_id INTEGER NOT NULL,
+    vote INTEGER,
+    at INTEGER,
+    PRIMARY KEY (code, user_id, movie_id)
+);
+CREATE TABLE IF NOT EXISTS cal_cache (         -- kalendern: avsnitt och releasedatum från TMDB
+    lid INTEGER PRIMARY KEY,
+    data TEXT,
+    fetched_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS auto_requests (     -- önska filmen automatiskt när den släpps digitalt
+    user_id INTEGER NOT NULL,
+    movie_id INTEGER NOT NULL,
+    created_at INTEGER,
+    done_at INTEGER,
+    result TEXT,
+    PRIMARY KEY (user_id, movie_id)
+);
+CREATE TABLE IF NOT EXISTS invites (          -- inbjudningslänkar för nya e-postkonton
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT UNIQUE NOT NULL,           -- sha256 av länkens nyckel (själva nyckeln sparas inte)
+    created_by INTEGER,
+    created_at INTEGER,
+    expires_at INTEGER,
+    name TEXT,
+    email TEXT,
+    perms TEXT,                                -- {"sections": [...]|null, "movies":0/1, "tv":0/1, "per_week":3}
+    sent_at INTEGER,
+    used_at INTEGER,
+    used_by INTEGER,
+    revoked INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -383,7 +433,9 @@ MIGRATIONS = [("users", "server_token2", "TEXT"), ("plex_items", "art", "TEXT"),
               ("users", "plex_owner", "INTEGER DEFAULT 0"), ("users", "admin_granted", "INTEGER DEFAULT 0"),
               ("users", "site_perms", "INTEGER DEFAULT 0"),
               ("users", "blocked", "INTEGER DEFAULT 0"), ("users", "blocked_at", "INTEGER"),
-              ("users", "blocked_reason", "TEXT"), ("users", "plex_missing", "INTEGER DEFAULT 0")]
+              ("users", "blocked_reason", "TEXT"), ("users", "plex_missing", "INTEGER DEFAULT 0"),
+              ("users", "news_email", "INTEGER DEFAULT 0"), ("users", "news_push", "INTEGER DEFAULT 0"),
+              ("users", "news_prompted", "INTEGER DEFAULT 0")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000

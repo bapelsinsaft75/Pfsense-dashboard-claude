@@ -705,9 +705,41 @@
         var usr = r.data.user; usr.admin_here = !!r.data.admin_here;
         localStorage.setItem("user", JSON.stringify(usr));
         if (r.data.mobile_theme && r.data.mobile_theme !== mobileTheme()) window.fdSetMobileTheme(r.data.mobile_theme);
+        if (r.data.news_prompted === false) setTimeout(function () { newsBanner(usr); }, 6000);
       }
     } catch (e) {}
   })();
+
+  /* Veckobrevet "Nytt i Plex": fråga en gång. Bortklickad visas den aldrig igen (sparas på kontot),
+     men valet finns kvar under Nytt i Plex i profilmenyn. */
+  function newsBanner(usr) {
+    if (document.getElementById("fd-news-banner")) return;
+    var cur = me();
+    if (cur.tour_seen === false || cur.must_change_password) { setTimeout(function () { newsBanner(usr); }, 15000); return; }
+    if (document.querySelector("#fd-tour, dialog[open]") || /^\/(plex-login|login|inbjudan)/.test(location.pathname) || location.pathname === "/nytt-i-plex") {
+      setTimeout(function () { newsBanner(usr); }, 15000); return;
+    }
+    var box = document.createElement("div");
+    box.id = "fd-news-banner"; box.className = "fd-news-banner"; box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Veckobrev");
+    var t = document.createElement("b"); t.textContent = "📬 Nytt i Plex – varje fredag";
+    var p = document.createElement("p");
+    p.textContent = "Vill du få en sammanfattning av veckans nya filmer, serier och avsnitt? Du kan ändra dig när som helst under Nytt i Plex i profilmenyn.";
+    var btns = document.createElement("div"); btns.className = "nb-btns";
+    function done(body, then) {
+      box.remove();
+      api("/api/local/nytt/settings", { method: "PUT", body: Object.assign({ prompted: true }, body || {}) }).then(function () {
+        if (then) inAppGo(then);
+      });
+    }
+    function btn(label, cls, fn) { var b = document.createElement("button"); b.type = "button"; b.textContent = label; if (cls) b.className = cls; b.addEventListener("click", fn); btns.appendChild(b); return b; }
+    if (usr && usr.email) btn("Ja, med e-post", "nb-yes", function () { done({ email: true }, "/nytt-i-plex"); });
+    btn("Ja, som notis", usr && usr.email ? "" : "nb-yes", function () { done({ push: true }, "/nytt-i-plex"); });
+    btn("Nej tack", "", function () { done(); });
+    var x = document.createElement("button"); x.type = "button"; x.className = "nb-x"; x.setAttribute("aria-label", "Stäng"); x.textContent = "×";
+    x.addEventListener("click", function () { done(); });
+    box.appendChild(t); box.appendChild(p); box.appendChild(btns); box.appendChild(x);
+    document.body.appendChild(box);
+  }
 
   var LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></svg>';
   var CONN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7H6a5 5 0 0 0 0 10h3"/><path d="M15 7h3a5 5 0 0 1 0 10h-3"/><path d="M8 12h8"/></svg>';
@@ -729,6 +761,9 @@
   /* ---------- Mobil: menyraden längst ner (Home · Movies · Shows · Lists) och mobiltema ----------
      Tema A: snabbval (Vad ska jag se? · Önskemål · Plex · Randomizer) i en rad under sidhuvudet.
      Tema B: samma snabbval överst i profilmenyn. Admin väljer under Teman. */
+  var CAL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
+  var SWIPE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="16" rx="2" transform="rotate(-8 12 11)"/><path d="M9 21h8"/></svg>';
+  var NEWS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h13a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
   var SPARK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>';
   var STATS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>';
   var PLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>';
@@ -1127,6 +1162,9 @@
         shows.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); inAppGo("/for-dig"); }, true);
         movies.insertAdjacentElement("afterend", shows);
       }
+      var mlists = nav.querySelector('a[href="/lists"]');
+      var mls = mlists && mlists.querySelectorAll("span");
+      if (mls && mls.length && mls[mls.length - 1].textContent === "Lists") mls[mls.length - 1].textContent = "Listor";
       var fy = /^\/for-dig/.test(location.pathname);
       if (shows) {
         [[shows, fy], [movies, fy ? false : null]].forEach(function (d) {
@@ -1208,6 +1246,9 @@
       });
     }
     last = addMenuItem(profile, last, "fd-menu-foryou", "/for-dig", "För dig", SPARK_ICON);
+    last = addMenuItem(profile, last, "fd-menu-swipe", "/swipe", "Filmval tillsammans", SWIPE_ICON);
+    last = addMenuItem(profile, last, "fd-menu-cal", "/kalender", "Kalender", CAL_ICON);
+    last = addMenuItem(profile, last, "fd-menu-news", "/nytt-i-plex", "Nytt i Plex", NEWS_ICON);
     last = addMenuItem(profile, last, "fd-menu-stats", "/ditt-filmar", "Ditt filmår", STATS_ICON);
     last = addMenuItem(profile, last, "fd-menu-account", "/konto", "Konto och säkerhet", LOCK_ICON);
     last = addMenuItem(profile, last, "fd-menu-guide", "#guide", "Guide – så funkar sidan", GUIDE_ICON);
@@ -1288,6 +1329,11 @@
     if (mv) {
       var ml = mv.querySelector("span") || mv;
       if (ml.textContent !== "Movies & TV") ml.textContent = "Movies & TV";
+    }
+    var lsl = navLinks.filter(function (a) { return a.getAttribute("href") === "/lists" && !a.id; })[0];
+    if (lsl) {
+      var ll = lsl.querySelector("span") || lsl;
+      if (ll.textContent !== "Listor") ll.textContent = "Listor";
     }
     [["/movies", "/for-dig", "För dig", "fd-nav-foryou"]].forEach(function (d) {
       if (document.getElementById(d[3])) return;

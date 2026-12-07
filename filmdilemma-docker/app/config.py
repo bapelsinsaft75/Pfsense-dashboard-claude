@@ -28,6 +28,14 @@ SEERR_API_KEY = env("SEERR_API_KEY") or env("OVERSEERR_API_KEY")
 OVERSEERR_URL, OVERSEERR_API_KEY = SEERR_URL, SEERR_API_KEY
 RADARR_URL = env("RADARR_URL").rstrip("/")
 # pfSense (REST API-paketet pfSense-pkg-RESTAPI v2): blockerade IP-adresser skrivs till ett alias
+# E-post (för inbjudningar och veckobrevet). SMTP_SECURITY: starttls (587), ssl (465) eller none
+SMTP_HOST = env("SMTP_HOST")
+SMTP_PORT = int(env("SMTP_PORT", "0") or 0)
+SMTP_USERNAME = env("SMTP_USERNAME")
+SMTP_PASSWORD = env("SMTP_PASSWORD")
+SMTP_FROM = env("SMTP_FROM")
+SMTP_SECURITY = (env("SMTP_SECURITY", "starttls") or "starttls").lower()
+
 PFSENSE_URL = env("PFSENSE_URL").rstrip("/")
 # Nattlig kontroll av Plex-konton (lokal tid i TZ, standard Europe/Stockholm): timme 0–23
 TZ = env("TZ", "Europe/Stockholm") or "Europe/Stockholm"

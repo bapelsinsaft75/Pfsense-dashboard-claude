@@ -27,7 +27,10 @@ from . import webpush
 from . import notices
 from . import blocklist
 from . import pfsense
-from . import accounts, arr, auth, config, curated, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
+from . import calendar_view
+from . import swipe
+from . import newsletter
+from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -495,6 +498,273 @@ async def admin_users(request):
     return ok({"id": uid, "users": accounts.list_users()})
 
 
+# ------------------------------------------------------------------ gemensamt filmval (swipe)
+
+def _swipe_cards(deck):
+    if not deck:
+        return []
+    conn = db.connect()
+    rows = {r["id"]: r for r in conn.execute("SELECT * FROM movies WHERE id IN (%s)" % ",".join(str(int(i)) for i in deck))}
+    plex_ids = {r[0] for r in conn.execute("SELECT tmdb_id FROM plex_library WHERE tmdb_id IN (%s)"
+                                           % ",".join(str(int(i)) for i in deck))}
+    out = []
+    for mid in deck:
+        r = rows.get(mid)
+        if not r:
+            continue
+        out.append({"id": mid, "title": r["title"], "year": r["year"], "poster": r["poster_path"],
+                    "backdrop": r["backdrop_path"], "overview": (r["overview"] or "")[:420],
+                    "rating": round(r["vote_average"] or 0, 1) or None, "runtime": r["runtime"],
+                    "genres": db.jl(r["genres"])[:3], "tv": (r["media_type"] or "movie") == "tv",
+                    "in_plex": mid in plex_ids})
+    return out
+
+
+@route("/api/local/swipe", methods=("GET", "POST"))
+async def swipe_root(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    if request.method == "GET":
+        return ok({"sessions": swipe.my_sessions(u["id"]), "has_plex": bool(_plex_lids(u))})
+    if rate_limited(request, "swipe-new", 20, 3600):
+        return err("Du har skapat många sessioner. Vänta en stund.", 429)
+    b = await body_json(request)
+    conn = db.connect()
+    exclude = [r[0] for r in conn.execute("SELECT movie_id FROM watched WHERE user_id=?", (u["id"],))] \
+        if b.get("skip_seen") else []
+    try:
+        code = swipe.create(u["id"], _plex_lids(u) if b.get("source") == "plex" else set(), b.get("source"),
+                            b.get("media"), b.get("genres"), exclude)
+    except ValueError as ex:
+        return err(str(ex), 400)
+    return ok({"code": code})
+
+
+@route("/api/local/swipe/{code}", methods=("GET",))
+async def swipe_get(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    st = swipe.state(request.path_params["code"], u["id"], _swipe_cards)
+    if not st:
+        return err("Sessionen finns inte eller har gått ut (de gäller ett dygn).", 404)
+    return ok(st)
+
+
+@route("/api/local/swipe/{code}/join", methods=("POST",))
+async def swipe_join(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        if not swipe.join(request.path_params["code"], u["id"]):
+            return err("Sessionen finns inte eller har gått ut.", 404)
+    except ValueError as ex:
+        return err(str(ex), 400)
+    return ok(swipe.state(request.path_params["code"], u["id"], _swipe_cards))
+
+
+@route("/api/local/swipe/{code}/vote", methods=("POST",))
+async def swipe_vote(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    b = await body_json(request)
+    if not swipe.vote(request.path_params["code"], u["id"], int(b.get("movie_id") or 0), bool(b.get("yes"))):
+        return err("Kunde inte spara.", 400)
+    st = swipe.state(request.path_params["code"], u["id"], lambda deck: [])
+    return ok({k: st[k] for k in ("matches", "almost", "members", "yes_count")})
+
+
+# ------------------------------------------------------------------ kalender
+
+@route("/api/local/nytt", methods=("GET",))
+async def local_news(request):
+    """Nytt i Plex senaste veckan (för personen) och personens veckobrevsinställningar."""
+    u, e = require_user(request)
+    if e:
+        return e
+    newsletter.KEYS_FN = newsletter.KEYS_FN or _visible_section_keys
+    days = max(1, min(30, int(request.query_params.get("days") or 7)))
+    d = await newsletter.digest(u, days)
+    return ok({**d, "settings": newsletter.settings(u), "summary": newsletter._count_text(d)})
+
+
+@route("/api/local/nytt/settings", methods=("PUT",))
+async def local_news_settings(request):
+    """{email, push, prompted} – prompted sätts när bannern klickats bort (visas aldrig igen)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    b = await body_json(request)
+    email = b.get("email")
+    if email and not u["email"]:
+        return err("Ditt konto har ingen e-postadress.", 400)
+    newsletter.save(u["id"], email=email, push=b.get("push"), prompted=True if b.get("prompted") or
+                    "email" in b or "push" in b else None)
+    return ok({"settings": newsletter.settings(db.connect().execute("SELECT * FROM users WHERE id=?",
+                                                                    (u["id"],)).fetchone())})
+
+
+@route("/api/local/nytt/send", methods=("POST",))
+async def local_news_send(request):
+    """Skicka veckobrevet till mig nu (för att se hur det ser ut)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    if rate_limited(request, "news-send-%s" % u["id"], 3, 3600):
+        return err("Du har redan skickat några – vänta en stund.", 429)
+    newsletter.KEYS_FN = newsletter.KEYS_FN or _visible_section_keys
+    b = await body_json(request)
+    r = await newsletter.send_to(u, email=b.get("email", True), push=b.get("push", True))
+    if r["empty"]:
+        return err("Inget nytt i Plex den senaste veckan – inget att skicka.", 400)
+    if isinstance(r["email"], str):
+        return err("E-posten kunde inte skickas: " + r["email"], 502)
+    return ok(r)
+
+
+@route("/api/local/kalender", methods=("GET",))
+async def calendar_get(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    mine = await calendar_view.for_user(u["id"])
+    try:
+        up = await asyncio.wait_for(calendar_view.upcoming(), 15)
+    except Exception as ex:  # noqa: BLE001
+        log.info("Kommande titlar kunde inte hämtas: %s", ex)
+        up = {"movies": [], "tv": []}
+    conn = db.connect()
+    ids = [m["id"] for m in up.get("movies", [])] + [s["id"] for s in up.get("tv", [])]
+    plex_ids = calendar_view._in_plex(conn, ids)
+    have = set(calendar_view._titles(conn, ids))
+    st = UserState(u["id"])
+    for it in up.get("movies", []) + up.get("tv", []):
+        it["in_plex"] = it["id"] in plex_ids
+        it["linkable"] = it["id"] in have
+        it["watchlist"] = it["id"] in st.watchlist
+    can_auto = accounts.can_request(u, "movie") and (not accounts.is_local(u) or arr.configured("radarr"))
+    return ok({**mine, "upcoming": {"movies": up.get("movies", []), "tv": up.get("tv", [])}, "can_auto": bool(can_auto)})
+
+
+@route("/api/local/kalender/auto", methods=("PUT",))
+async def calendar_auto(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    b = await body_json(request)
+    mid = int(b.get("movie_id") or 0)
+    if not mid or mid > db.TV_OFFSET or not _movie_row(mid):
+        return err("Bara filmer kan önskas automatiskt.", 400)
+    if b.get("on") and not accounts.can_request(u, "movie"):
+        return err("Ditt konto får inte önska filmer. Be administratören.", 403)
+    calendar_view.set_auto(u["id"], mid, bool(b.get("on")))
+    return ok({"movie_id": mid, "auto": bool(b.get("on"))})
+
+
+@route("/api/local/kalender/watchlist", methods=("PUT",))
+async def calendar_watch(request):
+    """Bevaka en kommande titel direkt från kalendern."""
+    u, e = require_user(request)
+    if e:
+        return e
+    b = await body_json(request)
+    mid = int(b.get("movie_id") or 0)
+    if not _movie_row(mid):
+        return err("Titeln finns inte (än) – försök igen om en stund.", 404)
+    conn = db.connect()
+    if b.get("on"):
+        conn.execute("INSERT OR IGNORE INTO watchlist(user_id, movie_id) VALUES(?,?)", (u["id"], mid))
+    else:
+        conn.execute("DELETE FROM watchlist WHERE user_id=? AND movie_id=?", (u["id"], mid))
+    conn.commit()
+    return ok({"movie_id": mid, "watchlist": bool(b.get("on"))})
+
+
+# ------------------------------------------------------------------ inbjudningslänkar
+
+@route("/api/local/admin/invites", methods=("GET", "POST"))
+async def admin_invites(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if request.method == "GET":
+        return ok({"invites": invites.list_all(), "mail": mailer.configured()})
+    b = await body_json(request)
+    send_to = str(b.get("email") or "").strip()
+    if send_to and blocklist.check_email(send_to):
+        return err("E-postadressen är blockerad.", 400)
+    if b.get("send") and not send_to:
+        return err("Ange e-postadressen som inbjudan ska skickas till.", 400)
+    if b.get("send") and not mailer.configured():
+        return err("E-post är inte inställt (SMTP) – kopiera länken i stället.", 400)
+    rq = b.get("requests") if isinstance(b.get("requests"), dict) else {}
+    try:
+        iid, token = invites.create(u["id"], b.get("name"), send_to, b.get("days") or 7, b.get("sections"),
+                                    bool(rq.get("movies")), bool(rq.get("tv")), rq.get("per_week", 3))
+    except invites.InviteError as ex:
+        return err(str(ex), 400)
+    sent, mail_err = False, None
+    if b.get("send"):
+        try:
+            await invites.send(iid, token, send_to, u["username"])
+            sent = True
+        except Exception as ex:  # noqa: BLE001
+            log.warning("Inbjudan kunde inte skickas: %s", ex)
+            mail_err = "E-posten kunde inte skickas – kopiera länken och skicka den själv."
+    log.info("Inbjudan %s skapad av %s (skickad: %s)", iid, u["username"], sent)
+    return ok({"id": iid, "link": invites.link(token), "sent": sent, "mail_error": mail_err,
+               "invites": invites.list_all()})
+
+
+@route("/api/local/admin/invites/{iid:int}", methods=("DELETE",))
+async def admin_invite_revoke(request):
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if not invites.revoke(request.path_params["iid"]):
+        return err("Inbjudan finns inte eller är redan använd.", 404)
+    return ok({"invites": invites.list_all()})
+
+
+@route("/inbjudan/{token}")
+async def invite_page(request):
+    with open(os.path.join(LOCAL, "invite.html"), encoding="utf-8") as fh:
+        return HTMLResponse(fh.read(), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@route("/api/local/invite/{token}", methods=("GET", "POST"))
+async def invite_api(request):
+    if rate_limited(request, "invite", 20, 600):
+        return err("För många försök. Vänta några minuter.", 429)
+    token = request.path_params["token"][:100]
+    if request.method == "GET":
+        r = invites.lookup(token)
+        if not r:
+            return err("Inbjudan är inte giltig längre – den kan ha använts, gått ut eller tagits bort. Be om en ny länk.", 404)
+        return ok({"name": r["name"] or "", "email": r["email"] or "", "email_locked": bool(r["email"]),
+                   "expires_at": r["expires_at"], "min_password": accounts.MIN_PASSWORD})
+    b = await body_json(request)
+    email = str(b.get("email") or "").strip()[:200]
+    bid = blocklist.check_email(email)
+    if bid:
+        blocklist.hit(bid)
+        return err("E-postadressen är blockerad.", 403)
+    try:
+        new_id = await asyncio.to_thread(invites.accept, token, b.get("name"), email, str(b.get("password") or "")[:200])
+    except invites.InviteError as ex:
+        return err(str(ex), 400)
+    row = db.connect().execute("SELECT * FROM users WHERE id=?", (new_id,)).fetchone()
+    security.log_event(request, "email", True, user_id=new_id, ident=row["email"], reason="inbjudan")
+    tokens = auth.issue_tokens(new_id, request)
+    resp = ok({"status": "ok", **tokens, "user": auth.user_json(row)})
+    auth.set_session_cookie(resp, request, new_id, tokens["session_id"])
+    log.info("Inbjudan använd: nytt konto %s", new_id)
+    return resp
+
+
 @route("/api/local/admin/users/plex-check", methods=("POST",))
 async def admin_users_plex_check(request):
     """Kör den nattliga kontrollen mot Plex nu och visar resultatet."""
@@ -526,7 +796,7 @@ async def admin_users_import_plex(request):
     return ok({**res, "users": accounts.list_users()})
 
 
-_DEFAULT_NAMES = {"plex": "Plex", "seerr": "Seerr", "radarr": "Radarr", "sonarr": "Sonarr", "tvdb": "TheTVDB", "imdb": "IMDb-data", "pfsense": "pfSense"}
+_DEFAULT_NAMES = {"plex": "Plex", "seerr": "Seerr", "radarr": "Radarr", "sonarr": "Sonarr", "tvdb": "TheTVDB", "imdb": "IMDb-data", "pfsense": "pfSense", "smtp": "E-post (SMTP)"}
 
 
 def _missing(*names):
@@ -558,6 +828,9 @@ async def admin_connections(request):
                {"service": "sonarr", "name": "Sonarr", "url": config.SONARR_URL or None,
                 "configured": arr.configured("sonarr"), "optional": True,
                 "settings": ["SONARR_URL", "SONARR_API_KEY"]},
+               {"service": "smtp", "name": "E-post (SMTP)", "url": (f"{config.SMTP_HOST}" if config.SMTP_HOST else None),
+                "configured": mailer.configured(), "optional": True,
+                "settings": ["SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "SMTP_SECURITY"]},
                {"service": "pfsense", "name": "pfSense", "url": config.PFSENSE_URL or None,
                 "configured": pfsense.configured(), "optional": True,
                 "settings": ["PFSENSE_URL", "PFSENSE_API_KEY"]},
@@ -566,7 +839,7 @@ async def admin_connections(request):
                     "optional": True, "settings": [f"{q['env']}_URL", f"{q['env']}_USERNAME", f"{q['env']}_PASSWORD"]}
                    for q in config.QBITTORRENTS])
     for row in rows:
-        need = row["settings"][:1] if row["service"].startswith(("qbittorrent", "tvdb")) else row["settings"][:2]
+        need = row["settings"][:1] if row["service"].startswith(("qbittorrent", "tvdb", "smtp")) else row["settings"][:2]
         if row["service"] == "imdb":
             need = []
         row["missing"] = _missing(*need)
@@ -583,7 +856,7 @@ async def admin_connection_name(request):
     if e:
         return e
     service = request.path_params["service"]
-    if service not in ("plex", "plex2", "seerr", "radarr", "sonarr", "tvdb", "imdb", "pfsense") and not any(q["id"] == service for q in config.QBITTORRENTS):
+    if service not in ("plex", "plex2", "seerr", "radarr", "sonarr", "tvdb", "imdb", "pfsense", "smtp") and not any(q["id"] == service for q in config.QBITTORRENTS):
         return err("Okänd anslutning.", 404)
     name = " ".join(str((await body_json(request)).get("name") or "").split())[:40]
     db.set_meta(f"{service}_name", name)
@@ -627,7 +900,8 @@ async def admin_connection_test(request):
     u, e = _require_admin(request)
     if e:
         return e
-    fn = pfsense.test if request.path_params["service"] == "pfsense" else conncheck.get_test(request.path_params["service"])
+    svc = request.path_params["service"]
+    fn = pfsense.test if svc == "pfsense" else mailer.test if svc == "smtp" else conncheck.get_test(svc)
     if not fn:
         return err("Okänd tjänst.", 404)
     if rate_limited(request, "conntest", 30, 60):
@@ -1940,6 +2214,7 @@ async def local_config(request):
         "plex_library_count": db.connect().execute("SELECT COUNT(*) FROM plex_library").fetchone()[0],
         "tvdb": tvdb.configured(),
         "mobile_theme": _mobile_theme(),
+        "news_prompted": bool(u and "news_prompted" in u.keys() and u["news_prompted"]),
     })
 
 
@@ -2039,7 +2314,11 @@ async def local_request_create(request):
     if e:
         return e
     b = await body_json(request)
-    mid = int(b.get("movie_id") or 0)
+    return await do_request(u, int(b.get("movie_id") or 0))
+
+
+async def do_request(u, mid):
+    """Önskar en titel i användarens eget namn (används av Önska-knappen och av automatisk önskan i kalendern)."""
     row = _movie_row(mid)
     if not row:
         return err("Filmen finns inte.", 404)
@@ -3709,6 +3988,10 @@ async def lifespan(app):
     if imdb.ENABLED:
         tasks.append(asyncio.create_task(_safe(imdb.loop())))
     tasks.append(asyncio.create_task(_safe(curated.loop())))
+    calendar_view.REQUEST_FN = do_request
+    tasks.append(asyncio.create_task(_safe(calendar_view.loop())))
+    newsletter.KEYS_FN = _visible_section_keys
+    tasks.append(asyncio.create_task(_safe(newsletter.loop())))
     if plex.configured():
         _start_thread(plex.sync_loop, "plex-sync")
         _start_thread(plex.watch_loop, "plex-bevakning")
@@ -3727,7 +4010,7 @@ async def lifespan(app):
 PUBLIC_EXACT = {"/healthz", "/plex-login", "/api/local/plex/pin", "/api/local/session", "/api/local/login-art", "/api/local/login/email", "/api/v1/auth/refresh",
                 "/api/v1/auth/logout", "/__fd/pass", "/api/v1/pass-trade", "/favicon.svg", "/favicon.ico",
                 "/manifest.json", "/robots.txt", "/apple-touch-icon.png", "/sw.js"}
-PUBLIC_PREFIX = ("/api/local/plex/pin/", "/local/", "/static/", "/v/", "/fonts/", "/icon-")
+PUBLIC_PREFIX = ("/api/local/plex/pin/", "/inbjudan/", "/api/local/invite/", "/local/", "/static/", "/v/", "/fonts/", "/icon-")
 
 
 def is_public(path):

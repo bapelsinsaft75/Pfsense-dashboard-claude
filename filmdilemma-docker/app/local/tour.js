@@ -98,7 +98,7 @@
       text: "Filmer och serier på ett ställe – med betyg, trailers och var de finns att se. Välj **Alla**, **Filmer** eller **Serier** och filtrera på genre, år och betyg." },
     { id: "foryou", label: "För dig", title: "För dig",
       text: "Förslag utifrån det du sett, betygsatt och bevakat – och vad de som tittar som du gillat. Tryck **✕** på ett förslag du inte är intresserad av så slipper du det." },
-    { id: "lists", label: "Lists", title: "Lists",
+    { id: "lists", label: "Listor", title: "Listor",
       text: "Färdiga listor att beta av – klassiker, skräck, Oscarsvinnare och mycket mer. På startsidan finns också **Collections** med IMDb:s och TMDB:s topplistor." },
     { id: "requests", label: "Önskemål", note: "visas bara för konton som får önska", title: "Önskemål",
       text: "Saknas något i Plex? Tryck **Önska film** eller **Önska serie** på titeln. Här följer du den steg för steg tills den går att spela." },
