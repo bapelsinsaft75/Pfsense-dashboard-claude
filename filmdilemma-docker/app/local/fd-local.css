@@ -508,3 +508,10 @@ header button.fd-has-msg::after{content:"";position:absolute;top:6px;left:34px;w
 .fd-top10-card:hover .fd-top10-pic,.fd-top10-card:focus-visible .fd-top10-pic{outline:2px solid #f5c400;outline-offset:2px}
 .fd-top10-empty{color:var(--text-2,#b9b5ad);font-size:14px}
 @media (max-width:640px){.fd-top10-n{font-size:68px;margin-right:-10px}.fd-top10-pic{width:92px}.fd-top10-h h2{font-size:19px}}
+
+/* Filterpanelen på mobil: 100vh är högre än den synliga ytan i iOS Safari (verktygsfältet),
+   så knapparna längst ner (More filters / Reset) hamnade delvis utanför. Använd synlig höjd. */
+@media (max-width:767px){
+  .movies-filter-sidebar{height:100vh;height:100dvh!important;max-height:100dvh}
+  .movies-filter-mobile-footer{padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))!important}
+}
