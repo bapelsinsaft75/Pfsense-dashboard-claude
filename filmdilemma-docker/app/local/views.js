@@ -1563,7 +1563,7 @@
   }
 
   /* ---------- Användare (bara administratören) ---------- */
-  function inviteCard(data) {
+  function inviteCard(data, sectionPicker, requestPicker) {
     function json(method, body) { return { method: method, body: body ? JSON.stringify(body) : undefined }; }
     var card = el("form", "adm-card inv-card");
     card.appendChild(el("h2", null, "Bjud in"));
@@ -1822,7 +1822,7 @@
     });
 
     // Inbjudningslänkar: mottagaren väljer själv namn och lösenord
-    pK.appendChild(inviteCard(data));
+    pK.appendChild(inviteCard(data, sectionPicker, requestPicker));
 
     // Nytt konto
     var form = el("form", "adm-card");
