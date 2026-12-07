@@ -3845,31 +3845,19 @@
       return a;
     }
 
-    // Mina
-    var P = panes.mina;
-    if (!d.events.length && !d.waiting.length) {
-      P.appendChild(el("p", "st-empty", "Inget i kalendern än. Lägg serier och filmer på din bevakningslista – eller titta på en serie – så dyker nya avsnitt och releaser upp här."));
+    function watchBtn(it) {
+      var wb = el("button", "cal-watch"); wb.type = "button";
+      function paint() { wb.classList.toggle("on", !!it.watchlist); wb.textContent = it.watchlist ? "✓ Bevakad" : "+ Bevaka"; }
+      paint();
+      wb.addEventListener("click", async function () {
+        wb.disabled = true;
+        try { await api("/api/local/kalender/watchlist", { method: "PUT", body: JSON.stringify({ movie_id: it.id, on: !it.watchlist }) }); it.watchlist = !it.watchlist; paint(); }
+        catch (e) { alert(e.message); }
+        wb.disabled = false;
+      });
+      return wb;
     }
-    var lastDay = null, list = null, pastShown = false, todayMarked = false;
-    d.events.forEach(function (ev) {
-      if (ev.date !== lastDay) {
-        if (!todayMarked && ev.date >= d.today) {
-          todayMarked = true;
-          if (pastShown) P.appendChild(el("div", "cal-now", "Idag och framåt"));
-        }
-        var past = ev.date < d.today;
-        if (past) pastShown = true;
-        var day = el("div", "cal-day" + (past ? " is-past" : "") + (ev.date === d.today ? " is-today" : ""));
-        var dd = new Date(ev.date + "T12:00:00");
-        var badge = el("div", "cal-date");
-        badge.appendChild(el("b", null, String(dd.getDate())));
-        badge.appendChild(el("span", null, dd.toLocaleDateString("sv-SE", { month: "short" }).replace(".", "")));
-        day.appendChild(badge);
-        var col = el("div", "cal-col");
-        col.appendChild(el("h3", "cal-dayh", calDayLabel(ev.date, d.today)));
-        list = el("ul", "cal-list"); col.appendChild(list); day.appendChild(col);
-        P.appendChild(day); lastDay = ev.date;
-      }
+    function eventRow(ev) {
       var li = el("li", "cal-ev cal-" + ev.kind);
       li.appendChild(calPoster(ev.poster));
       var txt = el("div", "cal-txt");
@@ -3884,8 +3872,97 @@
       txt.appendChild(tags);
       li.appendChild(txt);
       if (ev.kind === "digital" || ev.kind === "theatrical") { var ab = autoBtn(ev); if (ab) li.appendChild(ab); }
-      list.appendChild(li);
-    });
+      return li;
+    }
+    function upcomingRow(kind) {
+      return function (it) {
+        var li = el("li", "cal-ev");
+        li.appendChild(calPoster(it.poster));
+        var txt = el("div", "cal-txt");
+        var t = titleLink(it);
+        if (!it.linkable) t.addEventListener("click", function (e) { e.stopImmediatePropagation(); e.preventDefault(); alert("Titeln hämtas in – försök igen om en minut."); }, true);
+        txt.appendChild(t);
+        txt.appendChild(el("span", "cal-lab", kind === "tv" ? "Seriepremiär" : "Biopremiär"));
+        if (it.in_plex) { var tg = el("span", "cal-tags"); tg.appendChild(el("span", "cal-tag is-plex", "I Plex")); txt.appendChild(tg); }
+        li.appendChild(txt);
+        li.appendChild(watchBtn(it));
+        return li;
+      };
+    }
+
+    /* Månadskalender: högst en prick för film och en för serier per dag, oavsett antal släpp */
+    var MONTHS = ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"];
+    function ym(s) { return s.slice(0, 7); }
+    function monthCal(pane, items, typeOf, rowFn, emptyText) {
+      var byDay = {};
+      items.forEach(function (it) { (byDay[it.date] = byDay[it.date] || []).push(it); });
+      var days = Object.keys(byDay).sort();
+      var minM = ym(days.length ? (days[0] < d.today ? days[0] : d.today) : d.today);
+      var maxM = ym(days.length ? (days[days.length - 1] > d.today ? days[days.length - 1] : d.today) : d.today);
+      var sel = byDay[d.today] ? d.today : (days.filter(function (x) { return x >= d.today; })[0] || days[days.length - 1] || d.today);
+      var month = ym(sel);
+      var wrap = el("div", "calm");
+      var head = el("div", "calm-head");
+      var prev = el("button", "calm-nav", "‹"); prev.type = "button"; prev.setAttribute("aria-label", "Föregående månad");
+      var next = el("button", "calm-nav", "›"); next.type = "button"; next.setAttribute("aria-label", "Nästa månad");
+      var title = el("h2", "calm-title");
+      head.appendChild(prev); head.appendChild(title); head.appendChild(next);
+      wrap.appendChild(head);
+      var gridEl = el("div", "calm-grid"); wrap.appendChild(gridEl);
+      var legend = el("div", "calm-legend");
+      var types = {}; items.forEach(function (it) { types[typeOf(it)] = 1; });
+      if (types.film) { var l1 = el("span"); l1.appendChild(el("i", "calm-dot is-film")); l1.appendChild(document.createTextNode("Film")); legend.appendChild(l1); }
+      if (types.tv) { var l2 = el("span"); l2.appendChild(el("i", "calm-dot is-tv")); l2.appendChild(document.createTextNode("Serie")); legend.appendChild(l2); }
+      legend.appendChild(el("span", "calm-hint", "Tryck på en dag för att se vad som släpps"));
+      wrap.appendChild(legend);
+      pane.appendChild(wrap);
+      var dayBox = el("section", "calm-day"); pane.appendChild(dayBox);
+      function iso(y, m, dd) { return y + "-" + String(m + 1).padStart(2, "0") + "-" + String(dd).padStart(2, "0"); }
+      function paint() {
+        var y = +month.slice(0, 4), m = +month.slice(5, 7) - 1;
+        title.textContent = MONTHS[m].charAt(0).toUpperCase() + MONTHS[m].slice(1) + " " + y;
+        prev.disabled = month <= minM; next.disabled = month >= maxM;
+        gridEl.innerHTML = "";
+        ["Mån", "Tis", "Ons", "Tor", "Fre", "Lör", "Sön"].forEach(function (w, i) { gridEl.appendChild(el("div", "calm-wd" + (i === 6 ? " is-sun" : ""), w)); });
+        var first = new Date(y, m, 1), lead = (first.getDay() + 6) % 7, n = new Date(y, m + 1, 0).getDate();
+        for (var i = 0; i < lead; i++) gridEl.appendChild(el("div", "calm-cell is-blank"));
+        for (var dd = 1; dd <= n; dd++) {
+          var k = iso(y, m, dd), its = byDay[k] || [];
+          var c = el("button", "calm-cell" + (its.length ? " has" : "") + (k === d.today ? " is-today" : "") + (k === sel ? " is-sel" : "") + (k < d.today ? " is-past" : "") + ((lead + dd - 1) % 7 === 6 ? " is-sun" : ""));
+          c.type = "button";
+          c.appendChild(el("b", null, String(dd)));
+          var dots = el("span", "calm-dots");
+          var hasF = its.some(function (x) { return typeOf(x) === "film"; }), hasT = its.some(function (x) { return typeOf(x) === "tv"; });
+          if (hasF) dots.appendChild(el("i", "calm-dot is-film"));
+          if (hasT) dots.appendChild(el("i", "calm-dot is-tv"));
+          c.appendChild(dots);
+          c.setAttribute("aria-label", dd + " " + MONTHS[m] + (its.length ? ": " + its.length + (its.length === 1 ? " släpp" : " släpp") : ""));
+          (function (key) { c.addEventListener("click", function () { sel = key; paint(); showDay(); }); })(k);
+          gridEl.appendChild(c);
+        }
+      }
+      function showDay() {
+        dayBox.innerHTML = "";
+        var dt = new Date(sel + "T12:00:00");
+        var h = el("div", "calm-dayhead");
+        h.appendChild(el("h2", null, dt.getDate() + " " + MONTHS[dt.getMonth()]));
+        h.appendChild(el("span", "small", dt.toLocaleDateString("sv-SE", { weekday: "long" }) + (sel === d.today ? " · i dag" : "")));
+        dayBox.appendChild(h);
+        var its = byDay[sel] || [];
+        if (!its.length) { dayBox.appendChild(el("p", "st-empty", items.length ? "Inget släpps den här dagen." : emptyText)); return; }
+        var ul = el("ul", "cal-list");
+        its.forEach(function (it) { ul.appendChild(rowFn(it)); });
+        dayBox.appendChild(ul);
+      }
+      prev.addEventListener("click", function () { var y = +month.slice(0, 4), m = +month.slice(5, 7) - 1; var dt = new Date(y, m - 1, 1); month = dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0"); paint(); });
+      next.addEventListener("click", function () { var y = +month.slice(0, 4), m = +month.slice(5, 7) - 1; var dt = new Date(y, m + 1, 1); month = dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0"); paint(); });
+      paint(); showDay();
+    }
+
+    // Mina
+    var P = panes.mina;
+    monthCal(P, d.events, function (ev) { return ev.kind === "episode" ? "tv" : "film"; }, eventRow,
+      "Inget i kalendern än. Lägg serier och filmer på din bevakningslista – eller titta på en serie – så dyker nya avsnitt och releaser upp här.");
     if (d.waiting.length) {
       var ws = el("section", "cal-wait");
       ws.appendChild(el("h2", "rec-h", "Väntar på digital release"));
@@ -3908,48 +3985,10 @@
     }
 
     // Kommande filmer / serier
-    function grid(pane, items, emptyText, kind) {
-      if (!items.length) { pane.appendChild(el("p", "st-empty", emptyText)); return; }
-      var month = null, ul = null;
-      items.forEach(function (it) {
-        var m = it.date.slice(0, 7);
-        if (m !== month) {
-          month = m;
-          var mm = new Date(it.date + "T12:00:00").toLocaleDateString("sv-SE", { month: "long", year: "numeric" });
-          pane.appendChild(el("h2", "rec-h cal-month", mm.charAt(0).toUpperCase() + mm.slice(1)));
-          ul = el("ul", "pgrid cal-grid"); pane.appendChild(ul);
-        }
-        var li = el("li", "pcard cal-card");
-        var a = el("a"); a.href = "/movies/" + it.id;
-        a.addEventListener("click", function (e) {
-          if (e.metaKey || e.ctrlKey) return; e.preventDefault();
-          if (it.linkable) go("/movies/" + it.id); else alert("Titeln hämtas in – försök igen om en minut.");
-        });
-        var pw = el("div", "pposter");
-        if (it.poster) { var img = el("img"); img.src = "https://image.tmdb.org/t/p/w342" + it.poster; img.alt = ""; img.loading = "lazy"; pw.appendChild(img); }
-        else pw.appendChild(el("span", "pfallback", it.title));
-        pw.appendChild(el("span", "cal-when", calShort(it.date)));
-        a.appendChild(pw);
-        a.appendChild(el("span", "ptitle", it.title));
-        a.appendChild(el("span", "small", (kind === "tv" ? "Premiär " : "Bio ") + calDayLabel(it.date, d.today).toLowerCase()));
-        li.appendChild(a);
-        var wb = el("button", "cal-watch"); wb.type = "button";
-        function paint() { wb.classList.toggle("on", !!it.watchlist); wb.textContent = it.watchlist ? "✓ Bevakad" : "+ Bevaka"; }
-        paint();
-        wb.addEventListener("click", async function () {
-          wb.disabled = true;
-          try { await api("/api/local/kalender/watchlist", { method: "PUT", body: JSON.stringify({ movie_id: it.id, on: !it.watchlist }) }); it.watchlist = !it.watchlist; paint(); }
-          catch (e) { alert(e.message); }
-          wb.disabled = false;
-        });
-        li.appendChild(wb);
-        ul.appendChild(li);
-      });
-    }
     panes.filmer.appendChild(el("p", "small cal-note", "Biopremiärer i Sverige. Bevaka en film så ser du under Mina när den släpps digitalt."));
-    grid(panes.filmer, d.upcoming.movies, "Inga kommande filmer hittades just nu.", "movie");
+    monthCal(panes.filmer, d.upcoming.movies, function () { return "film"; }, upcomingRow("movie"), "Inga kommande filmer hittades just nu.");
     panes.serier.appendChild(el("p", "small cal-note", "Nya serier som har premiär de närmaste månaderna. Bevaka en serie så hamnar avsnitten under Mina."));
-    grid(panes.serier, d.upcoming.tv, "Inga kommande serier hittades just nu.", "tv");
+    monthCal(panes.serier, d.upcoming.tv, function () { return "tv"; }, upcomingRow("tv"), "Inga kommande serier hittades just nu.");
   }
 
   /* Rad med förslag överst på Plex-sidan */

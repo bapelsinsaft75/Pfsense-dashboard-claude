@@ -109,7 +109,7 @@
   }
   new MutationObserver(function () {
     patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileChrome(); hideExtraLinks(); patchLogo(); addDilemmaScope();
-    addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections();
+    addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections(); hidePicks();
   })
     .observe(document.documentElement, { childList: true, subtree: true });
 
@@ -858,6 +858,21 @@
     if (r && r.ok && r.data) COLL.data = r.data;
     return COLL.data;
   }
+  /* Startsidans "Filmkväll's Picks" (originalets redaktionella urval) används inte här – raden och kortet döljs */
+  var PICKS_RE = /^Filmkväll[’']s Picks?$|^Filmkväll[’']s Pick$/i;
+  function hidePicks() {
+    if (location.pathname !== "/") return;
+    document.querySelectorAll("main h2.fd-list-title").forEach(function (h) {
+      if (!PICKS_RE.test((h.textContent || "").trim())) return;
+      var box = h.closest("main > div, main > section") || h.parentElement.parentElement.parentElement;
+      if (box && !box.hasAttribute("data-fd-hidden")) { box.style.display = "none"; box.setAttribute("data-fd-hidden", "picks"); }
+    });
+    document.querySelectorAll('section[aria-label="Collections"] .no-scrollbar > a:not(.fd-coll)').forEach(function (a) {
+      var t = a.querySelector("span.min-w-0");
+      if (t && PICKS_RE.test((t.textContent || "").trim()) && a.style.display !== "none") a.style.display = "none";
+    });
+  }
+
   function patchCollections() {
     if (location.pathname !== "/" || !token()) return;
     var sec = document.querySelector('section[aria-label="Collections"]');
