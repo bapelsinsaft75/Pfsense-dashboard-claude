@@ -1979,6 +1979,7 @@
         if (u.plex_missing) top.appendChild(el("span", "adm-tag is-off", "Finns inte längre i Plex"));
         if (u.locked_until) top.appendChild(el("span", "adm-tag is-off", "Spärrad till " + fmtTs(u.locked_until)));
         if (u.must_change_password) top.appendChild(el("span", "adm-tag", "Ska välja eget lösenord"));
+        if (u.news_email || u.news_push) top.appendChild(el("span", "adm-tag", "Veckobrev" + (u.news_email && u.news_push ? " · e-post + notis" : u.news_email ? " · e-post" : " · notis")));
         who.appendChild(top);
         var secTxt = u.is_admin ? "Alla bibliotek"
           : u.type !== "local" && !u.site_perms ? "Bibliotek enligt Plex: " + (u.plex_sections && u.plex_sections.length ? secNames(u.plex_sections) : "synkas vid inloggning")
@@ -2027,6 +2028,19 @@
           } catch (err) { tc.checked = !tc.checked; tc.disabled = false; msg.className = "msg error"; msg.textContent = err.message; }
         });
         common.appendChild(tl);
+        // Veckobrevet Nytt i Plex med e-post (personen kan själv ändra det under Nytt i Plex)
+        var nl = el("label", "adm-tour");
+        nl.title = u.email ? "Veckobrevet Nytt i Plex skickas varje fredag till " + u.email : "Kontot har ingen e-postadress";
+        var nc = el("input"); nc.type = "checkbox"; nc.checked = !!u.news_email; nc.disabled = !u.email;
+        nl.appendChild(nc); nl.appendChild(document.createTextNode(" Veckobrev med e-post" + (u.email ? "" : " (ingen e-post)")));
+        nc.addEventListener("change", async function () {
+          nc.disabled = true;
+          try {
+            renderList((await api("/api/local/admin/users/" + u.id + "/news", json("POST", { email: nc.checked }))).users);
+            msg.className = "msg"; msg.textContent = u.name + (nc.checked ? " får veckobrevet Nytt i Plex med e-post." : " får inte längre veckobrevet med e-post.");
+          } catch (err) { nc.checked = !nc.checked; nc.disabled = false; msg.className = "msg error"; msg.textContent = err.message; }
+        });
+        common.appendChild(nl);
         if (common.childElementCount) li.appendChild(common);
         if (u.type === "local") {
           var acts = el("div", "adm-acts");

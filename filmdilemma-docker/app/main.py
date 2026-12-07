@@ -1200,6 +1200,24 @@ async def admin_session_delete(request):
     return ok(dict(_online(), current_sid=auth.current_sid(request)))
 
 
+@route("/api/local/admin/users/{uid:int}/news", methods=("POST",))
+async def admin_user_news(request):
+    """Admin slår på/av veckobrevet med e-post för ett konto {email: bool}. Räknas som att personen svarat på bannern."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    uid = request.path_params["uid"]
+    row = db.connect().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    if not row:
+        return err("Kontot finns inte.", 404)
+    b = await body_json(request)
+    on = bool(b.get("email"))
+    if on and not row["email"]:
+        return err("Kontot har ingen e-postadress.", 400)
+    newsletter.save(uid, email=on, prompted=True)
+    return ok({"users": accounts.list_users()})
+
+
 @route("/api/local/admin/users/{uid:int}/tour", methods=("POST",))
 async def admin_user_tour(request):
     """Admin: visa välkomstguiden för en användare vid nästa inloggning (eller inte alls). Den finns kvar i profilmenyn."""
