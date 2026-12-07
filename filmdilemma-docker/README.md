@@ -131,6 +131,27 @@ docker build -t filmdilemma-local .
 
 All data (filmer, användare, betyg, önskningar) ligger i `/mnt/user/appdata/filmdilemma/filmdilemma.db`.
 
+### Force update från sidan (bara Plex-ägaren)
+
+Under **Anslutningar → Uppdatera Filmkväll** finns knappen **Force update**. Den syns bara för Plex-serverns
+ägare. Efter klicket mejlas en 6-siffrig kod till ägarens e-post (via samma SMTP som veckobrevet), och
+uppdateringen startar först när koden är rätt ifylld. Koden gäller i 10 minuter, högst 5 försök.
+
+Filmkväll har ingen åtkomst till Docker. Uppdateringen görs av ett separat verktyg med HTTP-API, t.ex.
+Watchtower (originalet är arkiverat – använd en underhållen fork, t.ex. `nickfedor/watchtower`):
+
+1. Installera Watchtower på Unraid med Docker-socketen (`/var/run/docker.sock`) monterad och:
+   - `WATCHTOWER_HTTP_API_UPDATE=true`
+   - `WATCHTOWER_HTTP_API_TOKEN=` en lång slumpad token
+   - begränsa till Filmkväll: ange containernamnet (`filmkvall`) som argument, eller använd etiketter
+   - mappa port 8080 till en ledig port på Unraid (eller lägg båda på samma Docker-nätverk)
+2. I Filmkvälls inställningar:
+   - `UPDATE_URL` = t.ex. `http://<unraid-ip>:<port>/v1/update`
+   - `UPDATE_TOKEN` = samma token som ovan
+3. Kontrollera detaljerna mot Watchtower-forkens dokumentation – flaggornas namn kan skilja mellan forkar.
+
+Exponera aldrig Watchtowers port mot internet.
+
 ## Exponera sidan mot internet
 
 Sidan är byggd för att kunna ligga ute på internet:

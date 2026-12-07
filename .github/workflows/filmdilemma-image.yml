@@ -30,6 +30,8 @@ jobs:
         with:
           context: filmdilemma-docker
           platforms: linux/amd64
+          build-args: |
+            APP_BUILD=${{ github.sha }}
           push: true
           tags: |
             ghcr.io/bapelsinsaft75/filmdilemma:latest

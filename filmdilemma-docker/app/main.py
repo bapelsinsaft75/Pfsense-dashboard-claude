@@ -30,7 +30,7 @@ from . import pfsense
 from . import calendar_view
 from . import swipe
 from . import newsletter
-from . import mfa
+from . import mfa, selfupdate
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
@@ -520,6 +520,57 @@ def _require_admin(request):
         return None, err("Användare och Anslutningar kan bara användas hemifrån (ADMIN_NETWORKS). "
                          "Servern ser din adress som %s." % _client_ip(request), 403)
     return u, None
+
+
+@route("/api/local/admin/update", methods=("GET",))
+async def admin_update_status(request):
+    """Uppdatera Filmkväll: status (bara Plex-ägaren ser knappen)."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    return ok(selfupdate.status(u))
+
+
+@route("/api/local/admin/update/start", methods=("POST",))
+async def admin_update_start(request):
+    """Steg 1: mejla en kod till ägarens e-post."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if not selfupdate.allowed(u):
+        return err("Bara Plex-serverns ägare kan uppdatera Filmkväll.", 403)
+    if not selfupdate.configured():
+        return err("Uppdatering från sidan är inte inställd (UPDATE_URL saknas).", 400)
+    if not mailer.configured() or not u["email"]:
+        return err("E-post är inte inställd, så koden kan inte skickas.", 400)
+    if rate_limited(request, "selfupdate-start", 5, 900):
+        return err("För många försök. Vänta en stund.", 429)
+    try:
+        cid = await selfupdate.start(u)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Uppdateringskod kunde inte skickas: %s", ex)
+        return err("Koden kunde inte skickas. Kontrollera e-postinställningarna.", 502)
+    return ok({"challenge": cid, "sent_to": mfa.mask(u["email"]), "code_ttl": selfupdate.CODE_TTL // 60})
+
+
+@route("/api/local/admin/update/confirm", methods=("POST",))
+async def admin_update_confirm(request):
+    """Steg 2: rätt kod startar uppdateringen."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if not selfupdate.allowed(u) or not selfupdate.configured():
+        return err("Bara Plex-serverns ägare kan uppdatera Filmkväll.", 403)
+    if rate_limited(request, "selfupdate-confirm", 15, 900):
+        return err("För många försök. Vänta en stund.", 429)
+    b = await body_json(request)
+    b = b if isinstance(b, dict) else {}
+    why = selfupdate.verify(u, b.get("challenge"), b.get("code"))
+    if why:
+        return err(why, 400)
+    if not selfupdate.launch(u):
+        return err("En uppdatering pågår redan.", 409)
+    return ok({"status": "started", "started": selfupdate.STARTED_AT})
 
 
 @route("/api/local/admin/users", methods=("GET", "POST"))

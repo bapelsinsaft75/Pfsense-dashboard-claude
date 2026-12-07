@@ -11,6 +11,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ /srv/app/
+ARG APP_BUILD=dev
+ENV APP_BUILD=${APP_BUILD}
 COPY web/ /srv/web/
 
 VOLUME /data

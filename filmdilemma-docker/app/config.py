@@ -36,6 +36,14 @@ SMTP_PASSWORD = env("SMTP_PASSWORD")
 SMTP_FROM = env("SMTP_FROM")
 SMTP_SECURITY = (env("SMTP_SECURITY", "starttls") or "starttls").lower()
 
+# Uppdatera Filmkväll från webbsidan (bara Plex-serverns ägare, med kod till e-posten).
+# UPDATE_URL pekar på ett uppdateringsverktyg med HTTP-API, t.ex. Watchtower: http://watchtower:8080/v1/update
+# UPDATE_TOKEN är verktygets API-token (skickas som Bearer). Tom UPDATE_URL = funktionen är avstängd.
+UPDATE_URL = env("UPDATE_URL")
+UPDATE_TOKEN = env("UPDATE_TOKEN")
+UPDATE_IMAGE = env("UPDATE_IMAGE", "ghcr.io/bapelsinsaft75/filmdilemma")
+APP_BUILD = env("APP_BUILD", "dev")
+
 PFSENSE_URL = env("PFSENSE_URL").rstrip("/")
 # Nattlig kontroll av Plex-konton (lokal tid i TZ, standard Europe/Stockholm): timme 0–23
 TZ = env("TZ", "Europe/Stockholm") or "Europe/Stockholm"

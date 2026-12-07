@@ -1627,6 +1627,81 @@
   }
 
   /* Admin: inloggningskod via e-post för e-postkonton (Plex sköter sin egen) */
+  /* Uppdatera Filmkväll (bara Plex-ägaren): kod till e-posten måste anges innan uppdateringen startar */
+  function updateCard() {
+    var card = el("section", "adm-card upd-card"); card.id = "uppdatera"; card.hidden = true;
+    card.appendChild(el("h2", null, "Uppdatera Filmkväll"));
+    var info = el("p", "small"); card.appendChild(info);
+    var row = el("div", "upd-row");
+    var go = el("button", "btn primary", "Force update"); go.type = "button"; row.appendChild(go);
+    card.appendChild(row);
+    var codeBox = el("form", "upd-code"); codeBox.hidden = true; codeBox.noValidate = true;
+    var lead = el("p", "small"); codeBox.appendChild(lead);
+    var inp = el("input"); inp.type = "text"; inp.inputMode = "numeric"; inp.autocomplete = "one-time-code"; inp.maxLength = 7;
+    inp.placeholder = "123456"; inp.setAttribute("aria-label", "Kod från e-posten"); codeBox.appendChild(inp);
+    var ok = el("button", "btn primary", "Bekräfta och uppdatera"); ok.type = "submit"; codeBox.appendChild(ok);
+    var cancel = el("button", "btn ghost", "Avbryt"); cancel.type = "button"; codeBox.appendChild(cancel);
+    card.appendChild(codeBox);
+    var msg = el("p", "msg"); msg.setAttribute("role", "status"); card.appendChild(msg);
+    var challenge = null, st = null;
+    function say(t, bad) { msg.className = "msg" + (bad ? " error" : ""); msg.textContent = t || ""; }
+    function paint(d) {
+      st = d;
+      if (!d.allowed) { card.remove(); return; }
+      card.hidden = false;
+      var txt = "Hämtar senaste versionen och startar om Filmkväll – som Force update i Unraid. Du får en kod till " +
+                (d.email || "din e-post") + " som måste anges först. Version nu: " + d.build + ".";
+      if (d.last) txt += " Senast startad: " + d.last + ".";
+      info.textContent = txt;
+      go.disabled = !d.configured || !d.mail || d.running;
+      if (!d.configured) say("Inte inställt ännu: lägg till UPDATE_URL och UPDATE_TOKEN i containerns inställningar (se README).", true);
+      else if (!d.mail) say("E-post (SMTP) är inte inställt, så koden kan inte skickas.", true);
+      else if (d.running) say("En uppdatering pågår …");
+      else if (d.error) say(d.error, true);
+    }
+    go.addEventListener("click", async function () {
+      go.disabled = true; say("Skickar kod …");
+      try {
+        var d = await api("/api/local/admin/update/start", { method: "POST", body: "{}" });
+        challenge = d.challenge;
+        lead.textContent = "Skriv koden som skickades till " + d.sent_to + ". Den gäller i " + d.code_ttl + " minuter.";
+        codeBox.hidden = false; row.hidden = true; say(""); inp.value = ""; inp.focus();
+      } catch (e) { go.disabled = false; say(e.message, true); }
+    });
+    cancel.addEventListener("click", function () { codeBox.hidden = true; row.hidden = false; go.disabled = false; challenge = null; say(""); });
+    inp.addEventListener("input", function () { var v = inp.value.replace(/\D/g, "").slice(0, 6); if (v !== inp.value) inp.value = v; });
+    codeBox.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      if (inp.value.length !== 6) { say("Skriv de 6 siffrorna.", true); return; }
+      ok.disabled = true; say("Kontrollerar …");
+      try {
+        var d = await api("/api/local/admin/update/confirm", { method: "POST", body: JSON.stringify({ challenge: challenge, code: inp.value }) });
+        codeBox.hidden = true;
+        say("Uppdateringen är startad. Filmkväll startar om när den nya versionen är hämtad – sidan laddas om av sig själv.");
+        waitForRestart(d.started);
+      } catch (err) { ok.disabled = false; say(err.message, true); }
+    });
+    function waitForRestart(started) {
+      var t0 = Date.now(), seenDown = false, busy = false;
+      var iv = setInterval(async function () {
+        if (busy) return; busy = true;
+        try {
+          var d = await api("/api/local/admin/update");
+          if (d.started !== started) { clearInterval(iv); say("Klart! Laddar om …"); setTimeout(function () { location.reload(); }, 800); return; }
+          if (!d.running && !seenDown) {
+            clearInterval(iv);
+            say(d.error || "Ingen ny version hittades – Filmkväll är redan uppdaterad.", !!d.error);
+            row.hidden = false; go.disabled = false; ok.disabled = false;
+          }
+        } catch (e) { seenDown = true; say("Filmkväll startar om …"); }
+        busy = false;
+        if (Date.now() - t0 > 10 * 60 * 1000) { clearInterval(iv); say("Det tar ovanligt lång tid. Ladda om sidan om en stund.", true); }
+      }, 3000);
+    }
+    api("/api/local/admin/update").then(paint).catch(function () { card.remove(); });
+    return card;
+  }
+
   function mfaAdminCard() {
     var card = el("div", "adm-card mfa-admin");
     var fold = collapsible(card, "Tvåstegsverifiering", "mfa");
@@ -2866,6 +2941,7 @@
     head.appendChild(all);
     root.appendChild(head);
     root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr, Radarr, Sonarr, qBittorrent, TheTVDB och IMDb med inställningarna i containern."));
+    root.appendChild(updateCard());
     // Requests-sidans tema (gäller alla användare, bara admin kan byta)
     var themeCard = el("section", "adm-card rq-theme-card"); themeCard.id = "requests-tema";
     themeCard.appendChild(el("h2", null, "Önskemål – tema"));
