@@ -9,8 +9,17 @@ import time
 from . import blocklist, config, db
 
 ACCESS_TTL = 60 * 60                  # 1 timme
-REFRESH_TTL = 60 * 60 * 24 * 30       # en inloggning gäller högst 30 dagar
-IDLE_TTL = 60 * 60 * 24 * 14          # ... och upphör efter 14 dagar utan användning
+REFRESH_TTL = 60 * 60 * 24 * 30       # "Kom ihåg mig": en inloggning gäller högst 30 dagar
+IDLE_TTL = 60 * 60 * 24 * 30          # ... även om den inte används
+SHORT_TTL = 60 * 60 * 24              # utan "Kom ihåg mig": högst ett dygn
+SHORT_IDLE = 60 * 60 * 12             # ... och upphör efter 12 timmar utan användning
+
+
+def idle_for(remember):
+    return IDLE_TTL if remember is None or remember else SHORT_IDLE
+
+
+_IDLE_SQL = f"(CASE WHEN COALESCE(remember,1)=1 THEN {IDLE_TTL} ELSE {SHORT_IDLE} END)"
 TOUCH_EVERY = 300                     # uppdatera "senast använd" högst var 5:e minut
 
 
@@ -62,9 +71,9 @@ def session_alive(user_id, sid, touch=True):
         return False
     now = int(time.time())
     conn = db.connect()
-    row = conn.execute("SELECT MAX(expires) exp, MAX(last_used) last FROM refresh_tokens WHERE sid=? AND user_id=?",
-                       (sid, user_id)).fetchone()
-    if not row or not row["exp"] or row["exp"] < now or (row["last"] or 0) < now - IDLE_TTL:
+    row = conn.execute("""SELECT MAX(expires) exp, MAX(last_used) last, MIN(COALESCE(remember,1)) rem
+                          FROM refresh_tokens WHERE sid=? AND user_id=?""", (sid, user_id)).fetchone()
+    if not row or not row["exp"] or row["exp"] < now or (row["last"] or 0) < now - idle_for(row["rem"]):
         return False
     if touch and (row["last"] or 0) < now - TOUCH_EVERY:
         conn.execute("UPDATE refresh_tokens SET last_used=? WHERE sid=?", (now, sid))
@@ -72,23 +81,28 @@ def session_alive(user_id, sid, touch=True):
     return True
 
 
-def issue_tokens(user_id, request=None, sid=None):
-    """Ny inloggning (ny session) eller nya tokens för en befintlig session (samma sid)."""
+def issue_tokens(user_id, request=None, sid=None, remember=True):
+    """Ny inloggning (ny session) eller nya tokens för en befintlig session (samma sid).
+    remember: "Kom ihåg mig i 30 dagar" – annars gäller inloggningen ett dygn (12 timmar utan användning).
+    En befintlig session behåller sitt val."""
     conn = db.connect()
     now = int(time.time())
     ip, ua = _client_info(request)
     created = now
     if sid:
-        old = conn.execute("SELECT MIN(created_at) c FROM refresh_tokens WHERE sid=? AND user_id=?",
+        old = conn.execute("SELECT MIN(created_at) c, MIN(COALESCE(remember,1)) rem FROM refresh_tokens WHERE sid=? AND user_id=?",
                            (sid, user_id)).fetchone()
         created = (old["c"] if old and old["c"] else now)
+        if old and old["rem"] is not None:
+            remember = bool(old["rem"])
         conn.execute("DELETE FROM refresh_tokens WHERE sid=?", (sid,))
     else:
         sid = secrets.token_urlsafe(12)
     refresh = secrets.token_urlsafe(40)
-    conn.execute("""INSERT INTO refresh_tokens(token, user_id, expires, sid, created_at, last_used, ip, user_agent)
-                    VALUES (?,?,?,?,?,?,?,?)""", (refresh, user_id, created + REFRESH_TTL, sid, created, now, ip, ua))
-    conn.execute("DELETE FROM refresh_tokens WHERE expires < ? OR COALESCE(last_used, 0) < ?", (now, now - IDLE_TTL))
+    conn.execute("""INSERT INTO refresh_tokens(token, user_id, expires, sid, created_at, last_used, ip, user_agent, remember)
+                    VALUES (?,?,?,?,?,?,?,?,?)""", (refresh, user_id, created + (REFRESH_TTL if remember else SHORT_TTL),
+                                                   sid, created, now, ip, ua, 1 if remember else 0))
+    conn.execute(f"DELETE FROM refresh_tokens WHERE expires < ? OR COALESCE(last_used, 0) < ? - {_IDLE_SQL}", (now, now))
     conn.commit()
     return {"access_token": make_access(user_id, sid), "refresh_token": refresh, "token_type": "bearer",
             "session_id": sid}
@@ -98,7 +112,7 @@ def refresh(token, request=None):
     conn = db.connect()
     row = conn.execute("SELECT * FROM refresh_tokens WHERE token=?", (token,)).fetchone()
     now = int(time.time())
-    if not row or row["expires"] < now or (row["last_used"] or now) < now - IDLE_TTL \
+    if not row or row["expires"] < now or (row["last_used"] or now) < now - idle_for(row["remember"]) \
             or not _active_user(row["user_id"]):
         if row:
             conn.execute("DELETE FROM refresh_tokens WHERE token=?", (token,))
@@ -119,8 +133,8 @@ def revoke(token):
 def list_sessions(user_id):
     now = int(time.time())
     rows = db.connect().execute("""SELECT sid, MIN(created_at) created_at, MAX(last_used) last_used, ip, user_agent
-            FROM refresh_tokens WHERE user_id=? AND expires>=? AND COALESCE(last_used,0)>=? AND sid IS NOT NULL
-            GROUP BY sid ORDER BY last_used DESC""", (user_id, now, now - IDLE_TTL)).fetchall()
+            FROM refresh_tokens WHERE user_id=? AND expires>=? AND COALESCE(last_used,0)>=? - {_IDLE_SQL} AND sid IS NOT NULL
+            GROUP BY sid ORDER BY last_used DESC""".format(_IDLE_SQL=_IDLE_SQL), (user_id, now, now)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -167,8 +181,12 @@ def verify_session(value):
 def set_session_cookie(response, request, user_id, sid):
     # uvicorn sätter schemat från X-Forwarded-Proto bara för betrodda proxyer (TRUSTED_PROXIES)
     secure = request.url.scheme == "https"
-    response.set_cookie(SESSION_COOKIE, make_session(user_id, sid), max_age=SESSION_TTL, httponly=True,
-                        samesite="lax", secure=secure, path="/")
+    # Utan "Kom ihåg mig" blir cookien en sessionscookie (försvinner när webbläsaren stängs)
+    row = db.connect().execute("SELECT MIN(COALESCE(remember,1)) rem FROM refresh_tokens WHERE sid=?", (sid,)).fetchone() \
+        if sid else None
+    remember = not row or row["rem"] is None or bool(row["rem"])
+    response.set_cookie(SESSION_COOKIE, make_session(user_id, sid), max_age=SESSION_TTL if remember else None,
+                        httponly=True, samesite="lax", secure=secure, path="/")
 
 
 def clear_session_cookie(response):

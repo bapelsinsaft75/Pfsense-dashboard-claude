@@ -377,6 +377,24 @@ CREATE TABLE IF NOT EXISTS auto_requests (     -- önska filmen automatiskt när
     result TEXT,
     PRIMARY KEY (user_id, movie_id)
 );
+CREATE TABLE IF NOT EXISTS mfa_challenges (   -- tvåstegsverifiering: kod som mejlats vid inloggning
+    id_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    code_hash TEXT NOT NULL,
+    created_at INTEGER,
+    expires_at INTEGER,
+    tries INTEGER DEFAULT 0,
+    sends INTEGER DEFAULT 1,
+    last_sent INTEGER,
+    used INTEGER DEFAULT 0,
+    remember INTEGER DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS mfa_trusted (      -- enheter som slipper koden i 30 dagar
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created_at INTEGER,
+    expires_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS invites (          -- inbjudningslänkar för nya e-postkonton
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     token_hash TEXT UNIQUE NOT NULL,           -- sha256 av länkens nyckel (själva nyckeln sparas inte)
@@ -435,7 +453,7 @@ MIGRATIONS = [("users", "server_token2", "TEXT"), ("plex_items", "art", "TEXT"),
               ("users", "blocked", "INTEGER DEFAULT 0"), ("users", "blocked_at", "INTEGER"),
               ("users", "blocked_reason", "TEXT"), ("users", "plex_missing", "INTEGER DEFAULT 0"),
               ("users", "news_email", "INTEGER DEFAULT 0"), ("users", "news_push", "INTEGER DEFAULT 0"),
-              ("users", "news_prompted", "INTEGER DEFAULT 0")]
+              ("users", "news_prompted", "INTEGER DEFAULT 0"), ("users", "mfa_email", "INTEGER DEFAULT 0"), ("refresh_tokens", "remember", "INTEGER DEFAULT 1"), ("mfa_challenges", "remember", "INTEGER DEFAULT 1")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000

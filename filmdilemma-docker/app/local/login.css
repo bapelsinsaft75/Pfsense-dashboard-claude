@@ -70,3 +70,14 @@ body.mail-open h1{font-size:clamp(38px,5vw,64px)}
 body.mail-open .eyebrow{margin-bottom:12px}
 body.mail-open .lead{margin:16px 0 24px}
 [hidden]{display:none!important}
+
+/* Tvåstegsverifiering */
+.code-lead{margin:0 0 14px;font-size:15px;line-height:1.45;color:var(--text-2,#c9c4bb)}
+#code{font-size:26px;letter-spacing:.4em;text-align:center;font-variant-numeric:tabular-nums}
+.remember{display:flex;align-items:center;gap:8px;margin:4px 0 14px;font-size:14px;color:var(--text-2,#c9c4bb);cursor:pointer}
+.remember input{width:18px;height:18px;accent-color:#f5c400}
+.remember.keep{margin:14px 0 0}
+body.mail-open .choices[hidden]+.keep{display:none}
+.code-links{display:flex;justify-content:space-between;gap:12px;margin-top:12px}
+.linkbtn{background:none;border:0;padding:4px 0;color:#f5c400;font:inherit;font-size:14px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.linkbtn:disabled{opacity:.45;cursor:default}

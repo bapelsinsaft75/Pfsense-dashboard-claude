@@ -30,6 +30,7 @@ from . import pfsense
 from . import calendar_view
 from . import swipe
 from . import newsletter
+from . import mfa
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
@@ -377,6 +378,7 @@ async def login_email(request):
         return err("För många inloggningsförsök. Vänta några minuter.", 429)
     b = await body_json(request)
     email, pw = str(b.get("email") or "").strip()[:200], str(b.get("password") or "")[:200]
+    remember = b.get("remember", True) is not False
     if not email or not pw:
         return err("Fyll i e-post och lösenord.", 400)
     bid = blocklist.check_email(email)
@@ -405,15 +407,57 @@ async def login_email(request):
                            detail="med e-post och lösenord")
         return err("Kontot är blockerat. Kontakta administratören.", 403)
     security.clear_failures(email)
+    # Tvåstegsverifiering: en kod till kontots e-post (om inte enheten är betrodd)
+    if mfa.needed(row) and not mfa.trusted(request, row["id"]):
+        try:
+            cid = await mfa.start(row, remember)
+        except Exception as ex:  # noqa: BLE001
+            log.warning("Inloggningskod kunde inte skickas till användare %s: %s", row["id"], ex)
+            security.log_event(request, "email", False, user_id=row["id"], ident=email, reason="koden kunde inte skickas")
+            return err("Inloggningskoden kunde inte skickas just nu. Försök igen om en stund eller kontakta administratören.", 503)
+        security.log_event(request, "email", True, user_id=row["id"], ident=email, reason="lösenord ok – kod skickad")
+        return ok({"status": "mfa", "challenge": cid, "sent_to": mfa.mask(row["email"]), "code_ttl": mfa.CODE_TTL // 60,
+                   "trust_days": mfa.TRUST_DAYS})
+    return _finish_email_login(request, row, email, remember=remember)
+
+
+def _finish_email_login(request, row, email, trust_token=None, remember=True):
     security.log_event(request, "email", True, user_id=row["id"], ident=email)
     conn = db.connect()
     conn.execute("UPDATE users SET last_login=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
     conn.commit()
-    tokens = auth.issue_tokens(row["id"], request)
+    tokens = auth.issue_tokens(row["id"], request, remember=remember)
     resp = ok({"status": "ok", **tokens, "user": auth.user_json(row),
                "must_change_password": bool(row["must_change_password"])})
     auth.set_session_cookie(resp, request, row["id"], tokens["session_id"])
+    if trust_token:
+        resp.set_cookie(mfa.TRUST_COOKIE, trust_token, max_age=mfa.TRUST_DAYS * 86400, httponly=True, samesite="lax",
+                        secure=request.url.scheme == "https", path="/api/local/login/")
     return resp
+
+
+@route("/api/local/login/email/code", methods=("POST",))
+async def login_email_code(request):
+    """Steg två: {challenge, code, remember} – rätt kod ger inloggningen. {challenge, resend: true} skickar en ny kod."""
+    if rate_limited(request, "email-code", 20, 300):
+        return err("För många försök. Vänta några minuter.", 429)
+    b = await body_json(request)
+    cid = str(b.get("challenge") or "")[:100]
+    if b.get("resend"):
+        try:
+            good, why = await mfa.resend(cid)
+        except Exception as ex:  # noqa: BLE001
+            log.warning("Ny inloggningskod kunde inte skickas: %s", ex)
+            return err("Koden kunde inte skickas just nu. Försök igen om en stund.", 503)
+        return ok({"sent": True}) if good else err(why, 400)
+    uid_, why, remember = mfa.verify(cid, b.get("code"))
+    if not uid_:
+        return err(why, 401)
+    row = db.connect().execute("SELECT * FROM users WHERE id=?", (uid_,)).fetchone()
+    if not row or row["disabled"] or row["blocked"]:
+        return err("Kontot är blockerat. Kontakta administratören.", 403)
+    return _finish_email_login(request, row, row["email"], mfa.trust(row["id"]) if remember else None,
+                               remember=remember)
 
 
 def _admin_nets():
@@ -1026,9 +1070,48 @@ async def account_get(request):
             "device": security.device(x["user_agent"]), "reason": x["reason"]}
            for x in security.events(10, user_id=u["id"])]
     return ok({"user": auth.user_json(u), "can_change_password": accounts.is_local(u),
+               "mfa": {"mode": mfa.mode(), "on": mfa.user_enabled(u), "mail": mailer.configured(), "email": u["email"],
+                       "local": accounts.is_local(u)} if accounts.is_local(u) else None,
                "min_password": security.MIN_PASSWORD,
                "admin_access": _admin_access(request) if u["is_admin"] else None,
                "sessions": [_session_json(r, cur) for r in auth.list_sessions(u["id"])], "events": evs})
+
+
+@route("/api/local/account/mfa", methods=("PUT",))
+async def account_mfa(request):
+    """Slå på/av kod via e-post vid inloggning (e-postkonton, när administratören låter var och en välja)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    if not accounts.is_local(u):
+        return err("Plex-konton ställer in tvåstegsverifiering hos Plex.", 400)
+    b = await body_json(request)
+    on = bool(b.get("on"))
+    m = mfa.mode()
+    if m != "optional":
+        return err("Administratören har " + ("gjort koden obligatorisk." if m == "required" else "stängt av inloggningskoder."), 400)
+    if on and not mailer.configured():
+        return err("E-post är inte inställt på servern än.", 400)
+    mfa.set_user(u["id"], on)
+    security.log_event(request, "email", True, user_id=u["id"], ident=u["email"],
+                       reason="slog på inloggningskod" if on else "stängde av inloggningskod")
+    row = db.connect().execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()
+    return ok({"mfa": {"mode": m, "on": mfa.user_enabled(row), "mail": mailer.configured(), "email": row["email"], "local": True}})
+
+
+@route("/api/local/admin/mfa", methods=("GET", "PUT"))
+async def admin_mfa(request):
+    """Läge för inloggningskod för e-postkonton: off / optional / required."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if request.method == "PUT":
+        b = await body_json(request)
+        try:
+            mfa.set_mode(str(b.get("mode") or ""))
+        except ValueError:
+            return err("Okänt läge.", 400)
+    return ok({"mode": mfa.mode(), "mail": mailer.configured(), **mfa.stats()})
 
 
 @route("/api/local/account/password", methods=("POST",))
@@ -1043,8 +1126,9 @@ async def account_password(request):
         await asyncio.to_thread(accounts.change_own_password, u, str(b.get("current") or ""), str(b.get("new") or ""))
     except accounts.AccountError as ex:
         return err(str(ex), 400)
-    # Logga ut alla andra enheter; den här fortsätter vara inloggad
+    # Logga ut alla andra enheter; den här fortsätter vara inloggad. Betrodda enheter får ange koden igen.
     auth.revoke_all(u["id"], keep_sid=auth.current_sid(request))
+    mfa.forget(u["id"])
     security.log_event(request, "email", True, user_id=u["id"], ident=u["email"], reason="bytte lösenord")
     return ok({"ok": True})
 
@@ -1153,8 +1237,9 @@ def _online():
     rows = conn.execute("""SELECT r.sid, r.user_id, MIN(r.created_at) created_at, MAX(r.last_used) last_used, r.ip, r.user_agent,
                u.username, u.email, u.auth, u.is_admin
         FROM refresh_tokens r JOIN users u ON u.id=r.user_id
-        WHERE r.expires>=? AND COALESCE(r.last_used,0)>=? AND r.sid IS NOT NULL
-        GROUP BY r.sid""", (now, now - auth.IDLE_TTL)).fetchall()
+        WHERE r.expires>=? AND COALESCE(r.last_used,0)>=? - (CASE WHEN COALESCE(r.remember,1)=1 THEN ? ELSE ? END)
+          AND r.sid IS NOT NULL
+        GROUP BY r.sid""", (now, now, auth.IDLE_TTL, auth.SHORT_IDLE)).fetchall()
     playing = {}
     for p in player.now_playing():
         playing.setdefault(p["user_id"], []).append(p)
@@ -1241,6 +1326,7 @@ async def admin_user_logout(request):
         return e
     uid = request.path_params["uid"]
     auth.revoke_all(uid, keep_sid=auth.current_sid(request) if uid == u["id"] else None)
+    mfa.forget(uid)
     return ok({"users": accounts.list_users()})
 
 
@@ -1577,7 +1663,7 @@ async def plex_pin_check(request):
                            detail="via Plex")
         return err("Ditt konto är blockerat på Filmkväll. Kontakta administratören.", 403)
     asyncio.create_task(_safe(plex.sync_watched(user_id)))
-    tokens = auth.issue_tokens(user_id, request)
+    tokens = auth.issue_tokens(user_id, request, remember=request.query_params.get("remember") != "0")
     user = db.connect().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     security.log_event(request, "plex", True, user_id=user_id, ident=user["username"])
     resp = ok({"status": "ok", **tokens, "user": auth.user_json(user)})
@@ -4084,7 +4170,7 @@ async def lifespan(app):
 
 # ------------------------------------------------------------------ spärr: inloggning krävs
 
-PUBLIC_EXACT = {"/healthz", "/plex-login", "/api/local/plex/pin", "/api/local/session", "/api/local/login-art", "/api/local/login/email", "/api/v1/auth/refresh",
+PUBLIC_EXACT = {"/healthz", "/plex-login", "/api/local/plex/pin", "/api/local/session", "/api/local/login-art", "/api/local/login/email", "/api/local/login/email/code", "/api/v1/auth/refresh",
                 "/api/v1/auth/logout", "/__fd/pass", "/api/v1/pass-trade", "/favicon.svg", "/favicon.ico",
                 "/manifest.json", "/robots.txt", "/apple-touch-icon.png", "/sw.js"}
 PUBLIC_PREFIX = ("/api/local/plex/pin/", "/inbjudan/", "/api/local/invite/", "/local/", "/static/", "/v/", "/fonts/", "/icon-")

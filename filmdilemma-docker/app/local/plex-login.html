@@ -33,6 +33,7 @@
     <button id="go" class="btn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 2h6.2l7.8 10-7.8 10H5l7.8-10z"/></svg>Logga in via Plex</button>
     <button id="mail" class="btn btn-ghost" type="button" aria-expanded="false" aria-controls="mail-panel"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>Logga in med e-post</button>
   </div>
+  <label class="remember keep" id="keep-wrap" title="Du hålls inloggad på den här enheten i 30 dagar och slipper ange tvåstegskoden här under den tiden. Använd inte på delade datorer."><input id="keep" type="checkbox" checked> <span>Kom ihåg mig i 30 dagar</span></label>
   <form id="mail-panel" class="panel" hidden novalidate>
     <h2>Logga in med e-post</h2>
     <p>För konton som administratören har skapat.</p>
@@ -40,6 +41,13 @@
     <label class="field"><span>Lösenord</span><input id="password" type="password" name="password" autocomplete="current-password" required></label>
     <button id="mail-go" class="btn wide" type="submit">Logga in</button>
     <p id="mail-msg" class="msg" role="status" aria-live="polite"></p>
+  </form>
+  <form id="code-panel" class="panel" hidden novalidate>
+    <p class="code-lead" id="code-lead">Vi har skickat en kod till din e-post.</p>
+    <label class="field"><span>Kod (6 siffror)</span><input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="7" placeholder="123456" required></label>
+    <button id="code-go" class="btn wide" type="submit">Logga in</button>
+    <div class="code-links"><button id="code-resend" class="linkbtn" type="button">Skicka en ny kod</button><button id="code-back" class="linkbtn" type="button">Tillbaka</button></div>
+    <p id="code-msg" class="msg" role="status" aria-live="polite"></p>
   </form>
   <form id="pw-panel" class="panel" hidden novalidate>
     <h2>Välj ett eget lösenord</h2>
@@ -106,6 +114,11 @@
     msg.className = "msg" + (isError ? " error" : "");
   }
 
+  var keepBox = document.getElementById("keep");
+  try { if (localStorage.getItem("fd-keep") === "0") keepBox.checked = false; } catch (e) {}
+  keepBox.addEventListener("change", function () { try { localStorage.setItem("fd-keep", keepBox.checked ? "1" : "0"); } catch (e) {} });
+  function keep() { return keepBox.checked; }
+
   async function poll(pinId) {
     if (polling) return;
     polling = true;
@@ -114,7 +127,7 @@
       await new Promise(function (r) { setTimeout(r, 1500); });
       var r, d;
       try {
-        r = await fetch("/api/local/plex/pin/" + pinId);
+        r = await fetch("/api/local/plex/pin/" + pinId + (keep() ? "" : "?remember=0"));
         d = await r.json();
       } catch (e) { continue; }
       if (!r.ok) {
@@ -155,7 +168,7 @@
       show((d && d.detail) || "Kunde inte starta Plex-inloggningen.", true);
       return;
     }
-    try { sessionStorage.setItem("fd-plex-pin", JSON.stringify({ id: d.id, next: next })); } catch (e) {}
+    try { sessionStorage.setItem("fd-plex-pin", JSON.stringify({ id: d.id, next: next, keep: keep() })); } catch (e) {}
     if (popup && !popup.closed) {
       popup.location.href = d.auth_url;
       show("Logga in i Plex-fönstret som öppnades …");
@@ -199,7 +212,7 @@
     var r, d;
     try {
       r = await fetch("/api/local/login/email", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.value.trim(), password: pw.value }) });
+        body: JSON.stringify({ email: email.value.trim(), password: pw.value, remember: keep() }) });
       d = await r.json().catch(function () { return null; });
     } catch (err) { r = { ok: false }; }
     if (!r.ok || !d) {
@@ -209,11 +222,69 @@
       showMail((d && d.detail) || "Det gick inte att logga in. Försök igen.", true);
       return;
     }
+    if (d.status === "mfa") { go.disabled = false; showMail(""); showCode(d); return; }
+    loggedIn(d, pw.value);
+  });
+
+  function loggedIn(d, currentPw) {
     store(d);
     try { sessionStorage.removeItem("fd-login-mail"); } catch (e2) {}
-    if (d.must_change_password) { showChange(pw.value); return; }
+    if (d.must_change_password) { showChange(currentPw); return; }
     showMail("Inloggad som " + d.user.username + ". Skickar dig vidare …");
     location.replace(next);
+  }
+
+  // Tvåstegsverifiering: kod som mejlats till kontots e-post
+  var codePanel = document.getElementById("code-panel"), codeIn = document.getElementById("code");
+  var codeMsg = document.getElementById("code-msg"), challenge = null, knownPw = "";
+  function sayCode(t, bad) { codeMsg.textContent = t; codeMsg.className = "msg" + (bad ? " error" : ""); }
+  function showCode(d) {
+    challenge = d.challenge; knownPw = pw.value;
+    document.getElementById("code-lead").textContent = "Vi har skickat en inloggningskod till " + d.sent_to + ". Den gäller i " + d.code_ttl + " minuter.";
+    document.querySelector(".choices").hidden = true;
+    panel.hidden = true; fine.hidden = true; codePanel.hidden = false;
+    document.body.classList.add("mail-open");
+    codeIn.value = ""; sayCode(""); codeIn.focus();
+  }
+  codeIn.addEventListener("input", function () {
+    var v = codeIn.value.replace(/\D/g, "").slice(0, 6);
+    if (v !== codeIn.value) codeIn.value = v;
+    if (v.length === 6) codePanel.requestSubmit ? codePanel.requestSubmit() : document.getElementById("code-go").click();
+  });
+  var codeBusy = false;
+  codePanel.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    if (codeBusy) return;
+    var v = codeIn.value.replace(/\D/g, "");
+    if (v.length !== 6) { sayCode("Skriv de 6 siffrorna i koden.", true); return; }
+    codeBusy = true; var go = document.getElementById("code-go"); go.disabled = true; sayCode("Kontrollerar …");
+    var r, d;
+    try {
+      r = await fetch("/api/local/login/email/code", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge: challenge, code: v }) });
+      d = await r.json().catch(function () { return null; });
+    } catch (err) { r = { ok: false }; }
+    codeBusy = false; go.disabled = false;
+    if (!r.ok || !d) { codeIn.value = ""; codeIn.focus(); sayCode((d && d.detail) || "Det gick inte att logga in. Försök igen.", true); return; }
+    codePanel.hidden = true;
+    loggedIn(d, knownPw);
+  });
+  document.getElementById("code-resend").addEventListener("click", async function () {
+    var b = this; b.disabled = true; sayCode("Skickar en ny kod …");
+    var r, d;
+    try {
+      r = await fetch("/api/local/login/email/code", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge: challenge, resend: true }) });
+      d = await r.json().catch(function () { return null; });
+    } catch (err) { r = { ok: false }; }
+    sayCode(r.ok ? "En ny kod är skickad." : ((d && d.detail) || "Kunde inte skicka en ny kod."), !r.ok);
+    setTimeout(function () { b.disabled = false; }, 30000);
+    codeIn.focus();
+  });
+  document.getElementById("code-back").addEventListener("click", function () {
+    codePanel.hidden = true; challenge = null;
+    document.querySelector(".choices").hidden = false;
+    openMail(true); pw.value = ""; pw.focus();
   });
 
   // Tillfälligt lösenord: välj ett eget innan något annat
@@ -290,6 +361,7 @@
     try {
       var saved = JSON.parse(sessionStorage.getItem("fd-plex-pin") || "null");
       if (saved && saved.next) next = saved.next;
+      if (saved && saved.keep === false) keepBox.checked = false;
     } catch (e) {}
     btn.disabled = true;
     show("Kontrollerar inloggningen …");

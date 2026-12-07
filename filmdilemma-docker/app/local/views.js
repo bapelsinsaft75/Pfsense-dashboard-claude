@@ -1385,6 +1385,38 @@
   }
 
   /* ---------- Konto och säkerhet (alla) ---------- */
+  function mfaCard(m) {
+    var card = el("div", "adm-card mfa-card");
+    card.appendChild(el("h2", null, "Tvåstegsverifiering"));
+    card.appendChild(el("p", "small", "När den är på får du en 6-siffrig kod till " + (m.email || "din e-post") +
+      " varje gång du loggar in med lösenord. Du kan välja att en enhet ska kommas ihåg i 30 dagar."));
+    var row = el("label", "nw-opt");
+    var cb = el("input"); cb.type = "checkbox";
+    var txt = el("span", "nw-opt-txt"); var b = el("b"); var sm = el("small");
+    txt.appendChild(b); txt.appendChild(sm);
+    row.appendChild(cb); row.appendChild(txt); card.appendChild(row);
+    var msg = el("p", "msg"); msg.setAttribute("role", "status"); card.appendChild(msg);
+    function paint() {
+      cb.checked = !!m.on;
+      cb.disabled = m.mode !== "optional" || (!m.mail && !m.on);
+      b.textContent = "Kod via e-post vid inloggning" + (m.on ? " – på" : " – av");
+      sm.textContent = m.mode === "required" ? (m.mail ? "Administratören har gjort koden obligatorisk för alla e-postkonton."
+                                                        : "Obligatorisk, men e-post är inte inställt på servern än – koden skickas när det är klart.")
+        : m.mode === "off" ? "Administratören har stängt av inloggningskoder."
+        : !m.mail ? "E-post är inte inställt på servern än." : "Rekommenderas – skyddar kontot även om någon får tag på lösenordet.";
+    }
+    paint();
+    cb.addEventListener("change", async function () {
+      cb.disabled = true; msg.className = "msg"; msg.textContent = "Sparar …";
+      try {
+        var r = await api("/api/local/account/mfa", { method: "PUT", body: JSON.stringify({ on: cb.checked }) });
+        m = r.mfa; paint();
+        msg.textContent = m.on ? "På. Nästa gång du loggar in får du en kod med e-post." : "Av. Du loggar in med bara lösenord.";
+      } catch (e) { msg.className = "msg error"; msg.textContent = e.message; paint(); }
+    });
+    return card;
+  }
+
   async function accountView(root) {
     root.classList.add("fd-narrow");
     document.title = "Konto och säkerhet | Filmkväll";
@@ -1392,6 +1424,15 @@
     var data = await api("/api/local/account");
     root.appendChild(el("p", "lead", (data.user.auth_provider === "local" ? "E-postkonto: " : "Plex-konto: ") +
       data.user.username + (data.user.email ? " · " + data.user.email : "")));
+
+    // Tvåstegsverifiering (bara e-postkonton – Plex-konton ställer in det hos Plex)
+    if (data.mfa) root.appendChild(mfaCard(data.mfa));
+    else if (data.user.auth_provider !== "local") {
+      var pc = el("div", "adm-card");
+      pc.appendChild(el("h2", null, "Tvåstegsverifiering"));
+      pc.appendChild(el("p", "small", "Du loggar in med Plex. Tvåstegsverifiering slår du på i ditt Plex-konto (plex.tv → Konto → Säkerhet) – den gäller då även här."));
+      root.appendChild(pc);
+    }
 
     if (data.can_change_password) {
       var form = el("form", "adm-card");
@@ -1583,6 +1624,39 @@
     });
     paint();
     return { setSub: function (t) { var x = b.querySelector(".adm-fold-sub"); if (!x) { x = el("span", "adm-fold-sub"); b.insertBefore(x, b.lastChild); } x.textContent = t || ""; } };
+  }
+
+  /* Admin: inloggningskod via e-post för e-postkonton (Plex sköter sin egen) */
+  function mfaAdminCard() {
+    var card = el("div", "adm-card mfa-admin");
+    var fold = collapsible(card, "Tvåstegsverifiering", "mfa");
+    card.appendChild(el("p", "small", "Gäller e-postkonton: efter lösenordet skickas en 6-siffrig kod till kontots e-post. Plex-konton använder Plex egen tvåstegsverifiering."));
+    var opts = el("div", "inv-how");
+    var radios = {};
+    [["off", "Av", "Bara lösenord."], ["optional", "Valfritt", "Var och en slår på det under Konto och säkerhet."],
+     ["required", "Krävs för alla e-postkonton", "Alla e-postkonton måste ange koden (en enhet kan kommas ihåg i 30 dagar)."]].forEach(function (o) {
+      var l = el("label", "inv-opt"); var r = el("input"); r.type = "radio"; r.name = "mfa-mode"; r.value = o[0];
+      l.appendChild(r); var t = el("span"); t.appendChild(el("b", null, o[1])); t.appendChild(el("small", null, o[2])); l.appendChild(t);
+      opts.appendChild(l); radios[o[0]] = r;
+      r.addEventListener("change", function () { save(o[0]); });
+    });
+    card.appendChild(opts);
+    var warn = el("p", "msg error"); warn.hidden = true; card.appendChild(warn);
+    var msg = el("p", "msg"); msg.setAttribute("role", "status"); card.appendChild(msg);
+    function paint(d) {
+      if (radios[d.mode]) radios[d.mode].checked = true;
+      var lab = { off: "av", optional: "valfritt · " + d.on + " av " + d.local + " på", required: "krävs" }[d.mode];
+      fold.setSub(lab);
+      warn.hidden = d.mail || d.mode === "off";
+      warn.textContent = "E-post (SMTP) är inte inställt under Anslutningar – tills det är klart loggar alla in med bara lösenord.";
+    }
+    async function save(mode) {
+      msg.className = "msg"; msg.textContent = "Sparar …";
+      try { var d = await api("/api/local/admin/mfa", { method: "PUT", body: JSON.stringify({ mode: mode }) }); paint(d); msg.textContent = "Sparat."; }
+      catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
+    }
+    api("/api/local/admin/mfa").then(paint).catch(function () { card.remove(); });
+    return card;
   }
 
   function inviteCard(data, sectionPicker, requestPicker, opt) {
@@ -1890,6 +1964,7 @@
     });
 
     // Inbjudningslänkar: mottagaren väljer själv namn och lösenord
+    pK.appendChild(mfaAdminCard());
     pK.appendChild(inviteCard(data, sectionPicker, requestPicker, {
       genPassword: genPassword,
       onCreated: function (users, email) {
