@@ -1563,10 +1563,33 @@
   }
 
   /* ---------- Användare (bara administratören) ---------- */
+  /* Fällbart kort: rubriken öppnar/stänger, valet sparas i webbläsaren. Stängt från början. */
+  function collapsible(card, title, key, sub) {
+    var h = el("h2", "adm-fold-h");
+    var b = el("button", "adm-fold"); b.type = "button";
+    b.appendChild(el("span", "adm-fold-t", title));
+    if (sub) b.appendChild(el("span", "adm-fold-sub", sub));
+    b.appendChild(el("span", "adm-fold-ic", "›"));
+    h.appendChild(b);
+    card.appendChild(h);
+    card.classList.add("adm-foldable");
+    var open = false;
+    try { open = localStorage.getItem("fd-fold-" + key) === "1"; } catch (e) {}
+    function paint() { card.classList.toggle("is-collapsed", !open); b.setAttribute("aria-expanded", open ? "true" : "false"); }
+    b.addEventListener("click", function () {
+      open = !open; paint();
+      try { localStorage.setItem("fd-fold-" + key, open ? "1" : "0"); } catch (e) {}
+      if (open) { var f = card.querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio])"); if (f) f.focus({ preventScroll: true }); }
+    });
+    paint();
+    return { setSub: function (t) { var x = b.querySelector(".adm-fold-sub"); if (!x) { x = el("span", "adm-fold-sub"); b.insertBefore(x, b.lastChild); } x.textContent = t || ""; } };
+  }
+
   function inviteCard(data, sectionPicker, requestPicker) {
     function json(method, body) { return { method: method, body: body ? JSON.stringify(body) : undefined }; }
     var card = el("form", "adm-card inv-card");
-    card.appendChild(el("h2", null, "Bjud in"));
+    var fold = collapsible(card, "Bjud in", "invite");
+    card._fold = fold;
     card.appendChild(el("p", "small", "Skapa en länk där personen själv väljer namn och lösenord. Länken går att använda en gång."));
     var grid = el("div", "adm-grid");
     function fld(label, type, ph) {
@@ -1610,6 +1633,8 @@
     var ST = { active: ["Aktiv", "is-mail"], used: ["Använd", "is-plex"], expired: ["Utgången", "is-off"], revoked: ["Återkallad", "is-off"] };
     function renderList(items) {
       ul.innerHTML = ""; listH.hidden = !items.length;
+      var act = items.filter(function (i) { return i.status === "active"; }).length;
+      fold.setSub(act ? act + (act === 1 ? " aktiv inbjudan" : " aktiva inbjudningar") : "");
       items.forEach(function (i) {
         var li = el("li", "inv-item");
         var t = el("div", "inv-txt");
@@ -1826,7 +1851,7 @@
 
     // Nytt konto
     var form = el("form", "adm-card");
-    form.appendChild(el("h2", null, "Nytt konto"));
+    collapsible(form, "Nytt konto", "newacct");
     var grid = el("div", "adm-grid");
     function field(label, type, auto) {
       var l = el("label", "adm-field"); l.appendChild(el("span", null, label));

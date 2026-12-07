@@ -815,3 +815,17 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
   .calm-hint{margin-left:0;width:100%}.calm-day{padding:12px}
   .calm-day .cal-ev{flex-wrap:wrap}.calm-day .cal-txt{flex-basis:calc(100% - 60px)}.calm-day .cal-ev .cal-auto,.calm-day .cal-ev .cal-watch{margin-left:58px}
 }
+
+/* Fällbara adminkort (Bjud in, Nytt konto) */
+.adm-fold-h{margin:0}
+.adm-fold{display:flex;align-items:center;gap:10px;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.adm-fold-t{font-size:inherit;font-weight:inherit}
+.adm-fold-sub{font:500 14px "Source Sans 3",system-ui,sans-serif;color:var(--text-2,#b9b5ad)}
+.adm-fold-ic{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;border:1px solid var(--hairline-2,#3e3e48);font-size:20px;line-height:1;transform:rotate(90deg);transition:transform .15s}
+.adm-foldable.is-collapsed .adm-fold-ic{transform:rotate(0)}
+.adm-fold:hover .adm-fold-ic{border-color:var(--accent,#f5c400)}
+.adm-foldable.is-collapsed > :not(.adm-fold-h){display:none !important}
+.adm-foldable.is-collapsed{padding-top:16px;padding-bottom:16px}
+.adm-card .adm-fold-h{margin:0}
+.adm-card.adm-foldable:not(.is-collapsed) .adm-fold-h{margin-bottom:14px}
+.adm-card.adm-foldable.is-collapsed{gap:0}
