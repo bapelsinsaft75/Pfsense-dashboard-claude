@@ -47,7 +47,9 @@ def save(user_id, email=None, push=None, prompted=None):
 def _lid(tmdb_id, tv):
     if not tmdb_id:
         return None
-    return int(tmdb_id) + (db.TV_OFFSET if tv else 0)
+    tmdb_id = int(tmdb_id)
+    # plex_items sparar serier redan som lokalt id (TV_OFFSET + TMDB-id)
+    return tmdb_id + db.TV_OFFSET if tv and tmdb_id < db.TV_OFFSET else tmdb_id
 
 
 async def _episodes(keys):
@@ -81,9 +83,9 @@ async def digest(u, days=DAYS):
     rows = conn.execute(f"""SELECT p.type, p.title, p.year, p.tmdb_id, p.added_at, p.rating_key,
                                    m.poster_path, m.overview, m.vote_average
                             FROM plex_items p
-                            LEFT JOIN movies m ON m.id = CASE WHEN p.type='show' THEN p.tmdb_id + ? ELSE p.tmdb_id END
+                            LEFT JOIN movies m ON m.id = CASE WHEN p.type='show' AND p.tmdb_id < ? THEN p.tmdb_id + ? ELSE p.tmdb_id END
                             WHERE p.section_key IN ({q}) AND p.added_at >= ?
-                            ORDER BY p.added_at DESC""", [db.TV_OFFSET, *keys, since]).fetchall()
+                            ORDER BY p.added_at DESC""", [db.TV_OFFSET, db.TV_OFFSET, *keys, since]).fetchall()
     for r in rows:
         tv = r["type"] == "show"
         k = ("tv" if tv else "m", r["tmdb_id"] or r["title"].lower())
