@@ -1508,7 +1508,14 @@
     var search = document.querySelector('main input[placeholder^="Search titles"], main input[placeholder^="Sök titlar"]');
     var box = search && (search.closest("form") || search.parentElement);
     if (!box || !box.parentElement) return;
-    if (old && old.nextElementSibling === box) {
+    // Mobil: sökfältet delar rad (flex) med filterknappen – lägg Alla/Filmer/Serier på egen rad ovanför,
+    // så att sökfältet får hela bredden
+    var host = box, hp = box.parentElement;
+    if (hp && hp.tagName !== "MAIN" && hp.children.length > 1) {
+      var hcs = getComputedStyle(hp);
+      if (hcs.display.indexOf("flex") >= 0 && !/column/.test(hcs.flexDirection)) host = hp;
+    }
+    if (old && old.nextElementSibling === host) {
       old.querySelectorAll("button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-m") === mediaParam()); });
       return;
     }
@@ -1525,8 +1532,18 @@
       });
       row.appendChild(b);
     });
-    box.parentElement.insertBefore(row, box);
+    host.parentElement.insertBefore(row, host);
   }
+
+  // Göm Topp 10 medan man söker, så att träffarna hamnar högre upp
+  document.addEventListener("input", function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== "INPUT" || !t.closest("main")) return;
+    var ph = t.getAttribute("placeholder") || "";
+    if (!/^(Search titles|Sök titlar)/.test(ph)) return;
+    document.body.classList.toggle("fd-searching", !!t.value.trim());
+  }, true);
+  window.addEventListener("popstate", function () { document.body.classList.remove("fd-searching"); });
 
   /* Movies & TV: "Topp 10" överst – filmer eller serier (växla), standard efter valt urval */
   var top10Cache = {};

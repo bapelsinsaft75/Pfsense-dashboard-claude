@@ -515,3 +515,10 @@ header button.fd-has-msg::after{content:"";position:absolute;top:6px;left:34px;w
   .movies-filter-sidebar{height:100vh;height:100dvh!important;max-height:100dvh}
   .movies-filter-mobile-footer{padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))!important}
 }
+
+/* Mobil: Alla/Filmer/Serier på egen rad över sökfältet */
+@media (max-width:767px){
+  .fd-media-chips{margin:0 0 10px}
+  .fd-media-chips button{flex:1 1 0;padding:0 8px;min-height:40px}
+}
+body.fd-searching #fd-top10{display:none}
