@@ -1206,7 +1206,7 @@
           scopeNav.appendChild(t);
         });
         lead.textContent = data.scope === "all" ? "Alla användares önskningar steg för steg." : "Dina önskningar steg för steg.";
-        var th = el("a", "rq-theme-link", "Tema " + data.theme + " · ändra"); th.href = "/anslutningar#requests-tema";
+        var th = el("a", "rq-theme-link", "Tema " + data.theme + " · ändra"); th.href = "/teman#requests-tema";
         lead.appendChild(document.createTextNode(" ")); lead.appendChild(th);
       }
       render();
@@ -2901,10 +2901,10 @@
     root.classList.add("fd-narrow");
     document.title = "Teman | Filmkväll";
     var head = el("div", "req-head"); head.appendChild(el("h1", null, "Teman")); root.appendChild(head);
-    root.appendChild(el("p", "lead", "Bestäm hur menyn ser ut i mobilen för alla användare. På datorn ändras ingenting."));
+    root.appendChild(el("p", "lead", "Bestäm hur mobilmenyn och sidan Önskemål ser ut för alla användare."));
     var card = el("section", "adm-card rq-theme-card");
-    card.appendChild(el("h2", null, "Mobilmenyn"));
-    card.appendChild(el("p", "small", "Menyraden längst ner är alltid Home · Movies · Shows · Lists, och profilmenyn (din bild uppe till höger) har resten. Temat avgör var Vad ska jag se?, Önskemål, Plex och Randomizer ligger."));
+    var mobFold = collapsible(card, "Mobilmenyn", "mobtheme");
+    card.appendChild(el("p", "small", "Gäller bara i mobilen. Menyraden längst ner är alltid Hem · Movies & TV · För dig · Listor, och profilmenyn (din bild uppe till höger) har resten. Temat avgör var Vad ska jag se?, Önskemål, Plex och Randomizer ligger."));
     var OPTS = [["A", "Snabbval under sidhuvudet", "En rad knappar direkt under sidhuvudet: Vad ska jag se? · Önskemål · Plex · Randomizer. Alltid ett tryck bort. (Standard)"],
                 ["B", "Snabbval i profilmenyn", "Sidan hålls ren. Önskemål, Plex och Random film/serie/lista ligger som stora knappar överst i profilmenyn."]];
     var grid = el("div", "rq-theme-grid"), msg = el("p", "msg"); msg.setAttribute("role", "status");
@@ -2918,33 +2918,16 @@
         try {
           var d = await api("/api/local/admin/settings/mobile-theme", { method: "PUT", body: JSON.stringify({ theme: r.value }) });
           if (window.fdSetMobileTheme) window.fdSetMobileTheme(d.theme);
-          msg.textContent = "Tema " + d.theme + " gäller nu i mobilen för alla (de ser det nästa gång sidan laddas).";
+          msg.textContent = "Tema " + d.theme + " gäller nu i mobilen för alla (de ser det nästa gång sidan laddas)."; mobFold.setSub("tema " + d.theme);
         } catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
       });
       return r;
     });
     card.appendChild(grid); card.appendChild(msg);
-    var note = el("p", "small"); note.appendChild(document.createTextNode("Temat för sidan Önskemål väljs separat under "));
-    var a = el("a", null, "Anslutningar"); a.href = "/anslutningar#requests-tema"; note.appendChild(a);
-    note.appendChild(document.createTextNode(".")); card.appendChild(note);
     root.appendChild(card);
-    var d = await api("/api/local/admin/settings/mobile-theme");
-    radios.forEach(function (r) { r.checked = r.value === d.theme; });
-  }
-
-  async function connectionsView(root) {
-    root.classList.add("fd-narrow");
-    document.title = "Anslutningar | Filmkväll";
-    var head = el("div", "req-head");
-    head.appendChild(el("h1", null, "Anslutningar"));
-    var all = el("button", "btn small-btn", "Testa alla"); all.type = "button";
-    head.appendChild(all);
-    root.appendChild(head);
-    root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr, Radarr, Sonarr, qBittorrent, TheTVDB och IMDb med inställningarna i containern."));
-    root.appendChild(updateCard());
     // Requests-sidans tema (gäller alla användare, bara admin kan byta)
     var themeCard = el("section", "adm-card rq-theme-card"); themeCard.id = "requests-tema";
-    themeCard.appendChild(el("h2", null, "Önskemål – tema"));
+    var rqFold = collapsible(themeCard, "Önskemål – tema", "rqtheme");
     themeCard.appendChild(el("p", "small", "Hur sidan Önskemål ser ut för alla användare. Bara administratörer kan byta."));
     var THEMES = [["A", "Stegrad", "Sex steg i en rad med tiden under varje. Klick på ett steg visar detaljerna."],
                   ["B", "Tidslinje", "Alla händelser uppifrån och ner, även omförsök. Lätt att läsa på mobil."],
@@ -2959,7 +2942,7 @@
       r.addEventListener("change", async function () {
         tMsg.className = "msg"; tMsg.textContent = "Sparar …";
         try { var d = await api("/api/local/admin/settings/requests-theme", { method: "PUT", body: JSON.stringify({ theme: r.value }) });
-          tMsg.textContent = "Tema " + d.theme + " gäller nu på Önskemål för alla."; }
+          tMsg.textContent = "Tema " + d.theme + " gäller nu på Önskemål för alla."; rqFold.setSub("tema " + d.theme); }
         catch (e) { tMsg.className = "msg error"; tMsg.textContent = e.message; }
       });
       return r;
@@ -2968,8 +2951,27 @@
     root.appendChild(themeCard);
     api("/api/local/admin/settings/requests-theme").then(function (d) {
       tRadios.forEach(function (r) { r.checked = r.value === d.theme; });
-      if (location.hash === "#requests-tema") themeCard.scrollIntoView({ block: "start" });
+      rqFold.setSub("tema " + d.theme);
+      if (location.hash === "#requests-tema") {
+        if (themeCard.classList.contains("is-collapsed")) themeCard.querySelector(".adm-fold").click();
+        themeCard.scrollIntoView({ block: "start" });
+      }
     }).catch(function () {});
+    var d = await api("/api/local/admin/settings/mobile-theme");
+    radios.forEach(function (r) { r.checked = r.value === d.theme; });
+    mobFold.setSub("tema " + d.theme);
+  }
+
+  async function connectionsView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Anslutningar | Filmkväll";
+    var head = el("div", "req-head");
+    head.appendChild(el("h1", null, "Anslutningar"));
+    var all = el("button", "btn small-btn", "Testa alla"); all.type = "button";
+    head.appendChild(all);
+    root.appendChild(head);
+    root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr, Radarr, Sonarr, qBittorrent, TheTVDB och IMDb med inställningarna i containern."));
+    root.appendChild(updateCard());
 
     // Välkomstguidens texter (admin kan ändra rubrik och text i varje ruta)
     var gCard = el("details", "adm-card gt-card"); gCard.id = "guide-texter";
