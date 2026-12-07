@@ -189,10 +189,32 @@
       });
     });
   }
+  /* Originalets "Movie Wrapped"-kort: svenska och länk till vår egen sida Ditt filmår */
+  if (/^\/wrapped\/?$/.test(location.pathname)) location.replace("/ditt-filmar");
+  function patchWrapped() {
+    if (/^\/wrapped\/?$/.test(location.pathname)) { inAppGo("/ditt-filmar"); return; }
+    document.querySelectorAll('main a[href="/wrapped"]').forEach(function (a) {
+      if (a.dataset.fdWrapped) return;
+      a.dataset.fdWrapped = "1";
+      a.setAttribute("href", "/ditt-filmar");
+      a.textContent = "Visa mitt filmår";
+      a.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); inAppGo("/ditt-filmar"); }, true);
+      var box = a.parentElement;
+      var h = box && box.querySelector("h3");
+      if (h) h.textContent = "Ditt filmår " + new Date().getFullYear();
+      var sub = h && h.nextElementSibling;
+      if (sub && sub.tagName === "P") {
+        var m = /^(\d+) movies? rated/.exec(sub.textContent || "");
+        sub.textContent = m ? m[1] + (m[1] === "1" ? " film betygsatt" : " filmer betygsatta") + " hittills i år. Se din sammanfattning."
+                            : "Betygsätt filmer under året och se din sammanfattning växa fram.";
+      }
+    });
+  }
+
   var svQueued = false;
   new MutationObserver(function () {
     if (svQueued) return; svQueued = true;
-    requestAnimationFrame(function () { svQueued = false; translateSv(); });
+    requestAnimationFrame(function () { svQueued = false; translateSv(); patchWrapped(); });
   }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["placeholder", "aria-label", "title"] });
 
   new MutationObserver(function () {
