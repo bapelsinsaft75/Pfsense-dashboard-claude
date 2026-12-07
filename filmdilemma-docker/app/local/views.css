@@ -829,3 +829,5 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .adm-card .adm-fold-h{margin:0}
 .adm-card.adm-foldable:not(.is-collapsed) .adm-fold-h{margin-bottom:14px}
 .adm-card.adm-foldable.is-collapsed{gap:0}
+.fd-local-root .adm-card.adm-foldable > h2.adm-fold-h{margin:0}
+.fd-local-root .adm-card.adm-foldable:not(.is-collapsed) > h2.adm-fold-h{margin-bottom:14px}

@@ -1585,12 +1585,13 @@
     return { setSub: function (t) { var x = b.querySelector(".adm-fold-sub"); if (!x) { x = el("span", "adm-fold-sub"); b.insertBefore(x, b.lastChild); } x.textContent = t || ""; } };
   }
 
-  function inviteCard(data, sectionPicker, requestPicker) {
+  function inviteCard(data, sectionPicker, requestPicker, opt) {
+    opt = opt || {};
     function json(method, body) { return { method: method, body: body ? JSON.stringify(body) : undefined }; }
     var card = el("form", "adm-card inv-card");
     var fold = collapsible(card, "Bjud in", "invite");
     card._fold = fold;
-    card.appendChild(el("p", "small", "Skapa en länk där personen själv väljer namn och lösenord. Länken går att använda en gång."));
+    card.appendChild(el("p", "small", "Skapa ett konto som loggar in med e-post: skicka en länk där personen själv väljer lösenord, eller skapa kontot direkt med ett tillfälligt lösenord."));
     var grid = el("div", "adm-grid");
     function fld(label, type, ph) {
       var l = el("label", "adm-field"); l.appendChild(el("span", null, label));
@@ -1603,21 +1604,41 @@
     var iDays = el("select");
     [["1", "1 dygn"], ["7", "7 dagar"], ["30", "30 dagar"]].forEach(function (o) { var op = el("option", null, o[1]); op.value = o[0]; iDays.appendChild(op); });
     iDays.value = "7"; dl.appendChild(iDays); grid.appendChild(dl);
+    var pl = el("label", "adm-field inv-pw"); pl.appendChild(el("span", null, "Tillfälligt lösenord (minst " + (data.min_password || 12) + " tecken)"));
+    var iPw = el("input"); iPw.type = "text"; iPw.autocomplete = "new-password"; iPw.minLength = data.min_password || 12;
+    pl.appendChild(iPw);
+    var gen = el("button", "btn small-btn adm-gen", "Skapa lösenord"); gen.type = "button";
+    gen.addEventListener("click", function () { if (opt.genPassword) iPw.value = opt.genPassword(); });
+    pl.appendChild(gen); grid.appendChild(pl);
     card.appendChild(grid);
     var picker = sectionPicker(data.sections, null); card.appendChild(picker.node);
     var reqPick = requestPicker(null); card.appendChild(reqPick.node);
     var how = el("fieldset", "inv-how");
-    how.appendChild(el("legend", null, "Hur ska länken komma fram?"));
+    how.appendChild(el("legend", null, "Hur ska kontot skapas?"));
     function radio(val, txt, sub) {
       var l = el("label", "inv-opt"); var r = el("input"); r.type = "radio"; r.name = "inv-how"; r.value = val;
       l.appendChild(r); var t = el("span"); t.appendChild(el("b", null, txt)); if (sub) t.appendChild(el("small", null, sub)); l.appendChild(t);
       how.appendChild(l); return r;
     }
-    var rCopy = radio("copy", "Jag skickar länken själv", "Du får länken att kopiera – skicka den i sms, chatt eller mejl.");
-    var rMail = radio("mail", "Skicka med e-post från Filmkväll", null);
+    var rCopy = radio("copy", "Länk – jag skickar den själv", "Du får länken att kopiera – skicka den i sms, chatt eller mejl. Personen väljer själv lösenord.");
+    var rMail = radio("mail", "Länk – skicka med e-post från Filmkväll", null);
+    var rPw = radio("pw", "Direkt med ett tillfälligt lösenord", "Kontot skapas nu. Personen byter till ett eget lösenord vid första inloggningen.");
     rCopy.checked = true;
     card.appendChild(how);
+    var adminL = el("label", "adm-check adm-admin"); var iAdmin = el("input"); iAdmin.type = "checkbox";
+    adminL.appendChild(iAdmin); adminL.appendChild(el("span", null, "Administratör: kan skapa, ändra och ta bort konton och ser alla bibliotek"));
     var foot = el("div", "adm-foot"); var go = el("button", "btn primary adm-submit", "Skapa inbjudan"); go.type = "submit";
+    foot.appendChild(adminL);
+    function paintHow() {
+      var pw = rPw.checked;
+      pl.hidden = !pw; dl.hidden = pw; adminL.hidden = !pw;
+      iPw.required = pw; iName.required = pw; iEmail.required = pw;
+      iName.parentElement.firstChild.textContent = pw ? "Namn" : "Namn (valfritt)";
+      iEmail.parentElement.firstChild.textContent = pw ? "E-post" : "E-post (valfritt)";
+      go.textContent = pw ? "Skapa konto" : rMail.checked ? "Skicka inbjudan" : "Skapa inbjudan";
+      if (pw && !iPw.value && opt.genPassword) iPw.value = opt.genPassword();
+    }
+    [rCopy, rMail, rPw].forEach(function (r) { r.addEventListener("change", paintHow); });
     var imsg = el("p", "msg"); imsg.setAttribute("role", "status");
     foot.appendChild(imsg); foot.appendChild(go); card.appendChild(foot);
     var out = el("div", "inv-out"); out.hidden = true; card.appendChild(out);
@@ -1629,6 +1650,7 @@
       var sm = rMail.parentElement.querySelector("small") || rMail.parentElement.querySelector("span").appendChild(el("small"));
       sm.textContent = mailOn ? "Ett mejl med länken skickas till e-postadressen ovan." : "Kräver att e-post (SMTP) är inställt under Anslutningar.";
       if (!mailOn && rMail.checked) rCopy.checked = true;
+      paintHow();
     }
     var ST = { active: ["Aktiv", "is-mail"], used: ["Använd", "is-plex"], expired: ["Utgången", "is-off"], revoked: ["Återkallad", "is-off"] };
     function renderList(items) {
@@ -1660,6 +1682,27 @@
     api("/api/local/admin/invites").then(function (d) { mailOn = !!d.mail; paintMail(); renderList(d.invites); }).catch(function () { paintMail(); });
     card.addEventListener("submit", async function (e) {
       e.preventDefault();
+      if (rPw.checked) {
+        if (iAdmin.checked && !confirm((iName.value.trim() || "Personen") + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
+        go.disabled = true; imsg.className = "msg"; imsg.textContent = "Skapar …";
+        try {
+          var body = { name: iName.value, email: iEmail.value, password: iPw.value, sections: picker.value(),
+                       is_admin: iAdmin.checked, requests: reqPick.value() };
+          var dd = await api("/api/local/admin/users", json("POST", body));
+          imsg.textContent = "";
+          out.innerHTML = ""; out.hidden = false;
+          out.appendChild(el("p", "inv-ok", "✓ Kontot är skapat. Ge personen de här uppgifterna – vid första inloggningen väljer personen ett eget lösenord:"));
+          var pre = el("div", "adm-cred");
+          pre.appendChild(el("div", null, "Adress: " + location.origin + "/plex-login"));
+          pre.appendChild(el("div", null, "E-post: " + body.email.trim().toLowerCase()));
+          pre.appendChild(el("div", null, "Lösenord: " + body.password));
+          out.appendChild(pre);
+          iName.value = iEmail.value = ""; iPw.value = opt.genPassword ? opt.genPassword() : ""; iAdmin.checked = false;
+          if (opt.onCreated) opt.onCreated(dd.users, body.email.trim().toLowerCase());
+        } catch (err) { imsg.className = "msg error"; imsg.textContent = err.message; }
+        go.disabled = false;
+        return;
+      }
       var send = rMail.checked;
       if (send && !iEmail.value.trim()) { imsg.className = "msg error"; imsg.textContent = "Fyll i e-postadressen som inbjudan ska skickas till."; iEmail.focus(); return; }
       go.disabled = true; imsg.className = "msg"; imsg.textContent = send ? "Skickar …" : "Skapar …";
@@ -1796,7 +1839,7 @@
 
     // Importera Plex-konton
     var imp = el("div", "adm-card adm-import");
-    imp.appendChild(el("h2", null, "Plex-konton"));
+    collapsible(imp, "Plex-konton", "plexacct");
     imp.appendChild(el("p", "small", "Hämtar alla som har tillgång till din Plex-server (vänner och hemanvändare). " +
       "De loggar in med sitt Plex-konto som vanligt. Nya Plex-konton hämtas automatiskt när du öppnar den här sidan och varje natt. Behörigheterna från Plex gäller tills du ger ett konto egna behörigheter här."));
     var impInfo = el("p", "small adm-impinfo");
@@ -1847,38 +1890,15 @@
     });
 
     // Inbjudningslänkar: mottagaren väljer själv namn och lösenord
-    pK.appendChild(inviteCard(data, sectionPicker, requestPicker));
+    pK.appendChild(inviteCard(data, sectionPicker, requestPicker, {
+      genPassword: genPassword,
+      onCreated: function (users, email) {
+        var nu = users.filter(function (x) { return x.email === email; })[0];
+        if (nu) selUid = String(nu.id);
+        renderList(users); showSel();
+      }
+    }));
 
-    // Nytt konto
-    var form = el("form", "adm-card");
-    collapsible(form, "Nytt konto", "newacct");
-    var grid = el("div", "adm-grid");
-    function field(label, type, auto) {
-      var l = el("label", "adm-field"); l.appendChild(el("span", null, label));
-      var i = el("input"); i.type = type; i.required = true; if (auto) i.autocomplete = auto;
-      l.appendChild(i); grid.appendChild(l); return i;
-    }
-    var fName = field("Namn", "text", "off"), fEmail = field("E-post", "email", "off");
-    var fPw = field("Tillfälligt lösenord (minst " + data.min_password + " tecken)", "text", "new-password");
-    fPw.minLength = data.min_password;
-    var gen = el("button", "btn small-btn adm-gen", "Skapa lösenord"); gen.type = "button";
-    gen.addEventListener("click", function () { fPw.value = genPassword(); });
-    fPw.parentElement.appendChild(gen);
-    form.appendChild(grid);
-    var picker = sectionPicker(data.sections, null);
-    form.appendChild(picker.node);
-    var reqPick = requestPicker(null);
-    form.appendChild(reqPick.node);
-    var adminL = el("label", "adm-check adm-admin"); var fAdmin = el("input"); fAdmin.type = "checkbox";
-    adminL.appendChild(fAdmin);
-    adminL.appendChild(el("span", null, "Administratör: kan skapa, ändra och ta bort konton och ser alla bibliotek"));
-    var submit = el("button", "btn primary adm-submit", "Skapa konto"); submit.type = "submit";
-    var foot = el("div", "adm-foot");          // kryssrutan till vänster, knappen till höger på samma rad
-    foot.appendChild(adminL); foot.appendChild(submit);
-    form.appendChild(foot);
-    var created = el("div", "adm-created"); created.hidden = true;
-    form.appendChild(created);
-    pK.appendChild(form);
     pK.appendChild(msg);
 
     var listHead = el("h2", "adm-h2", "Konton");
@@ -1961,30 +1981,6 @@
       paintPickBtn();
     }
 
-    form.addEventListener("submit", async function (e) {
-      e.preventDefault();
-      submit.disabled = true; msg.textContent = ""; msg.className = "msg";
-      try {
-        var body = { name: fName.value, email: fEmail.value, password: fPw.value, sections: picker.value(),
-                     is_admin: fAdmin.checked, requests: reqPick.value() };
-        var d = await api("/api/local/admin/users", json("POST", body));
-        created.hidden = false;
-        created.innerHTML = "";
-        created.appendChild(el("strong", null, "Kontot är skapat. Ge personen de här uppgifterna – vid första inloggningen väljer personen ett eget lösenord:"));
-        var pre = el("div", "adm-cred");
-        pre.appendChild(el("div", null, "Adress: " + location.origin + "/plex-login"));
-        pre.appendChild(el("div", null, "E-post: " + body.email.trim().toLowerCase()));
-        pre.appendChild(el("div", null, "Lösenord: " + body.password));
-        created.appendChild(pre);
-        fName.value = fEmail.value = fPw.value = ""; fAdmin.checked = false;
-        var nu = d.users.filter(function (x) { return x.email === body.email.trim().toLowerCase(); })[0];
-        if (nu) selUid = String(nu.id);
-        renderList(d.users); showSel();
-      } catch (err) {
-        msg.textContent = err.message; msg.className = "msg error";
-      }
-      submit.disabled = false;
-    });
 
     function renderList(users) {
       list.innerHTML = "";
