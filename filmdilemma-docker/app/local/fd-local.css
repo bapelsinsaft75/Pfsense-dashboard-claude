@@ -491,3 +491,20 @@ header button.fd-has-msg::after{content:"";position:absolute;top:6px;left:34px;w
 .fd-media-chips button:hover{color:var(--text,#f2efe8)}
 .fd-media-chips button.on{background:var(--accent,#f5c400);border-color:var(--accent,#f5c400);color:var(--accent-ink,#111)}
 .fd-coll-sec a.fd-coll{width:max(9.5rem,calc((100% - 24px) / 3))!important}
+
+/* Movies & TV: Topp 10 */
+.fd-top10{margin:0 0 22px}
+.fd-top10-h{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px}
+.fd-top10-h h2{margin:0;font:600 22px/1.2 Fraunces,Georgia,serif;color:var(--text,#f2efe8)}
+.fd-top10-sw{display:flex;gap:4px;padding:3px;border:1px solid var(--hairline-2,#3e3e48);border-radius:999px}
+.fd-top10-sw button{min-height:32px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:var(--text-2,#b9b5ad);font:600 14px "Source Sans 3",system-ui,sans-serif;cursor:pointer}
+.fd-top10-sw button.on{background:#f5c400;color:#111}
+.fd-top10-row{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x proximity;list-style:none;margin:0;padding:4px 2px 10px;scrollbar-width:thin}
+.fd-top10-row li{flex:0 0 auto;scroll-snap-align:start}
+.fd-top10-card{position:relative;display:flex;align-items:flex-end;text-decoration:none}
+.fd-top10-n{font:700 88px/0.8 Fraunces,Georgia,serif;color:transparent;-webkit-text-stroke:2px #f5c400;margin-right:-14px;z-index:1;text-shadow:0 2px 12px rgba(0,0,0,.6)}
+.fd-top10-pic{width:112px;aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:#222;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.fd-top10-pic img{width:100%;height:100%;object-fit:cover;display:block}
+.fd-top10-card:hover .fd-top10-pic,.fd-top10-card:focus-visible .fd-top10-pic{outline:2px solid #f5c400;outline-offset:2px}
+.fd-top10-empty{color:var(--text-2,#b9b5ad);font-size:14px}
+@media (max-width:640px){.fd-top10-n{font-size:68px;margin-right:-10px}.fd-top10-pic{width:92px}.fd-top10-h h2{font-size:19px}}

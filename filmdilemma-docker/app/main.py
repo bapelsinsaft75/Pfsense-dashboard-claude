@@ -59,10 +59,17 @@ def err(msg, status=400, code=None):
     return JSONResponse({"detail": msg, "code": code}, status_code=status)
 
 
+def _page_ref(request):
+    """Sidan anropet kommer från. Frontenden skickar den i X-FD-Page (Referer kan saknas eller
+    vara avskalad i vissa mobila webbläsare); annars används Referer."""
+    page = (request.headers.get("x-fd-page") or "")[:500]
+    return page if page.startswith("/") else (request.headers.get("referer") or "")
+
+
 def tv_mode(request):
-    """True när anropet kommer från TV-shows- eller TV-förslag-sidan (Referer)."""
+    """True när anropet kommer från TV-shows- eller TV-förslag-sidan."""
     import urllib.parse
-    ref = request.headers.get("referer") or ""
+    ref = _page_ref(request)
     path = urllib.parse.urlparse(ref).path
     return path.startswith(("/tv-shows", "/tv-forslag", "/ka/tv-shows", "/ka/tv-forslag"))
 
@@ -71,7 +78,7 @@ def browse_media(request):
     """Movies-sidan visar filmer och serier tillsammans. Returnerar None (båda), "movie" eller "tv",
     eller False när anropet inte kommer från Movies-sidan."""
     import urllib.parse
-    ref = urllib.parse.urlparse(request.headers.get("referer") or "")
+    ref = urllib.parse.urlparse(_page_ref(request))
     if ref.path.rstrip("/") not in ("/movies", "/ka/movies"):
         return False
     m = (urllib.parse.parse_qs(ref.query).get("media") or [""])[0]

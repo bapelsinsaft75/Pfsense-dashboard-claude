@@ -5,6 +5,19 @@
  */
 (function () {
   "use strict";
+  // Talar om för servern vilken sida (och vilket urval, t.ex. ?media=tv) ett API-anrop kommer från.
+  // Referer räcker inte: en del mobila webbläsare skickar den inte eller skalar bort sökvägen.
+  (function () {
+    var X = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+    if (!X || X.__fdPage) return;
+    X.__fdPage = true;
+    var open = X.open, send = X.send;
+    X.open = function (m, url) { try { var u = new URL(String(url), location.href); this.__fdApi = u.origin === location.origin && /^\/api\//.test(u.pathname); } catch (e) { this.__fdApi = false; } return open.apply(this, arguments); };
+    X.send = function () {
+      if (this.__fdApi) try { this.setRequestHeader("X-FD-Page", (location.pathname + location.search).slice(0, 500)); } catch (e) {}
+      return send.apply(this, arguments);
+    };
+  })();
   var cfg = null;
   var lastPath = null;
   var statusCache = {};
@@ -1177,6 +1190,8 @@
         shows.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); inAppGo("/for-dig"); }, true);
         movies.insertAdjacentElement("afterend", shows);
       }
+      var mvs = movies && movies.querySelectorAll("span");
+      if (mvs && mvs.length && mvs[mvs.length - 1].textContent !== "Movies & TV") mvs[mvs.length - 1].textContent = "Movies & TV";
       var mlists = nav.querySelector('a[href="/lists"]');
       var mls = mlists && mlists.querySelectorAll("span");
       if (mls && mls.length && mls[mls.length - 1].textContent === "Lists") mls[mls.length - 1].textContent = "Listor";
@@ -1260,7 +1275,8 @@
         it.classList.add("fd-mob-only"); profile.insertAdjacentElement("beforebegin", it);
       });
     }
-    last = addMenuItem(profile, last, "fd-menu-foryou", "/for-dig", "För dig", SPARK_ICON);
+    // "För dig" finns redan i toppmenyn (dator) och flikraden (mobil) – inte en gång till här
+    var oldFy = document.getElementById("fd-menu-foryou"); if (oldFy) oldFy.remove();
     last = addMenuItem(profile, last, "fd-menu-swipe", "/swipe", "Filmval tillsammans", SWIPE_ICON);
     last = addMenuItem(profile, last, "fd-menu-cal", "/kalender", "Kalender", CAL_ICON);
     last = addMenuItem(profile, last, "fd-menu-news", "/nytt-i-plex", "Nytt i Plex", NEWS_ICON);
@@ -1435,10 +1451,67 @@
     box.parentElement.insertBefore(row, box);
   }
 
+  /* Movies & TV: "Topp 10" överst – filmer eller serier (växla), standard efter valt urval */
+  var top10Cache = {};
+  function top10() {
+    var old = document.getElementById("fd-top10");
+    var chips = document.getElementById("fd-media-chips");
+    var q = new URLSearchParams(location.search);
+    var plain = /^\/movies\/?$/.test(location.pathname) && !q.get("list_id") && !q.get("q") && !q.get("query");
+    if (!plain || !chips) { if (old) old.remove(); return; }
+    // På mobilen ligger urvalsknapparna i en rad (flex) ihop med sök/filter – lägg Topp 10 ovanför hela raden
+    var anchor = chips;
+    while (anchor.parentElement && anchor.parentElement.tagName !== "MAIN") {
+      var cs = getComputedStyle(anchor.parentElement);
+      if (!/flex|grid/.test(cs.display) || /column/.test(cs.flexDirection) && cs.display.indexOf("flex") >= 0) break;
+      anchor = anchor.parentElement;
+    }
+    if (old && old.nextElementSibling === anchor) return;
+    if (old) old.remove();
+    var kind = mediaParam();
+    if (!kind) { try { kind = localStorage.getItem("fd-top10") === "tv" ? "tv" : "movie"; } catch (e) { kind = "movie"; } }
+    var wrap = el("section", { id: "fd-top10", class: "fd-top10", "aria-label": "Topp 10" });
+    var head = el("div", { class: "fd-top10-h" });
+    var h = el("h2", { text: "Topp 10" });
+    var sw = el("div", { class: "fd-top10-sw", role: "group", "aria-label": "Topp 10 – visa" });
+    var rowEl = el("ol", { class: "fd-top10-row" });
+    head.appendChild(h); head.appendChild(sw); wrap.appendChild(head); wrap.appendChild(rowEl);
+    function paint(items) {
+      rowEl.textContent = "";
+      if (!items || !items.length) { rowEl.appendChild(el("li", { class: "fd-top10-empty", text: "Inget att visa just nu." })); return; }
+      items.slice(0, 10).forEach(function (m, i) {
+        var a = el("a", { href: "/movies/" + m.id, class: "fd-top10-card", title: m.title + (m.year ? " (" + m.year + ")" : "") });
+        a.addEventListener("click", function (e) { e.preventDefault(); spaNavigate("/movies/" + m.id); });
+        var pic = el("div", { class: "fd-top10-pic" });
+        if (m.poster_url) pic.appendChild(el("img", { src: m.poster_url, alt: "", loading: "lazy" }));
+        a.appendChild(el("span", { class: "fd-top10-n", text: String(i + 1) }));
+        a.appendChild(pic);
+        var li = el("li"); li.appendChild(a); rowEl.appendChild(li);
+      });
+    }
+    async function load(k) {
+      sw.querySelectorAll("button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-k") === k); b.setAttribute("aria-pressed", b.getAttribute("data-k") === k ? "true" : "false"); });
+      h.textContent = k === "tv" ? "Topp 10 serier" : "Topp 10 filmer";
+      if (top10Cache[k]) { paint(top10Cache[k]); return; }
+      var r = await api("/api/v1/movies/advanced-search/?media=" + k + "&sort_by=popularity&sort_order=desc&rating_mode=rated&page=1&page_size=10&light=true");
+      var items = r.ok && r.data ? (r.data.results || r.data.items || []) : [];
+      if (r.ok) top10Cache[k] = items;
+      paint(items);
+    }
+    [["movie", "Filmer"], ["tv", "Serier"]].forEach(function (c) {
+      var b = el("button", { type: "button", "data-k": c[0], text: c[1] });
+      b.addEventListener("click", function () { try { localStorage.setItem("fd-top10", c[0]); } catch (e) {} load(c[0]); });
+      sw.appendChild(b);
+    });
+    anchor.parentElement.insertBefore(wrap, anchor);
+    load(kind);
+  }
+
   /* Texter på TV-sidorna (sidorna är samma som Movies/Vad ska jag se?) */
   function tvTexts() {
     var p = location.pathname;
     mediaChips();
+    top10();
     if (/^\/movies\/?$/.test(p) && mediaParam() !== "movie") {
       var w2 = document.createTreeWalker(document.querySelector("main") || document.body, NodeFilter.SHOW_TEXT), n2;
       var word = mediaParam() === "tv" ? "serier" : "titlar";
