@@ -141,7 +141,7 @@ Filmkväll har ingen åtkomst till Docker. Uppdateringen görs av ett separat ve
 Watchtower (originalet är arkiverat – använd en underhållen fork, t.ex. `nickfedor/watchtower`):
 
 1. Installera Watchtower på Unraid med Docker-socketen (`/var/run/docker.sock`) monterad och:
-   - `WATCHTOWER_HTTP_API_UPDATE=true`
+   - `WATCHTOWER_HTTP_API_ENDPOINTS=update` (det äldre `WATCHTOWER_HTTP_API_UPDATE=true` är på väg bort)
    - `WATCHTOWER_HTTP_API_TOKEN=` en lång slumpad token
    - begränsa till Filmkväll: ange containernamnet (`filmkvall`) som argument, eller använd etiketter
    - mappa port 8080 till en ledig port på Unraid (eller lägg båda på samma Docker-nätverk)
