@@ -120,6 +120,81 @@
     cleanupQueued = true;
     requestAnimationFrame(function () { cleanupQueued = false; cleanup(); });
   }
+  /* ---------- Svenska texter i filterpanelen och verktygsraden på Movies & TV ---------- */
+  var SV = {
+    "Filters": "Filter", "Tune genres": "Finjustera genrer", "Cinephile Classic": "Cineastklassiker",
+    "Saved": "Sparade", "Save": "Spara", "Rating": "Betyg", "Year": "År", "My Rating": "Mitt betyg",
+    "My rating": "Mitt betyg", "Any": "Alla", "Recommended by": "Rekommenderad av", "Famous fans": "Kända fans",
+    "Browse by": "Bläddra efter", "BROWSE BY": "BLÄDDRA EFTER", "Genres": "Genrer", "Moods": "Stämning",
+    "Themes": "Teman", "Style": "Stil", "Lists": "Listor", "Directors": "Regissörer", "Actors": "Skådisar",
+    "Languages": "Språk", "Streaming": "Streaming", "Books": "Böcker", "More filters": "Fler filter",
+    "Open on hover": "Öppna vid hovring", "Hover on": "Hovring på", "View results": "Visa resultat",
+    "Reset": "Återställ", "Reset All Filters": "Återställ alla filter", "Active": "Aktiva", "ACTIVE": "AKTIVA",
+    "List": "Lista", "Selected list": "Vald lista", "Hide": "Dölj", "Hide:": "Dölj:", "none": "inga", "None": "Inga",
+    "Hide advanced": "Dölj avancerat", "Advanced": "Avancerat", "Show advanced": "Visa avancerat",
+    "Popularity": "Popularitet", "Title": "Titel", "Duration": "Längd", "Relevance": "Relevans",
+    "Date added": "Tillagd", "Release year": "Utgivningsår", "Ascending": "Stigande", "Descending": "Fallande",
+    "Sort by": "Sortera efter", "Documentaries": "Dokumentärer", "Short films": "Kortfilmer", "Animation": "Animerat",
+    "Movies I've watched": "Filmer jag har sett", "Movies on my watchlist": "Filmer på min bevakningslista",
+    "Awards & Festivals": "Priser och festivaler", "Based on a book": "Baserad på en bok", "Keywords": "Nyckelord",
+    "Writers": "Manusförfattare", "Composers": "Kompositörer", "Cinematographer": "Filmfotograf", "DP": "Foto",
+    "Reviewed by": "Recenserad av", "Character driven": "Karaktärsdriven", "Plot driven": "Handlingsdriven",
+    "How talky?": "Hur pratig?", "Swearing": "Svordomar", "Loading...": "Laddar …", "Clear": "Rensa",
+    "Clear all": "Rensa alla", "Clear filters": "Rensa filter", "Clear all filters": "Rensa alla filter",
+    "Apply": "Använd", "Done": "Klar", "Cancel": "Avbryt", "Show results": "Visa resultat", "Search": "Sök",
+    "Search titles, people, tags": "Sök titlar, personer, taggar", "Search movies": "Sök filmer",
+    "Active filters": "Aktiva filter", "Close filters": "Stäng filter", "Open filters": "Öppna filter",
+    "Expand filters": "Visa filter", "Filter panel": "Filterpanel", "Reset filters": "Återställ filter",
+    "Hide from results": "Dölj från resultaten", "Unpin filters": "Lossa filterpanelen", "Pin filters": "Fäst filterpanelen",
+    "Poster size": "Affischstorlek", "Large posters": "Stora affischer", "Small posters": "Små affischer",
+    "Earliest release year": "Tidigaste år", "Latest release year": "Senaste år",
+    "Minimum site rating": "Lägsta betyg", "Maximum site rating": "Högsta betyg",
+    "Minimum of my rating": "Lägsta av mitt betyg", "Maximum of my rating": "Högsta av mitt betyg",
+    "Recommended by at least this many people": "Rekommenderad av minst så här många",
+    "Keep More filters open": "Håll Fler filter öppna", "Open this panel automatically on hover": "Öppna panelen automatiskt vid hovring",
+    "Hide animated movies (Animation or Anime)": "Dölj animerade filmer (animation eller anime)",
+    "Hide movies you have marked watched or rated": "Dölj filmer du har sett eller betygsatt",
+    "Filter windows open on hover. Switch to click only": "Filterfönster öppnas vid hovring. Byt till bara klick",
+    "Filter windows above open on hover. Click to switch to click only.": "Filterfönstren ovan öppnas vid hovring. Klicka för att byta till bara klick.",
+    "Sorted descending. Switch to ascending": "Fallande ordning. Byt till stigande",
+    "Sorted ascending. Switch to descending": "Stigande ordning. Byt till fallande",
+    "Choose theme": "Välj tema", "Browse & Filter Movies by Genre, Year & Rating": "Bläddra och filtrera filmer och serier",
+    "Hide: none": "Dölj: inga", "Number of films": "Antal filmer", "Name": "Namn"
+  };
+  var SV_ATTRS = ["placeholder", "aria-label", "title"];
+  function svWord(t) {
+    if (SV[t]) return SV[t];
+    var m = /^Hide: (.+)$/.exec(t); if (m) return "Dölj: " + (SV[m[1]] || m[1]);
+    m = /^(\d[\d,.\s]*) results?$/i.exec(t); if (m) return m[1] + " träffar";
+    return null;
+  }
+  function svRoots() {
+    var roots = Array.prototype.slice.call(document.querySelectorAll(".movies-filter-sidebar, [role=listbox], [role=menu], [role=dialog], [data-radix-popper-content-wrapper]"));
+    if (/^\/movies\/?$/.test(location.pathname)) { var mn = document.querySelector("main"); if (mn) roots.push(mn); }
+    return roots;
+  }
+  function svSkip(n) { return n.closest && n.closest('a[href^="/movies/"], #fd-top10, #fd-media-chips, .fd-local-root, [contenteditable]'); }
+  function translateSv() {
+    svRoots().forEach(function (r) {
+      var w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT), n;
+      while ((n = w.nextNode())) {
+        var raw = n.nodeValue; if (!raw || raw.length > 90) continue;
+        var t = raw.trim(); if (!t || !/[A-Za-z]/.test(t)) continue;
+        var sv = svWord(t); if (!sv || svSkip(n.parentElement)) continue;
+        n.nodeValue = raw.replace(t, sv);
+      }
+      r.querySelectorAll("[placeholder],[aria-label],[title]").forEach(function (e) {
+        if (svSkip(e)) return;
+        SV_ATTRS.forEach(function (a) { var v = e.getAttribute(a); var sv = v && svWord(v.trim()); if (sv && sv !== v) e.setAttribute(a, sv); });
+      });
+    });
+  }
+  var svQueued = false;
+  new MutationObserver(function () {
+    if (svQueued) return; svQueued = true;
+    requestAnimationFrame(function () { svQueued = false; translateSv(); });
+  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["placeholder", "aria-label", "title"] });
+
   new MutationObserver(function () {
     patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileChrome(); hideExtraLinks(); patchLogo(); addDilemmaScope();
     addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections(); hidePicks();
@@ -1190,6 +1265,8 @@
         shows.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); inAppGo("/for-dig"); }, true);
         movies.insertAdjacentElement("afterend", shows);
       }
+      var home = nav.querySelector('a[href="/"]'), hs = home && home.querySelectorAll("span");
+      if (hs && hs.length && hs[hs.length - 1].textContent === "Home") hs[hs.length - 1].textContent = "Hem";
       var mvs = movies && movies.querySelectorAll("span");
       if (mvs && mvs.length && mvs[mvs.length - 1].textContent !== "Movies & TV") mvs[mvs.length - 1].textContent = "Movies & TV";
       var mlists = nav.querySelector('a[href="/lists"]');
@@ -1428,7 +1505,7 @@
   function mediaChips() {
     var old = document.getElementById("fd-media-chips");
     if (!/^\/movies\/?$/.test(location.pathname) || new URLSearchParams(location.search).get("list_id")) { if (old) old.remove(); return; }
-    var search = document.querySelector('main input[placeholder^="Search titles"]');
+    var search = document.querySelector('main input[placeholder^="Search titles"], main input[placeholder^="Sök titlar"]');
     var box = search && (search.closest("form") || search.parentElement);
     if (!box || !box.parentElement) return;
     if (old && old.nextElementSibling === box) {
