@@ -612,11 +612,11 @@
     menu.innerHTML = "";
     if (!d) { menu.appendChild(el("span", { class: "fd-plex-empty", text: "Laddar …" })); return; }
     if (d.pending.length) {
-      menu.appendChild(el("div", { class: "fd-mega-h", text: "Pågående" }));
+      menu.appendChild(el("div", { class: "fd-mega-h", text: "Aktiva" }));
       d.pending.forEach(function (p) {
         var pct = p.progress != null ? Math.round(p.progress) : null;
-        var st = pct != null ? "dl" : (/godk|väntar/i.test(p.summary || "") ? "wait" : "busy");
-        var pill = pct != null ? pct + " %" : (st === "wait" ? "Väntar" : "Pågår");
+        var st = p.failed ? "fail" : pct != null ? "dl" : (/godk|väntar/i.test(p.summary || "") ? "wait" : "busy");
+        var pill = p.failed ? "Problem" : pct != null ? pct + " %" : (st === "wait" ? "Väntar" : "Pågår");
         menu.appendChild(el("a", { href: p.url || "/requests", role: "menuitem", class: "fd-req-row" }, [
           el("span", { class: "fd-req-txt" }, [el("span", { class: "fd-req-title", text: p.title + (p.year ? " (" + p.year + ")" : "") }),
                                                el("span", { class: "fd-req-sub", text: p.summary || "" })]),

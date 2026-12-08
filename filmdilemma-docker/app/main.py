@@ -2658,7 +2658,9 @@ async def local_requests_summary(request):
         log.info("Requests-sammanfattning: %s", ex)
         return ok({"pending": [], "pending_count": 0, "mine": 0, "done": 0, "all": None, "is_admin": bool(u["is_admin"])})
     items = mine["items"]
-    pending = [i for i in items if not i.get("done") and not i.get("failed")]
+    # Aktiva = allt som inte är klart, även "Problem" (t.ex. ingen bra version hittades – söker igen automatiskt).
+    # Problem visas först så att de syns i menyn.
+    pending = sorted((i for i in items if not i.get("done")), key=lambda i: 0 if i.get("failed") else 1)
     all_count = None
     if u["is_admin"]:
         try:
@@ -2666,7 +2668,8 @@ async def local_requests_summary(request):
         except Exception:  # noqa: BLE001
             all_count = None
     return ok({"pending": [{"title": i["title"], "year": i.get("year"), "summary": i.get("summary"),
-                            "progress": i.get("progress"), "url": i.get("url"), "media_type": i.get("media_type")}
+                            "progress": i.get("progress"), "url": i.get("url"), "media_type": i.get("media_type"),
+                            "failed": bool(i.get("failed"))}
                            for i in pending[:3]],
                "pending_count": len(pending), "mine": len(items), "done": sum(1 for i in items if i.get("done")),
                "all": all_count, "is_admin": bool(u["is_admin"])})

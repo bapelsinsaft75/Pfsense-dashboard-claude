@@ -350,6 +350,7 @@ a.fd-ext-link:hover { background: rgba(255,255,255,.08); }
 .fd-req-dl { color: #7cc7ff; background: rgba(124,199,255,.12); }
 .fd-req-wait { color: #ffc800; background: rgba(255,200,0,.12); }
 .fd-req-busy { color: #c9b6ff; background: rgba(201,182,255,.12); }
+.fd-req-fail { color: #ff7a7a; background: rgba(255,90,90,.14); }
 .fd-plex-menu a.fd-req-more { font-size: 13px; color: var(--text-2, #b3b0aa); }
 #fd-nav-requests, #fd-nav-random { white-space: nowrap; display: inline-flex; align-items: center; }
 html.fd-rnd-busy, html.fd-rnd-busy * { cursor: progress !important; }
