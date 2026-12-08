@@ -1262,6 +1262,7 @@
     if (a.kind === "new_ip") return ["🌍", "Inloggning från nytt nät", "<b>" + escH(who) + "</b> loggade in utifrån" + escH(from) + (a.detail ? " " + escH(a.detail) : "") + "."];
     if (a.kind === "locked") return ["🔒", "Konto spärrat", "<b>" + escH(who) + "</b> " + escH(a.detail || "spärrades efter för många felaktiga lösenord") + escH(from ? " – senaste försöket" + from : "") + "."];
     if (a.kind === "blocked_attempt") return ["⛔", "Blockerat konto", "<b>" + escH(who) + "</b> är blockerad men försökte logga in" + escH(from) + (a.detail ? " " + escH(a.detail) : "") + "."];
+    if (a.kind === "mfa_mail") return ["✉️", "E-post saknas", "<b>" + escH(who) + "</b> " + escH(a.detail || "kunde inte logga in: e-post är inte inställd") + "."];
     return ["⚠️", "Varning", escH(who + from)];
   }
   function escH(t) { return String(t == null ? "" : t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }

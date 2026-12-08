@@ -2461,7 +2461,7 @@
     pushSetup();
 
     var alBox = el("div", "adm-alerts"); pV.appendChild(alBox);
-    var AL = { new_ip: ["🌍", "Inloggning utifrån från nytt nät"], locked: ["🔒", "Konto spärrat"], blocked_attempt: ["⛔", "Blockerat konto försökte logga in"] };
+    var AL = { new_ip: ["🌍", "Inloggning utifrån från nytt nät"], locked: ["🔒", "Konto spärrat"], blocked_attempt: ["⛔", "Blockerat konto försökte logga in"], mfa_mail: ["✉️", "Inloggningskod kunde inte skickas"] };
     async function loadAlerts() {
       try {
         var d = await api("/api/local/admin/alerts?all=1");

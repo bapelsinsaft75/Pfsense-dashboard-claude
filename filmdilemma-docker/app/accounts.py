@@ -9,6 +9,7 @@ import hmac
 import json
 import re
 import secrets
+import sqlite3
 import time
 
 from . import db, security
@@ -28,20 +29,46 @@ def is_local(row):
 
 # ---------- Lösenord (scrypt, salt per konto) ----------
 
+# N=2^15 (32 MiB minne per beräkning). Äldre hashar utan parametrar i strängen gjordes med N=2^14 och
+# fungerar fortfarande; de räknas om med den nya nivån nästa gång personen loggar in (se needs_rehash).
+SCRYPT_N = 2 ** 15
+_OLD_N = 2 ** 14
+_MAXMEM = 128 * 1024 * 1024
+
+
+def _scrypt(pw, salt, n):
+    return hashlib.scrypt((pw or "").encode(), salt=salt, n=n, r=8, p=1, dklen=32, maxmem=_MAXMEM)
+
+
 def hash_password(pw):
     salt = secrets.token_bytes(16)
-    h = hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
-    return f"scrypt${salt.hex()}${h.hex()}"
+    return f"scrypt${SCRYPT_N}${salt.hex()}${_scrypt(pw, salt, SCRYPT_N).hex()}"
+
+
+def _parse(stored):
+    parts = (stored or "").split("$")
+    if len(parts) == 3 and parts[0] == "scrypt":
+        return _OLD_N, parts[1], parts[2]
+    if len(parts) == 4 and parts[0] == "scrypt" and parts[1].isdigit():
+        n = int(parts[1])
+        if n in (2 ** 14, 2 ** 15, 2 ** 16, 2 ** 17):
+            return n, parts[2], parts[3]
+    raise ValueError("okänt format")
 
 
 def check_password(pw, stored):
     try:
-        kind, salt, h = (stored or "").split("$")
-        if kind != "scrypt":
-            return False
-        calc = hashlib.scrypt((pw or "").encode(), salt=bytes.fromhex(salt), n=2 ** 14, r=8, p=1, dklen=32)
+        n, salt, h = _parse(stored)
+        calc = _scrypt(pw, bytes.fromhex(salt), n)
         return hmac.compare_digest(calc.hex(), h)
     except (ValueError, TypeError):
+        return False
+
+
+def needs_rehash(stored):
+    try:
+        return _parse(stored)[0] < SCRYPT_N
+    except ValueError:
         return False
 
 
@@ -58,6 +85,11 @@ def authenticate(email, password):
         return None
     if not check_password(password, row["password_hash"]):
         return None
+    if needs_rehash(row["password_hash"]):
+        # Rätt lösenord med gammal (svagare) hash: spara om med dagens nivå
+        conn = db.connect()
+        conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(password), row["id"]))
+        conn.commit()
     return row
 
 
@@ -112,24 +144,37 @@ def create(admin_id, name, email, password, sections=None, is_admin=False, req_m
 def update(user_id, name=None, email=None, password=None, sections="keep", disabled=None, is_admin=None, acting_id=None,
            requests=None, site_perms=None):
     conn = db.connect()
+    try:
+        _update(conn, user_id, name, email, password, sections, disabled, is_admin, acting_id, requests, site_perms)
+        conn.commit()
+    except BaseException:
+        # Inget får sparas till hälften (anslutningen är per tråd och skulle annars hålla skrivlåset)
+        conn.rollback()
+        raise
+
+
+def _update(conn, user_id, name, email, password, sections, disabled, is_admin, acting_id, requests, site_perms):
     row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     if not row:
         raise AccountError("Kontot finns inte.")
     if not is_local(row):
         return _update_plex(conn, row, is_admin, acting_id, sections, requests, site_perms)
-    name, email = _validate(name if name is not None else row["username"],
-                            email if email is not None else row["email"], password, user_id, need_password=False)
-    conn.execute("UPDATE users SET username=?, email=? WHERE id=?", (name, email, user_id))
-    if password:
-        # Nytt tillfälligt lösenord från administratören: logga ut överallt, eget lösenord väljs vid inloggning
-        conn.execute("UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?",
-                     (hash_password(password), user_id))
-        conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (user_id,))
-        security.clear_failures(row["email"])
-    if sections != "keep":
-        conn.execute("UPDATE users SET local_sections=? WHERE id=?", (_sections_value(sections), user_id))
+    # Alla kontroller före första ändringen
     if acting_id == user_id and (disabled or is_admin is False):
         raise AccountError("Du kan inte stänga av eller ta bort admin från ditt eget konto.")
+    name, email = _validate(name if name is not None else row["username"],
+                            email if email is not None else row["email"], password, user_id, need_password=False)
+    pw_hash = hash_password(password) if password else None
+    conn.execute("UPDATE users SET username=?, email=? WHERE id=?", (name, email, user_id))
+    if pw_hash:
+        # Nytt tillfälligt lösenord från administratören: logga ut överallt och glöm betrodda enheter,
+        # eget lösenord väljs vid inloggning
+        conn.execute("UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?", (pw_hash, user_id))
+        conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (user_id,))
+        conn.execute("DELETE FROM mfa_trusted WHERE user_id=?", (user_id,))
+        security.clear_sql(conn, row["email"])
+    if sections != "keep":
+        conn.execute("UPDATE users SET local_sections=? WHERE id=?", (_sections_value(sections), user_id))
     if is_admin is not None:
         conn.execute("UPDATE users SET is_admin=? WHERE id=?", (1 if is_admin else 0, user_id))
     if requests is not None:      # {"movies": bool, "tv": bool, "per_week": int}
@@ -140,7 +185,6 @@ def update(user_id, name=None, email=None, password=None, sections="keep", disab
         conn.execute("UPDATE users SET disabled=? WHERE id=?", (1 if disabled else 0, user_id))
         if disabled:
             conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (user_id,))
-    conn.commit()
 
 
 def _update_plex(conn, row, is_admin, acting_id, sections="keep", requests=None, site_perms=None):
@@ -163,7 +207,6 @@ def _update_plex(conn, row, is_admin, acting_id, sections="keep", requests=None,
         conn.execute("UPDATE users SET req_movies=?, req_tv=?, req_week_limit=? WHERE id=?",
                      (1 if requests.get("movies") else 0, 1 if requests.get("tv") else 0,
                       _limit(requests.get("per_week")), uid))
-    conn.commit()
 
 
 def site_perms(row):
@@ -197,6 +240,12 @@ def change_own_password(user_row, current, new):
     conn.commit()
 
 
+_USER_TABLES = ("refresh_tokens", "user_progress", "user_plex_watched", "user_subtitles", "ratings", "watched",
+                "watchlist", "requests", "removed_requests", "request_shares", "auto_requests", "user_sections",
+                "rec_hidden", "push_subs", "messages", "swipe_members", "swipe_votes", "mfa_challenges",
+                "mfa_trusted", "game_scores", "fixer_history")
+
+
 def delete(user_id, acting_id=None):
     if acting_id == user_id:
         raise AccountError("Du kan inte ta bort ditt eget konto.")
@@ -206,11 +255,23 @@ def delete(user_id, acting_id=None):
         raise AccountError("Kontot finns inte.")
     if not is_local(row) and row["plex_owner"]:
         raise AccountError("Plex-serverns ägare kan inte tas bort.")
-    for t in ("refresh_tokens", "user_progress", "user_plex_watched", "user_subtitles", "ratings", "watched", "requests",
-              "user_sections", "removed_requests"):
-        conn.execute(f"DELETE FROM {t} WHERE user_id=?", (user_id,))
-    conn.execute("DELETE FROM users WHERE id=?", (user_id,))
-    conn.commit()
+    # Allt som hör till personen. Loggar och statistik (inloggningslogg, varningar, uppspelningar) sparas,
+    # och id:n återanvänds aldrig (AUTOINCREMENT).
+    try:
+        for t in _USER_TABLES:
+            try:
+                conn.execute(f"DELETE FROM {t} WHERE user_id=?", (user_id,))
+            except sqlite3.OperationalError as ex:
+                if "no such table" not in str(ex):
+                    raise
+        conn.execute("UPDATE invites SET revoked=1 WHERE created_by=? AND used_at IS NULL", (user_id,))
+        security.clear_sql(conn, row["email"])
+        conn.execute("DELETE FROM users WHERE id=?", (user_id,))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
 
 
 def section_keys(row, all_keys):

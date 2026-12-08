@@ -13,33 +13,64 @@ KEEP_EVENTS_DAYS = 90
 
 
 # ---------- Spärr per konto ----------
-# Nyckeln är e-postadressen som skrevs in, oavsett om kontot finns. Då beter sig spärren likadant för
-# påhittade adresser och avslöjar inte vilka konton som finns.
+# Två räknare per inskriven e-postadress (oavsett om kontot finns, så att spärren inte avslöjar vilka konton
+# som finns):
+#  - per e-post OCH nät (IPv4-adress eller IPv6 /64): 5 fel spärrar bara det nätet. En främling kan alltså
+#    inte låsa ute den riktiga personen genom att skriva fel lösenord på hennes adress.
+#  - per e-post totalt: 25 fel från alla nät tillsammans spärrar kontot (skydd mot gissningar från många
+#    adresser). En enhet som är betrodd för kontot (kom ihåg-cookien från inloggningskoden) slipper den spärren.
+# Felaktiga inloggningskoder (steg två) räknas på samma sätt som felaktiga lösenord.
+
+MAX_FAILS_TOTAL = 25
+
 
 def _key(ident):
     return (ident or "").strip().lower()[:200]
 
 
-def lock_status(ident):
-    """Sekunder kvar av spärren (0 = inte spärrad)."""
-    row = db.connect().execute("SELECT locked_until FROM login_failures WHERE key=?", (_key(ident),)).fetchone()
-    left = (row["locked_until"] or 0) - int(time.time()) if row else 0
-    return max(0, left)
+def net_of(ip):
+    """IPv4-adressen, eller IPv6-nätet /64 (en ansluten enhet har ofta ett helt /64)."""
+    try:
+        a = ipaddress.ip_address((ip or "").strip())
+    except ValueError:
+        return "?"
+    if a.version == 6:
+        if a.ipv4_mapped:
+            return str(a.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{a}/64", strict=False).network_address) + "/64"
+    return str(a)
 
 
-def register_failure(ident):
-    """Räknar ett felaktigt försök. Returnerar spärrtid i sekunder om kontot just spärrades, annars 0."""
-    key, now = _key(ident), int(time.time())
-    if not key:
+def _keys(ident, ip):
+    k = _key(ident)
+    return (k + "|" + net_of(ip)) if k else "", k
+
+
+def _locked_until(conn, key):
+    row = conn.execute("SELECT locked_until FROM login_failures WHERE key=?", (key,)).fetchone()
+    return (row["locked_until"] or 0) if row else 0
+
+
+def lock_status(ident, ip=None, trusted=False):
+    """Sekunder kvar av spärren för det här nätet (0 = inte spärrad)."""
+    per_net, total = _keys(ident, ip)
+    if not total:
         return 0
     conn = db.connect()
+    until = _locked_until(conn, per_net)
+    if not trusted:
+        until = max(until, _locked_until(conn, total))
+    return max(0, until - int(time.time()))
+
+
+def _bump(conn, key, limit, now):
     row = conn.execute("SELECT * FROM login_failures WHERE key=?", (key,)).fetchone()
     count, level = (row["count"], row["level"]) if row else (0, 0)
     if row and (row["last_at"] or 0) < now - FORGET_AFTER:
         count, level = 0, 0
     count += 1
     locked_until, lock = (row["locked_until"] if row else 0) or 0, 0
-    if count >= MAX_FAILS:
+    if count >= limit:
         level += 1
         lock = min(MAX_LOCK, BASE_LOCK * 2 ** (level - 1))
         locked_until, count = now + lock, 0
@@ -47,20 +78,52 @@ def register_failure(ident):
                     ON CONFLICT(key) DO UPDATE SET count=excluded.count, level=excluded.level,
                     locked_until=excluded.locked_until, last_at=excluded.last_at""",
                  (key, count, level, locked_until, now))
+    return lock
+
+
+def register_failure(ident, ip=None):
+    """Räknar ett felaktigt försök. Returnerar spärrtid i sekunder om en spärr just slog till, annars 0."""
+    per_net, total = _keys(ident, ip)
+    if not total:
+        return 0
+    now = int(time.time())
+    conn = db.connect()
+    lock = max(_bump(conn, per_net, MAX_FAILS, now), _bump(conn, total, MAX_FAILS_TOTAL, now))
     conn.commit()
     return lock
 
 
+def clear_sql(conn, ident):
+    """Tar bort båda räknarna för adressen (utan commit)."""
+    k = _key(ident)
+    if k:
+        conn.execute("DELETE FROM login_failures WHERE key=? OR substr(key, 1, ?)=?", (k, len(k) + 1, k + "|"))
+
+
+def clear_after_login(ident, ip):
+    """Lyckad inloggning: nollställ räknaren för det här nätet och den totala – men inte andra näts spärrar
+    (en angripare ska inte släppas fri för att den riktiga personen loggar in)."""
+    per_net, total = _keys(ident, ip)
+    if total:
+        conn = db.connect()
+        conn.execute("DELETE FROM login_failures WHERE key IN (?, ?)", (per_net, total))
+        conn.commit()
+
+
 def clear_failures(ident):
     conn = db.connect()
-    conn.execute("DELETE FROM login_failures WHERE key=?", (_key(ident),))
+    clear_sql(conn, ident)
     conn.commit()
 
 
 def locked_accounts():
+    """{e-post: spärrad till} – den senaste spärren för adressen, från något nät eller totalt."""
     now = int(time.time())
-    return {r["key"]: r["locked_until"] for r in db.connect().execute(
-        "SELECT key, locked_until FROM login_failures WHERE locked_until > ?", (now,))}
+    out = {}
+    for r in db.connect().execute("SELECT key, locked_until FROM login_failures WHERE locked_until > ?", (now,)):
+        k = r["key"].split("|", 1)[0]
+        out[k] = max(out.get(k, 0), r["locked_until"])
+    return out
 
 
 def fmt_wait(seconds):
@@ -159,6 +222,7 @@ def add_alert(kind, user_id=None, ident=None, ip=None, device=None, detail=None,
         "new_ip": ("Inloggning från nytt nät", f"{who} loggade in utifrån{frm}" + (f" {detail}" if detail else "") + "."),
         "locked": ("Konto spärrat", f"{who} {detail or 'spärrades efter för många felaktiga lösenord'}{frm}."),
         "blocked_attempt": ("Blockerat konto", f"{who} är blockerad men försökte logga in{frm}."),
+        "mfa_mail": ("E-post saknas", f"{who} {detail or 'kunde inte logga in: e-post är inte inställd'}."),
     }.get(kind, ("Varning", who + frm))
     from . import webpush
     webpush.notify_admins_bg("Filmkväll: " + title, text, "/anvandare#varningar", f"fk-{kind}-{user_id or ident or ''}")

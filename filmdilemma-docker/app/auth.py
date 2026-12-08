@@ -20,6 +20,7 @@ def idle_for(remember):
 
 
 _IDLE_SQL = f"(CASE WHEN COALESCE(remember,1)=1 THEN {IDLE_TTL} ELSE {SHORT_IDLE} END)"
+ROTATE_GRACE = 60                     # sekunder som en utbytt refresh-token fortfarande gäller
 TOUCH_EVERY = 300                     # uppdatera "senast använd" högst var 5:e minut
 
 
@@ -95,7 +96,9 @@ def issue_tokens(user_id, request=None, sid=None, remember=True):
         created = (old["c"] if old and old["c"] else now)
         if old and old["rem"] is not None:
             remember = bool(old["rem"])
-        conn.execute("DELETE FROM refresh_tokens WHERE sid=?", (sid,))
+        # De gamla tokens för sessionen gäller en minut till: flera flikar som förnyar samtidigt ska inte
+        # logga ut varandra. Utloggning tar ändå bort alla direkt (revoke).
+        conn.execute("UPDATE refresh_tokens SET expires=MIN(expires, ?) WHERE sid=?", (now + ROTATE_GRACE, sid))
     else:
         sid = secrets.token_urlsafe(12)
     refresh = secrets.token_urlsafe(40)
@@ -178,9 +181,21 @@ def verify_session(value):
         return None, None
 
 
+def cookie_secure(request):
+    """Ska cookien bara skickas över https? Ja när anropet kom via https (uvicorn räknar X-Forwarded-Proto bara
+    från TRUSTED_PROXIES), men också när sidan nås på PUBLIC_URL:s adress och den är https – då skyddas cookien
+    även om TRUSTED_PROXIES saknas eller är fel inställt."""
+    if request.url.scheme == "https":
+        return True
+    pub = config.PUBLIC_URL.lower()
+    if pub.startswith("https://"):
+        host = pub[8:].split("/", 1)[0].split(":", 1)[0]
+        return (request.url.hostname or "").lower() == host
+    return False
+
+
 def set_session_cookie(response, request, user_id, sid):
-    # uvicorn sätter schemat från X-Forwarded-Proto bara för betrodda proxyer (TRUSTED_PROXIES)
-    secure = request.url.scheme == "https"
+    secure = cookie_secure(request)
     # Utan "Kom ihåg mig" blir cookien en sessionscookie (försvinner när webbläsaren stängs)
     row = db.connect().execute("SELECT MIN(COALESCE(remember,1)) rem FROM refresh_tokens WHERE sid=?", (sid,)).fetchone() \
         if sid else None
@@ -237,7 +252,12 @@ def _seen(request, sid):
         if "://" in ref:
             page = "/" + ref.split("://", 1)[1].partition("/")[2].split("?")[0].split("#")[0]
     old = SEEN.get(sid)
-    SEEN[sid] = (int(time.time()), page or (old[1] if old else None))
+    now = int(time.time())
+    SEEN[sid] = (now, page or (old[1] if old else None))
+    if len(SEEN) > 2000:
+        # Glöm sessioner som inte hörts av på ett dygn (listan växer annars för evigt)
+        for k in [k for k, v in SEEN.items() if now - v[0] > 86400]:
+            SEEN.pop(k, None)
 
 
 def current_sid(request):

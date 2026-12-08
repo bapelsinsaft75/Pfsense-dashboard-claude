@@ -281,6 +281,12 @@ ASSET_VERSION = None
 _VERSIONED = re.compile(r"^/v/[0-9a-f]{6,40}(/static/.*)$")
 
 
+def _inside(path, folder):
+    """Ligger sökvägen i mappen (inte bara en mapp som börjar med samma namn, som /tmp/fd-web2)?"""
+    folder = os.path.normpath(folder)
+    return path == folder or path.startswith(folder + os.sep)
+
+
 async def spa(request: Request):
     path = request.url.path
     if path.startswith("/api/"):
@@ -289,7 +295,7 @@ async def spa(request: Request):
     if versioned:
         path = versioned.group(1)
     f = os.path.normpath(os.path.join(WEB, path.lstrip("/")))
-    if f.startswith(WEB) and os.path.isfile(f):
+    if _inside(f, WEB) and os.path.isfile(f):
         # Versionerade filer (och typsnitt) får cachas länge; allt annat valideras om varje gång
         headers = {"Cache-Control": "public, max-age=31536000, immutable"} if versioned or "/fonts/" in path \
             else {"Cache-Control": "no-cache"}
@@ -303,7 +309,7 @@ async def spa(request: Request):
 async def local_static(request):
     name = request.path_params["name"]
     f = os.path.normpath(os.path.join(LOCAL, name))
-    if f.startswith(LOCAL) and os.path.isfile(f):
+    if _inside(f, LOCAL) and os.path.isfile(f):
         return FileResponse(f, headers={"Cache-Control": "no-cache"})
     return Response(status_code=404)
 
@@ -393,29 +399,31 @@ async def login_email(request):
         blocklist.hit(bid)
         security.log_event(request, "email", False, ident=email, reason="blockerad e-postadress")
         return err("Inloggningen är blockerad. Kontakta administratören.", 403)
-    left = security.lock_status(email)
+    ip = _client_ip(request)
+    known = db.connect().execute("SELECT id FROM users WHERE auth='local' AND lower(email)=lower(?)", (email,)).fetchone()
+    left = security.lock_status(email, ip, trusted=bool(known and mfa.trusted(request, known["id"])))
     if left:
         security.log_event(request, "email", False, ident=email, reason="spärrad")
-        return err(f"För många felaktiga försök. Kontot är spärrat i {security.fmt_wait(left)} till.", 429)
+        return err(f"För många felaktiga försök. Försök igen om {security.fmt_wait(left)}.", 429)
     row = await asyncio.to_thread(accounts.authenticate, email, pw)
     if not row:
-        lock = security.register_failure(email)
-        security.log_event(request, "email", False, ident=email, reason="fel lösenord")
-        if lock:
-            log.warning("E-postkonto %s spärrat i %s s efter för många fel", email, lock)
-            urow = db.connect().execute("SELECT id FROM users WHERE lower(email)=lower(?)", (email,)).fetchone()
-            security.add_alert("locked", user_id=urow["id"] if urow else None, ident=email, request=request,
-                               detail=f"spärrat i {security.fmt_wait(lock)} efter {security.MAX_FAILS} felaktiga lösenord")
-            return err(f"För många felaktiga försök. Kontot är spärrat i {security.fmt_wait(lock)}.", 429)
-        return err("Fel e-post eller lösenord.", 401)
+        return _email_failure(request, email, "fel lösenord")
     if row["disabled"] or row["blocked"]:
+        # Samma svar som vid fel lösenord: svaret får inte avslöja att lösenordet var rätt
         security.log_event(request, "email", False, user_id=row["id"], ident=email, reason="blockerat")
         security.add_alert("blocked_attempt", user_id=row["id"], ident=email, request=request, dedupe=3600,
                            detail="med e-post och lösenord")
-        return err("Kontot är blockerat. Kontakta administratören.", 403)
-    security.clear_failures(email)
-    # Tvåstegsverifiering: en kod till kontots e-post (om inte enheten är betrodd)
+        return err(_BAD_LOGIN, 401)
+    # Tvåstegsverifiering: en kod till kontots e-post (om inte enheten är betrodd). Spärren nollställs först
+    # när hela inloggningen har lyckats.
     if mfa.needed(row) and not mfa.trusted(request, row["id"]):
+        if not mailer.configured():
+            security.log_event(request, "email", False, user_id=row["id"], ident=email,
+                               reason="inloggningskod krävs men e-post är inte inställd")
+            security.add_alert("mfa_mail", user_id=row["id"], ident=email, request=request, dedupe=3600,
+                               detail="kunde inte logga in: inloggningskod krävs men e-post (SMTP) är inte inställd")
+            return err("Inloggningskoden kan inte skickas eftersom e-post inte är inställd på servern. "
+                       "Kontakta administratören.", 503)
         try:
             cid = await mfa.start(row, remember)
         except Exception as ex:  # noqa: BLE001
@@ -428,7 +436,24 @@ async def login_email(request):
     return _finish_email_login(request, row, email, remember=remember)
 
 
+_BAD_LOGIN = "Fel e-post eller lösenord."
+
+
+def _email_failure(request, email, reason):
+    """Felaktigt lösenord eller felaktig kod: räkna mot spärren, logga och varna adminen vid spärr."""
+    lock = security.register_failure(email, _client_ip(request))
+    security.log_event(request, "email", False, ident=email, reason=reason)
+    if lock:
+        log.warning("E-postkonto %s spärrat i %s s efter för många fel", email, lock)
+        urow = db.connect().execute("SELECT id FROM users WHERE lower(email)=lower(?)", (email,)).fetchone()
+        security.add_alert("locked", user_id=urow["id"] if urow else None, ident=email, request=request,
+                           detail=f"spärrat i {security.fmt_wait(lock)} efter för många felaktiga försök")
+        return err(f"För många felaktiga försök. Försök igen om {security.fmt_wait(lock)}.", 429)
+    return err(_BAD_LOGIN if reason == "fel lösenord" else "Fel kod.", 401)
+
+
 def _finish_email_login(request, row, email, trust_token=None, remember=True):
+    security.clear_after_login(email, _client_ip(request))
     security.log_event(request, "email", True, user_id=row["id"], ident=email)
     conn = db.connect()
     conn.execute("UPDATE users SET last_login=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
@@ -439,7 +464,7 @@ def _finish_email_login(request, row, email, trust_token=None, remember=True):
     auth.set_session_cookie(resp, request, row["id"], tokens["session_id"])
     if trust_token:
         resp.set_cookie(mfa.TRUST_COOKIE, trust_token, max_age=mfa.TRUST_DAYS * 86400, httponly=True, samesite="lax",
-                        secure=request.url.scheme == "https", path="/api/local/login/")
+                        secure=auth.cookie_secure(request), path="/api/local/login/")
     return resp
 
 
@@ -457,8 +482,19 @@ async def login_email_code(request):
             log.warning("Ny inloggningskod kunde inte skickas: %s", ex)
             return err("Koden kunde inte skickas just nu. Försök igen om en stund.", 503)
         return ok({"sent": True}) if good else err(why, 400)
+    owner = mfa.challenge_user(cid)
+    orow = db.connect().execute("SELECT id, email FROM users WHERE id=?", (owner,)).fetchone() if owner else None
+    if orow and orow["email"]:
+        left = security.lock_status(orow["email"], _client_ip(request), trusted=mfa.trusted(request, orow["id"]))
+        if left:
+            return err(f"För många felaktiga försök. Försök igen om {security.fmt_wait(left)}.", 429)
     uid_, why, remember = mfa.verify(cid, b.get("code"))
     if not uid_:
+        if orow and orow["email"] and why.startswith("Fel kod"):
+            # Felaktiga koder räknas mot kontots spärr precis som felaktiga lösenord
+            resp = _email_failure(request, orow["email"], "fel inloggningskod")
+            if resp.status_code == 429:
+                return resp
         return err(why, 401)
     row = db.connect().execute("SELECT * FROM users WHERE id=?", (uid_,)).fetchone()
     if not row or row["disabled"] or row["blocked"]:
@@ -492,6 +528,8 @@ def admin_here(request):
     if _ADMIN_NETS is None:
         _ADMIN_NETS = _admin_nets() or []
         if config.ADMIN_NETWORKS.strip().lower() in ("any", "*", "all"):
+            log.warning("ADMIN_NETWORKS=%s: administratörsfunktionerna kan användas från hela internet",
+                        config.ADMIN_NETWORKS.strip())
             _ADMIN_NETS = ["any"]
     if _ADMIN_NETS == ["any"]:
         return True
@@ -1644,7 +1682,7 @@ async def auth_login_disabled(request):
 
 
 PIN_COOKIE = "fd_pin"
-_used_pins = set()
+_used_pins = {}    # pin-id -> när den användes (glöms efter en timme)
 _rate = {}
 
 
@@ -1652,16 +1690,32 @@ def _client_ip(request):
     return request.client.host if request.client else "?"
 
 
+_RATE_MAX_KEYS = 20000
+
+
 def rate_limited(request, bucket, limit, per_seconds):
-    """Enkel begränsning per IP-adress: högst `limit` anrop per `per_seconds`."""
+    """Begränsning per IP-adress (IPv6 per /64): högst `limit` anrop per `per_seconds`.
+    Listan rensas bara på gamla poster – den nollställs aldrig i klump, så många adresser kan inte
+    användas för att tömma den. Spärrarna för inloggning sparas dessutom i databasen (security.py)."""
     now = time.time()
-    key = (bucket, _client_ip(request))
-    hits = [t for t in _rate.get(key, []) if now - t < per_seconds]
+    key = (bucket, security.net_of(_client_ip(request)))
+    _, old = _rate.get(key, (per_seconds, []))
+    hits = [t for t in old if now - t < per_seconds]
     hits.append(now)
-    _rate[key] = hits
-    if len(_rate) > 5000:
-        _rate.clear()
+    _rate[key] = (per_seconds, hits)
+    if len(_rate) > _RATE_MAX_KEYS:
+        _prune_rate(now)
     return len(hits) > limit
+
+
+def _prune_rate(now):
+    for k in [k for k, (win, h) in _rate.items() if not h or now - h[-1] >= win]:
+        _rate.pop(k, None)
+    if len(_rate) > _RATE_MAX_KEYS:
+        # Fortfarande fullt: släpp adresserna med minst antal anrop först (de är längst från sin gräns), så att
+        # en flod av nya adresser inte kan nollställa den som redan är nära gränsen
+        for k, _ in sorted(_rate.items(), key=lambda kv: (len(kv[1][1]), kv[1][1][-1]))[:len(_rate) - _RATE_MAX_KEYS // 2]:
+            _rate.pop(k, None)
 
 
 def _pin_sig(pin_id):
@@ -1681,7 +1735,7 @@ async def plex_pin(request):
         return err("Kunde inte nå plex.tv.", 502)
     # PIN:en knyts till den här webbläsaren – ingen annan kan hämta inloggningen
     resp = ok(pin)
-    secure = request.url.scheme == "https"
+    secure = auth.cookie_secure(request)
     resp.set_cookie(PIN_COOKIE, f"{pin['id']}.{_pin_sig(pin['id'])}", max_age=900, httponly=True,
                     samesite="lax", secure=secure, path="/")
     return resp
@@ -1708,7 +1762,10 @@ async def plex_pin_check(request):
     except Exception as e:  # noqa: BLE001
         log.warning("Plex-inloggning: %s", e)
         return err("Något gick fel vid Plex-inloggningen.", 502)
-    _used_pins.add(pin_id)
+    now_ = time.time()
+    for k in [k for k, t in _used_pins.items() if now_ - t > 3600]:
+        _used_pins.pop(k, None)
+    _used_pins[pin_id] = now_
     brow = db.connect().execute("SELECT username, blocked, email FROM users WHERE id=?", (user_id,)).fetchone()
     bid = blocklist.check_email(brow["email"]) if brow else None
     if bid:
@@ -4332,7 +4389,7 @@ async def local_play_proxy(request):
     headers.pop("Accept", None)
     if request.headers.get("range"):
         headers["Range"] = request.headers["range"]
-    client = httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), verify=False)
+    client = plex.lan_client(httpx.Timeout(60, read=120))
     try:
         if path.endswith(".m3u8"):
             r = await client.get(url, headers=headers)
@@ -4676,6 +4733,10 @@ async def import_if_empty():
 @contextlib.asynccontextmanager
 async def lifespan(app):
     db.init()
+    try:
+        plex.seal_stored_tokens()
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Kunde inte kryptera sparade Plex-token: %s", ex)
     prepare_web()
     tasks = [asyncio.create_task(_safe(import_if_empty()))]
     if imdb.ENABLED:
@@ -4783,6 +4844,44 @@ PASSWORD_CHANGE_PATHS = {"/api/local/account", "/api/local/account/password", "/
                          "/api/v1/auth/refresh", "/api/local/session", "/api/local/config"}
 
 
+_CSRF_GET = {"/api/local/session"}     # GET som byter ut tokens: får inte heller startas från en annan webbplats
+
+
+def _origin_host(url):
+    url = (url or "").strip().lower()
+    if "://" not in url:
+        return None
+    scheme, rest = url.split("://", 1)
+    host = rest.split("/", 1)[0]
+    if ":" not in host.rsplit("]", 1)[-1]:
+        host += ":443" if scheme == "https" else ":80"
+    return host
+
+
+def _cross_site(request):
+    """Kom anropet från en annan webbplats? Moderna webbläsare säger det i Sec-Fetch-Site; äldre skickar Origin.
+    Anrop utan någon av dem (appar, curl, webhooks från servrar) räknas inte – de kan inte bära med sig någon
+    annans cookie."""
+    sfs = (request.headers.get("sec-fetch-site") or "").lower()
+    if sfs in ("cross-site", "same-site"):
+        return True
+    if sfs in ("same-origin", "none"):
+        return False
+    origin = request.headers.get("origin")
+    if not origin:
+        return False
+    if origin.strip().lower() == "null":
+        return True
+    o = _origin_host(origin)
+    allowed = {_origin_host(config.PUBLIC_URL)}
+    host = request.headers.get("host")
+    if host:
+        allowed.add(_origin_host(f"{request.url.scheme}://{host}"))
+        # Bakom en proxy som avslutar https kan schemat här vara http
+        allowed.add(_origin_host(f"https://{host}"))
+    return o not in allowed
+
+
 class SecurityMiddleware:
     """Kräver giltig Plex-inloggning (token eller sessionscookie) för allt utom inloggningssidan och
     sidans statiska filer, och lägger till säkerhetsrubriker."""
@@ -4824,6 +4923,15 @@ class SecurityMiddleware:
                                     "color:#ddd;display:grid;place-items:center;min-height:90vh'><p>Åtkomst nekad.</p>",
                                     status_code=403)
             resp.headers["Cache-Control"] = "no-store"
+            return await resp(scope, receive, send_with_headers)
+        if path.startswith("/api/") and (request.method not in ("GET", "HEAD", "OPTIONS") or path in _CSRF_GET) \
+                and _cross_site(request):
+            # Skydd mot CSRF: anrop som ändrar något får bara komma från sidan själv (inte från en annan
+            # webbplats eller underdomän, även om webbläsaren skickar med sessionscookien)
+            log.warning("Anrop från annan webbplats stoppat: %s %s (Origin %s)", request.method, path,
+                        request.headers.get("origin"))
+            resp = JSONResponse({"detail": "Anropet kom från en annan webbplats och stoppades.", "code": "cross_site"},
+                                status_code=403)
             return await resp(scope, receive, send_with_headers)
         user = None if is_public(path) else auth.user_from_request(request)
         if user and user["must_change_password"] and path not in PASSWORD_CHANGE_PATHS:

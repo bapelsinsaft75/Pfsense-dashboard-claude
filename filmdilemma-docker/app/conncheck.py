@@ -52,7 +52,7 @@ async def test_plex(srv=None):
         return r
     t0 = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT, verify=False) as c:
+        async with plex.lan_client(TIMEOUT) as c:
             idr = await c.get(f"{srv.url}/identity", headers={"Accept": "application/json"})
             r["ms"] = round((time.monotonic() - t0) * 1000)
             if idr.status_code != 200:
@@ -89,7 +89,7 @@ async def test_seerr():
     h = plex._seerr_headers()
     t0 = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT, verify=False) as c:
+        async with plex.lan_client(TIMEOUT) as c:
             st = await c.get(f"{config.SEERR_URL}/api/v1/status")
             r["ms"] = round((time.monotonic() - t0) * 1000)
             if st.status_code != 200:
@@ -131,7 +131,7 @@ async def test_qbittorrent(q):
     t0 = time.monotonic()
     hdr = {"Referer": url, "Origin": url}
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT, verify=False) as c:
+        async with plex.lan_client(TIMEOUT) as c:
             # 1. Behövs inloggning alls? (t.ex. när ditt nät är vitlistat i qBittorrent)
             ver = await c.get(f"{url}/api/v2/app/version", headers=hdr)
             r["ms"] = round((time.monotonic() - t0) * 1000)
@@ -213,7 +213,7 @@ async def test_arr(kind):
         return r
     t0 = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT, verify=False) as c:
+        async with plex.lan_client(TIMEOUT) as c:
             st = await c.get(f"{conf['url']}/api/v3/system/status", headers={"X-Api-Key": conf["key"]})
             r["ms"] = round((time.monotonic() - t0) * 1000)
             if st.status_code in (401, 403):

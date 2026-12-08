@@ -9,7 +9,7 @@ import urllib.parse
 
 import httpx
 
-from . import config, db
+from . import config, crypt, db
 
 log = logging.getLogger("plex")
 PLEX_TV = os.environ.get("PLEX_TV_API", "https://plex.tv/api/v2")  # kan bytas ut vid test
@@ -39,9 +39,48 @@ def _client():
     return httpx.AsyncClient(timeout=20)
 
 
+_LAN_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain")
+_TLS_LAX_HOSTS = {h.strip().lower() for h in os.environ.get("TLS_INSECURE_HOSTS", "").split(",") if h.strip()}
+
+
+def is_lan_host(host):
+    """Adress på ditt eget nät (privat IP, localhost, namn utan punkt eller .local/.lan …)?"""
+    import ipaddress
+    host = (host or "").strip("[]").lower()
+    if host in _TLS_LAX_HOSTS:
+        return True
+    try:
+        a = ipaddress.ip_address(host)
+        return a.is_private or a.is_loopback or a.is_link_local
+    except ValueError:
+        return "." not in host or host.endswith(_LAN_SUFFIXES)
+
+
+class _LanTransport(httpx.AsyncBaseTransport):
+    """Kontrollerar certifikatet för allt utom adresser på ditt eget nät (där Plex, Seerr och Radarr ofta har
+    egensignerade certifikat). Då kan en token inte avlyssnas om en adress pekar ut på internet.
+    Egna värdnamn med egensignerat certifikat kan läggas i TLS_INSECURE_HOSTS (kommaseparerat)."""
+
+    def __init__(self):
+        self._strict = httpx.AsyncHTTPTransport()
+        self._lax = httpx.AsyncHTTPTransport(verify=False)
+
+    async def handle_async_request(self, request):
+        t = self._lax if is_lan_host(request.url.host) else self._strict
+        return await t.handle_async_request(request)
+
+    async def aclose(self):
+        await self._strict.aclose()
+        await self._lax.aclose()
+
+
+def lan_client(timeout=20, **kw):
+    """Klient mot tjänster på ditt LAN (Plex-server, Seerr, Radarr, qBittorrent)."""
+    return httpx.AsyncClient(timeout=timeout, transport=_LanTransport(), **kw)
+
+
 def _lan_client():
-    """Klient mot tjänster på ditt LAN (Plex-server, Overseerr, Radarr) som ofta har egensignerade certifikat."""
-    return httpx.AsyncClient(timeout=20, verify=False)
+    return lan_client()
 
 
 # ---------- Servrar ----------
@@ -112,13 +151,30 @@ def tag(srv, it):
     return it
 
 
+def seal_stored_tokens():
+    """Krypterar Plex-token som sparades okrypterade av äldre versioner."""
+    conn = db.connect()
+    rows = conn.execute("""SELECT id, plex_token, server_token, server_token2 FROM users
+                           WHERE plex_token IS NOT NULL OR server_token IS NOT NULL OR server_token2 IS NOT NULL""").fetchall()
+    n = 0
+    for r in rows:
+        vals = [r["plex_token"], r["server_token"], r["server_token2"]]
+        sealed = [crypt.seal(v) for v in vals]
+        if sealed != vals:
+            conn.execute("UPDATE users SET plex_token=?, server_token=?, server_token2=? WHERE id=?", (*sealed, r["id"]))
+            n += 1
+    conn.commit()
+    if n:
+        log.info("Krypterade sparade Plex-token för %s konton", n)
+
+
 def user_tokens(urow, fallback=True):
     """Användarens token per server: {prefix: token}. fallback: e-postkonton (inga Plex-token alls) använder
     serverns egen token, som tidigare."""
     toks = {}
     keys = urow.keys() if hasattr(urow, "keys") else urow
     for s in servers():
-        t = urow[s.col] if s.col in keys else None
+        t = crypt.unseal(urow[s.col]) if s.col in keys else None
         if t:
             toks[s.prefix] = t
     if not toks and fallback:
@@ -238,14 +294,14 @@ async def login_with_token(user_token):
     if row:
         conn.execute("""UPDATE users SET username=?, email=?, thumb=?, is_admin=?, plex_token=?, server_token=?,
             server_token2=?, last_login=CURRENT_TIMESTAMP, disabled=0, verified_at=?, plex_owner=? WHERE id=?""",
-                     (name, u.get("email"), u.get("thumb"), is_admin, user_token, tokens["server_token"],
-                      tokens["server_token2"], now, owner, row["id"]))
+                     (name, u.get("email"), u.get("thumb"), is_admin, crypt.seal(user_token),
+                      crypt.seal(tokens["server_token"]), crypt.seal(tokens["server_token2"]), now, owner, row["id"]))
         uid = row["id"]
     else:
         cur = conn.execute("""INSERT INTO users(plex_id,username,email,thumb,is_admin,plex_token,server_token,
             server_token2,last_login,disabled,verified_at,plex_owner) VALUES(?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,0,?,?)""",
-                           (u["id"], name, u.get("email"), u.get("thumb"), is_admin, user_token, tokens["server_token"],
-                            tokens["server_token2"], now, owner))
+                           (u["id"], name, u.get("email"), u.get("thumb"), is_admin, crypt.seal(user_token),
+                            crypt.seal(tokens["server_token"]), crypt.seal(tokens["server_token2"]), now, owner))
         uid = cur.lastrowid
     conn.commit()
     return uid
@@ -256,7 +312,7 @@ VERIFY_EVERY = 6 * 3600
 
 async def still_has_access(user_row):
     """Har Plex-kontot fortfarande tillgång till någon av dina servrar? True/False, None om Plex inte gick att nå."""
-    token = user_row["plex_token"]
+    token = crypt.unseal(user_row["plex_token"])
     if not token:
         return False
     try:
@@ -1198,7 +1254,7 @@ async def _discover_match(c, token, title, year, tmdb_id, is_tv):
 
 async def add_to_watchlist(user_row, movie_row):
     """Lägger titeln på användarens Plex-watchlist. Returnerar (status, detalj)."""
-    token = user_row["plex_token"]
+    token = crypt.unseal(user_row["plex_token"])
     if not token:
         return "failed", "Logga in med Plex igen så att din watchlist kan uppdateras."
     is_tv = (movie_row["media_type"] or "movie") == "tv"
@@ -1220,7 +1276,7 @@ async def add_to_watchlist(user_row, movie_row):
 
 async def remove_from_watchlist(user_row, movie_row):
     """Tar bort titeln från användarens Plex-watchlist (annars kan Seerr skapa önskan igen). True om det gick."""
-    token = user_row["plex_token"] if user_row and "plex_token" in user_row.keys() else None
+    token = crypt.unseal(user_row["plex_token"]) if user_row and "plex_token" in user_row.keys() else None
     if not token:
         return False
     is_tv = (movie_row["media_type"] or "movie") == "tv"

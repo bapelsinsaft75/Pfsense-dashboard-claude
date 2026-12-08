@@ -51,9 +51,9 @@ def user_enabled(u):
 
 
 def needed(u):
-    """Ska koden krävas vid den här inloggningen? Utan fungerande e-post släpps inloggningen igenom (annars låses
-    alla ute) – det syns som en varning hos administratören."""
-    return user_enabled(u) and mailer.configured()
+    """Ska koden krävas vid den här inloggningen? Gäller även när e-post inte är inställd – då stoppas
+    inloggningen hellre än att koden hoppas över utan att någon märker det."""
+    return user_enabled(u)
 
 
 def mask(email):
@@ -99,6 +99,12 @@ async def start(u, remember=True):
     return cid
 
 
+def challenge_user(cid):
+    """Kontot som en utmaning gäller (för att räkna felaktiga koder mot kontots spärr)."""
+    c = _get(cid) if cid else None
+    return c["user_id"] if c else None
+
+
 def _get(cid):
     return db.connect().execute("SELECT * FROM mfa_challenges WHERE id_hash=?", (_h(cid),)).fetchone()
 
@@ -109,6 +115,8 @@ async def resend(cid):
     now = int(time.time())
     if not c or c["used"]:
         return False, "Inloggningen har gått ut. Börja om."
+    if c["tries"] >= MAX_TRIES:
+        return False, "För många felaktiga koder. Börja om med lösenordet."
     if c["sends"] >= MAX_SENDS:
         return False, "Du har fått för många koder. Börja om med lösenordet."
     if now - (c["last_sent"] or 0) < RESEND_WAIT:
@@ -118,7 +126,7 @@ async def resend(cid):
         return False, "Inloggningen har gått ut. Börja om."
     code = _code()
     conn = db.connect()
-    conn.execute("""UPDATE mfa_challenges SET code_hash=?, expires_at=?, tries=0, sends=sends+1, last_sent=?
+    conn.execute("""UPDATE mfa_challenges SET code_hash=?, expires_at=?, sends=sends+1, last_sent=?
                     WHERE id_hash=?""", (_h(code), now + CODE_TTL, now, _h(cid)))
     conn.commit()
     subject, text, body = _email(code, u["username"] or "")

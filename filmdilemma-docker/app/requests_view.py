@@ -69,7 +69,7 @@ async def _qbit_one(q):
         return st["torrents"]
     url = q["url"]
     try:
-        async with httpx.AsyncClient(timeout=8, verify=False) as c:
+        async with plex.lan_client(8) as c:
             if q["username"] and not st["sid"]:
                 from . import conncheck
                 ok, sid, _why = await conncheck.qbit_login(c, q)

@@ -87,7 +87,9 @@ TRUSTED_PROXIES = ",".join(x.strip() for x in env("TRUSTED_PROXIES").split(",") 
 # Adminsidorna (Användare, Anslutningar) går bara att använda från dessa nät. Standard: hemmanät (privata
 # adresser). "any" = varifrån som helst. Bakom HAProxy måste TRUSTED_PROXIES vara satt, annars ser alla
 # besökare ut att komma från pfSense (ett privat nät).
-ADMIN_NETWORKS = env("ADMIN_NETWORKS", "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,127.0.0.0/8,::1/128,fc00::/7")
+# 100.64.0.0/10 (CGNAT) ingår inte längre som standard: där finns även mobiloperatörers kunder. Använder du
+# Tailscale eller liknande, lägg till nätet själv i ADMIN_NETWORKS.
+ADMIN_NETWORKS = env("ADMIN_NETWORKS", "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,127.0.0.0/8,::1/128,fc00::/7")
 
 # Content-Security-Policy: "enforce" (standard), "report" (bara varna i webbläsarens konsol) eller "off"
 CSP_MODE = (env("CSP_MODE", "enforce") or "enforce").lower()
@@ -100,14 +102,47 @@ PLEX_DISCOVER_URL = env("PLEX_DISCOVER_URL", "https://discover.provider.plex.tv"
 PLEX_METADATA_URL = env("PLEX_METADATA_URL", "https://metadata.provider.plex.tv").rstrip("/")       # valfri, för IMDb-betyg när Plex saknar dem
 
 
+_SECRET = None
+
+
 def secret_key():
+    """Nyckeln som signerar inloggningar och krypterar sparade Plex-token.
+    SECRET_KEY (miljövariabel) används i första hand. Annars sparas nyckeln i filen secret.key i datamappen –
+    inte i databasen, så att en kopia av databasen inte räcker för att förfalska inloggningar. En nyckel som
+    tidigare låg i databasen flyttas dit (inloggningarna fortsätter gälla)."""
+    global _SECRET
+    if _SECRET:
+        return _SECRET
     key = env("SECRET_KEY")
-    if key:
-        return key
-    key = db.get_meta("secret_key")
     if not key:
-        key = secrets.token_urlsafe(48)
-        db.set_meta("secret_key", key)
+        path = os.path.join(db.DATA_DIR, "secret.key")
+        try:
+            with open(path, encoding="utf-8") as fh:
+                key = fh.read().strip()
+        except FileNotFoundError:
+            key = ""
+        old = db.get_meta("secret_key")
+        if not key:
+            key = old or secrets.token_urlsafe(48)
+            try:
+                os.makedirs(db.DATA_DIR, exist_ok=True)
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(key)
+            except FileExistsError:
+                with open(path, encoding="utf-8") as fh:      # en annan tråd hann före
+                    key = fh.read().strip()
+            except OSError:
+                # Går inte att skriva filen: behåll nyckeln i databasen hellre än att alla loggas ut
+                if not old:
+                    db.set_meta("secret_key", key)
+                _SECRET = key
+                return key
+        if old:
+            conn = db.connect()
+            conn.execute("DELETE FROM meta WHERE key='secret_key'")
+            conn.commit()
+    _SECRET = key
     return key
 
 

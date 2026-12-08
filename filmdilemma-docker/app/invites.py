@@ -85,15 +85,27 @@ def accept(token, name, email, password):
     if r["email"]:
         email = r["email"]
     p = json.loads(r["perms"] or "{}")
+    conn = db.connect()
+    # Lägg beslag på inbjudan först (i ett enda steg), så att två samtidiga anrop med samma länk inte kan
+    # skapa två konton
+    claimed = conn.execute("UPDATE invites SET used_at=? WHERE id=? AND used_at IS NULL AND COALESCE(revoked,0)=0 AND expires_at>=?",
+                           (int(time.time()), r["id"], int(time.time()))).rowcount
+    conn.commit()
+    if not claimed:
+        raise InviteError("Inbjudan är inte giltig längre. Be om en ny länk.")
     try:
         uid = accounts.create(r["created_by"], name, email, password, p.get("sections"), False,
                               bool(p.get("movies")), bool(p.get("tv")), p.get("per_week", 3))
-    except accounts.AccountError as ex:
-        raise InviteError(str(ex)) from ex
-    conn = db.connect()
+    except BaseException as ex:
+        conn.rollback()
+        conn.execute("UPDATE invites SET used_at=NULL WHERE id=?", (r["id"],))   # lämna tillbaka inbjudan
+        conn.commit()
+        if isinstance(ex, accounts.AccountError):
+            raise InviteError(str(ex)) from ex
+        raise
     # Lösenordet valde personen själv – inget byte vid första inloggningen
     conn.execute("UPDATE users SET must_change_password=0 WHERE id=?", (uid,))
-    conn.execute("UPDATE invites SET used_at=?, used_by=? WHERE id=?", (int(time.time()), uid, r["id"]))
+    conn.execute("UPDATE invites SET used_by=? WHERE id=?", (uid, r["id"]))
     conn.commit()
     return uid
 
