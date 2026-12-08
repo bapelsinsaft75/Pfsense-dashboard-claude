@@ -841,13 +841,17 @@
       function openPanel() {
         linkOpen = it.id; panel.hidden = false; panel.innerHTML = "";
         var form = el("form", "rq-link-form");
-        var inp = el("input"); inp.type = "search"; inp.value = it.title; inp.setAttribute("aria-label", "Sök titel i Plex");
+        var inp = el("input"); inp.type = "search"; inp.value = it.title; inp.setAttribute("aria-label", "Sök titel i Plex eller klistra in länk från Plex");
+        inp.placeholder = "Titel, eller klistra in länken från Plex";
         var go = el("button", "btn small-btn", "Sök"); go.type = "submit";
         var cl = el("button", "btn small-btn", "Stäng"); cl.type = "button";
         cl.addEventListener("click", function (e) { e.stopPropagation(); linkOpen = null; panel.hidden = true; });
         form.appendChild(inp); form.appendChild(go); form.appendChild(cl);
         var list = el("ul", "rq-link-list");
-        panel.appendChild(form); panel.appendChild(list);
+        panel.appendChild(form);
+        panel.appendChild(el("p", "small rq-link-tip", "Tips: öppna filmen i Plex, kopiera adressen i webbläsaren och klistra in den här."));
+        panel.appendChild(list);
+        inp.addEventListener("paste", function () { setTimeout(function () { if (/library(\/|%2F)metadata/i.test(inp.value)) find(); }, 0); });
         var first = true;
         async function find() {
           list.innerHTML = ""; list.appendChild(el("li", "small", "Söker i Plex …"));

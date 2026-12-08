@@ -1079,6 +1079,48 @@ async def search_library(query, kind=None, limit=25):
     return out[:limit]
 
 
+_URL_KEY = re.compile(r"/library/metadata/(\d+)")
+_URL_SRV = re.compile(r"/server/([A-Za-z0-9]{6,64})")
+
+
+async def item_from_url(text):
+    """Admin klistrade in en länk från Plex (t.ex. .../details?key=/library/metadata/123). -> en sökträff eller None.
+    Servern väljs efter id:t i länken; utan id gäller huvudservern."""
+    from urllib.parse import unquote
+    t = unquote(unquote(str(text or "")))
+    m = _URL_KEY.search(t)
+    if not m:
+        return None
+    ms = _URL_SRV.search(t)
+    srv = PRIMARY
+    if ms:
+        mid = ms.group(1).lower()
+        srv = next((x for x, i in await _identities() if str(i).lower() == mid), None)
+        if not srv:
+            raise ValueError("Länken pekar på en Plex-server som sidan inte är kopplad till.")
+    if not (srv.url and srv.token):
+        return None
+    async with _lan_client() as c:
+        r = await c.get(f"{srv.url}/library/metadata/{m.group(1)}", headers=_headers(srv.token), timeout=30)
+    if r.status_code != 200:
+        raise ValueError("Titeln i länken finns inte i Plex.")
+    it = (r.json()["MediaContainer"].get("Metadata") or [None])[0]
+    if not it:
+        raise ValueError("Titeln i länken finns inte i Plex.")
+    tag(srv, it)
+    rk = str(it["ratingKey"])
+    conn = db.connect()
+    row = conn.execute("SELECT tmdb_id, section_key FROM plex_items WHERE rating_key=?", (rk,)).fetchone()
+    lib = it.get("librarySectionTitle")
+    if not lib and row:
+        s = conn.execute("SELECT title FROM plex_sections WHERE key=?", (row["section_key"],)).fetchone()
+        lib = s["title"] if s else None
+    return {"rating_key": rk, "title": it.get("title"), "year": it.get("year"), "type": it.get("type"),
+            "library": lib or "Plex", "section_key": str(it.get("librarySectionID") or ""),
+            "thumb": bool(it.get("thumb")), "episodes": it.get("leafCount"), "seasons": it.get("childCount"),
+            "linked_to": row["tmdb_id"] if row else None}
+
+
 async def link_item(rating_key, lid):
     """Koppla en Plex-titel till en titel på sidan (lokalt id). Gäller även efter kommande synkar."""
     rk = str(rating_key)

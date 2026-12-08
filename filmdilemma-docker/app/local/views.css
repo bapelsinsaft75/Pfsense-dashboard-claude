@@ -277,6 +277,7 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .rq-link-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .fd-local-root .rq-link-form input{flex:1 1 180px;min-width:0;width:auto}
 .fd-local-root .rq-link-form .btn{width:auto!important}
+.fd-local-root .rq-link-tip{margin:6px 0 0;opacity:.8}
 .fd-local-root .rq-link-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
 .fd-local-root .rq-link-list li{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:8px;background:var(--surface-1,transparent);border:1px solid var(--hairline)}
 .fd-local-root .rq-link-list img{width:34px;height:51px;object-fit:cover;border-radius:4px;flex:none}

@@ -3349,6 +3349,20 @@ async def local_request_plex_candidates(request):
             queries.append(orig)
     kind = "show" if it["media_type"] == "tv" else "movie"
     res, seen = [], set()
+    if "/library/metadata/" in asked or "%2Flibrary%2Fmetadata%2F" in asked:
+        # Inklistrad länk från Plex: visa just den titeln
+        try:
+            hit = await plex.item_from_url(asked)
+        except ValueError as ex:
+            return err(str(ex), 400)
+        except Exception as ex:  # noqa: BLE001
+            log.warning("Uppslag av Plex-länk misslyckades: %s", ex)
+            return err("Kunde inte nå Plex just nu.", 502)
+        if hit and hit["type"] not in ("movie", "show"):
+            return err("Länken pekar inte på en film eller serie. Öppna själva filmen/serien i Plex och kopiera länken.", 400)
+        queries = []
+        res = [hit] if hit else []
+        q = "länken"
     try:
         for qq in queries:
             for r in await plex.search_library(qq, kind):
