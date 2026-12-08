@@ -22,6 +22,14 @@ DEFAULTS = [
     {"key": "imdb-top-tv", "title": "IMDb Top 250 TV shows", "note": "IMDb",
      "url": "https://www.imdb.com/chart/toptv/"},
 ]
+# Inbyggda samlingar (byggs av awards.py/critics.py, inte av en länk). Kan slås av, flyttas och tas bort som andra.
+BUILTIN = [
+    {"key": "books", "title": "Book Adaptations", "note": "Filmer från böcker", "list_id": 126328, "sort": "rating"},
+    {"key": "sight-and-sound", "title": "Sight & Sound", "note": "BFI:s kritikeromröstning", "list_id": 96326},
+    {"key": "tspdt", "title": "TSPDT", "note": "Kritikernas 1 000 bästa", "list_id": 66326},
+    {"key": "a24", "title": "A24", "note": "Studio", "list_id": 126329, "sort": "rating"},
+    {"key": "criterion", "title": "Criterion", "note": "The Criterion Collection", "list_id": 126330},
+]
 TMDB_CHARTS = {
     "movie/top-rated": "/movie/top_rated", "movie": "/movie/popular", "movie/now-playing": "/movie/now_playing",
     "movie/upcoming": "/movie/upcoming", "tv/top-rated": "/tv/top_rated", "tv": "/tv/popular",
@@ -63,6 +71,11 @@ def config():
         cfg = {"enabled": True, "items": [dict(d, enabled=True, list_id=LIST_BASE + i + 1)
                                           for i, d in enumerate(DEFAULTS)]}
         save(cfg)
+    if not cfg.get("builtin_v1"):      # lägg till de inbyggda samlingarna en gång (borttagna kommer inte tillbaka)
+        have = {i["key"] for i in cfg["items"]}
+        cfg["items"] += [dict(b, enabled=True, builtin=True, url="") for b in BUILTIN if b["key"] not in have]
+        cfg["builtin_v1"] = True
+        save(cfg)
     return cfg
 
 
@@ -87,8 +100,10 @@ def items(include_disabled=False):
     cfg = config()
     st = _state()
     conn = db.connect()
+    lids = [int(i["list_id"]) for i in cfg["items"]] or [0]
     counts = {r[0]: r[1] for r in conn.execute(
-        "SELECT list_id, COUNT(*) FROM list_movies WHERE list_id >= ? GROUP BY list_id", (LIST_BASE,))}
+        "SELECT lm.list_id, COUNT(*) FROM list_movies lm JOIN movies m ON m.id=lm.movie_id WHERE lm.list_id IN (%s) "
+        "GROUP BY lm.list_id" % ",".join(map(str, lids)))}
     out = []
     for it in cfg["items"]:
         if not include_disabled and not it.get("enabled", True):
@@ -97,7 +112,9 @@ def items(include_disabled=False):
         s = st.get(it["key"]) or {}
         out.append({"key": it["key"], "title": it["title"], "note": it.get("note") or "", "url": it["url"],
                     "enabled": it.get("enabled", True), "list_id": it["list_id"], "count": n,
-                    "href": ("/movies?list_id=%d&sort_by=list_position&sort_order=asc&page=1" % it["list_id"]) if n else None,
+                    "builtin": bool(it.get("builtin")),
+                    "href": (("/movies?list_id=%d&sort_by=rating&sort_order=desc&page=1" if it.get("sort") == "rating" else
+                              "/movies?list_id=%d&sort_by=list_position&sort_order=asc&page=1") % it["list_id"]) if n else None,
                     "built_at": s.get("at"), "error": s.get("error"), "building": bool(s.get("building"))})
     return out
 
@@ -148,6 +165,8 @@ def remove(key):
         return False
     cfg["items"] = [i for i in cfg["items"] if i["key"] != key]
     save(cfg)
+    if hit[0].get("builtin"):          # listan används även av märken och filter – behåll den
+        return True
     conn = db.connect()
     with conn:
         conn.execute("DELETE FROM list_movies WHERE list_id=?", (hit[0]["list_id"],))
@@ -285,7 +304,7 @@ async def build_one(it):
 async def build(keys=None):
     async with _lock:
         for it in config()["items"]:
-            if keys is not None and it["key"] not in keys:
+            if (keys is not None and it["key"] not in keys) or it.get("builtin"):
                 continue
             _set_state(it["key"], building=True)
             try:
@@ -308,9 +327,9 @@ async def loop():
         _set_state(k, building=False)
     while True:
         st = _state()
-        stale = [i["key"] for i in config()["items"]
-                 if time.time() - int((st.get(i["key"]) or {}).get("at") or 0) > 86400
-                 or (st.get(i["key"]) or {}).get("error")]
+        stale = [i["key"] for i in config()["items"] if not i.get("builtin") and (
+                 time.time() - int((st.get(i["key"]) or {}).get("at") or 0) > 86400
+                 or (st.get(i["key"]) or {}).get("error"))]
         if stale:
             await build(stale)
         await asyncio.sleep(3600)

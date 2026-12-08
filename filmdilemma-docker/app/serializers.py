@@ -1,5 +1,6 @@
 """Gör om databasrader till de JSON-format som Film Dilemma-frontenden förväntar sig."""
 from . import db
+from . import awards
 from . import config
 from .languages import lang_name
 
@@ -80,6 +81,10 @@ def movie_card(row, st: UserState = None):
         "imdb_id": row["imdb_id"],
         "media_type": (row["media_type"] if "media_type" in row.keys() else None) or "movie",
     }
+    try:
+        d.update(awards.card_extras(mid))
+    except Exception:  # noqa: BLE001  märken får aldrig fälla ett filmkort
+        pass
     if st is not None:
         d["my_rating"] = st.ratings.get(mid)
         d["in_watchlist"] = mid in st.watchlist
@@ -136,7 +141,7 @@ def movie_detail(row, st: UserState):
         "has_partner_reviews": False,
         "similar_section_disabled": False,
         "similar_data_insufficient": False,
-        "awards": [],
+        "awards": _awards(row["id"]),
         "book_links": [],
         "music_affiliate": None,
         "founder_note": None,
@@ -145,6 +150,13 @@ def movie_detail(row, st: UserState):
         "plex": plex_info(row["id"], st),
     })
     return d
+
+
+def _awards(mid):
+    try:
+        return awards.detail_awards(mid)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def crew_photos(row):

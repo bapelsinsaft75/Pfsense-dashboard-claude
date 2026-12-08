@@ -3,7 +3,7 @@ import json
 import math
 import os
 
-from . import db
+from . import db, awards
 from .languages import lang_code
 from .serializers import UserState, movie_card
 
@@ -326,6 +326,11 @@ def search(params, user_id=None):
         args.append(person_name)
         if person_role:
             args.append(person_role)
+
+    aw_sql, aw_args = awards.search_where(params.get("award_events"), params.get("award_categories"))
+    if aw_sql:
+        where.append(aw_sql)
+        args += aw_args
 
     list_id = _num(params, "list_id", int)
     if list_id:

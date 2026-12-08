@@ -1117,7 +1117,7 @@
       d.items.forEach(function (i, idx) {
         var on = el("input", { type: "checkbox", "aria-label": "Aktiv" }); on.checked = i.enabled;
         on.addEventListener("change", function () { call("/api/local/admin/collections/" + i.key, "PUT", { enabled: on.checked }); });
-        var st = i.building ? "Hämtar listan …" : i.error ? "Fel: " + i.error : i.count ? i.count + " titlar · uppdaterad " + fmt(i.built_at) : "Inte hämtad än";
+        var st = i.building ? "Hämtar listan …" : i.error ? "Fel: " + i.error : i.builtin ? (i.count ? i.count + " titlar · uppdateras automatiskt" : "Hämtas i bakgrunden …") : i.count ? i.count + " titlar · uppdaterad " + fmt(i.built_at) : "Inte hämtad än";
         function mv(dir) {
           var keys = d.items.map(function (x) { return x.key; });
           var j = idx + dir; if (j < 0 || j >= keys.length) return;
@@ -1130,11 +1130,11 @@
         re.onclick = function () { call("/api/local/admin/collections/" + i.key, "PUT", { rebuild: 1 }).then(poll); };
         var rm = el("button", { type: "button", class: "fd-colld-b fd-colld-rm", "aria-label": "Ta bort", text: "Ta bort" });
         rm.onclick = function () { if (confirm("Ta bort ”" + i.title + "”?")) call("/api/local/admin/collections/" + i.key, "DELETE"); };
-        var src = el("a", { href: i.url, target: "_blank", rel: "noopener", class: "fd-colld-src", text: i.url.replace(/^https?:\/\/(www\.)?/, "") });
+        var src = i.builtin ? el("span", { class: "fd-colld-src", text: i.note || "" }) : el("a", { href: i.url, target: "_blank", rel: "noopener", class: "fd-colld-src", text: i.url.replace(/^https?:\/\/(www\.)?/, "") });
         ul.appendChild(el("li", { class: "fd-colld-item" + (i.enabled ? "" : " is-off") }, [
           el("label", { class: "fd-colld-on" }, [on]),
           el("div", { class: "fd-colld-txt" }, [el("b", { text: i.title }), src, el("small", { class: i.error ? "is-err" : "", text: st })]),
-          el("div", { class: "fd-colld-acts" }, [up, dn, re, rm])]));
+          el("div", { class: "fd-colld-acts" }, i.builtin ? [up, dn, rm] : [up, dn, re, rm])]));
       });
       body.appendChild(ul);
       var f = el("form", { class: "fd-colld-add" });

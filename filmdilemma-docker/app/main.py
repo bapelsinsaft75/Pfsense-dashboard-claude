@@ -30,7 +30,7 @@ from . import pfsense
 from . import calendar_view
 from . import swipe
 from . import newsletter
-from . import mfa, selfupdate, quotes, fixer, extras, critics
+from . import mfa, selfupdate, quotes, fixer, extras, critics, awards
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
@@ -2405,7 +2405,22 @@ async def list_similar(request):
 
 @route("/api/v1/utils/curated-list-ids", methods=("GET",))
 async def curated_ids(request):
-    return ok([r[0] for r in db.connect().execute("SELECT id FROM lists WHERE kind='collection' LIMIT 500")])
+    return ok({"tspdt_list_id": awards.TSPDT, "sight_and_sound_list_id": awards.SS, "a24_list_id": awards.A24,
+               "criterion_list_id": awards.CRITERION, "book_adaptations_list_id": awards.BOOKS,
+               "oscars_best_picture_list_id": awards.OSCARS_BP, "founder_picks_list_id": None})
+
+
+@route("/api/v1/awards/events", methods=("GET",))
+async def awards_events(request):
+    wr = (request.query_params.get("with_results_only") or "true").lower() != "false"
+    return ok(await asyncio.to_thread(awards.events, wr))
+
+
+@route("/api/v1/awards/categories", methods=("GET",))
+async def awards_categories(request):
+    qp = request.query_params
+    wr = (qp.get("with_results_only") or "true").lower() != "false"
+    return ok(await asyncio.to_thread(awards.categories, qp.get("event_slug"), wr))
 
 
 # ------------------------------------------------------------------ personer
@@ -4680,10 +4695,20 @@ async def lifespan(app):
     tasks.append(asyncio.create_task(_safe(notices.loop())))
     tasks.append(asyncio.create_task(_safe(quotes.loop())))
     tasks.append(asyncio.create_task(_safe(asyncio.to_thread(_quiz_pool))))  # bygg quiz-urvalet i förväg
-    tasks.append(asyncio.create_task(_safe(critics.sync())))  # TSPDT och Sight and Sound
+    tasks.append(asyncio.create_task(_safe(_lists_loop())))  # TSPDT, Sight and Sound, priser, Criterion, A24, böcker
     yield
     for t in tasks:
         t.cancel()
+
+
+async def _lists_loop():
+    await critics.sync()
+    while True:
+        try:
+            await awards.sync()
+        except Exception:  # noqa: BLE001
+            log.exception("Samlingar och priser")
+        await asyncio.sleep(86400)
 
 
 # ------------------------------------------------------------------ spärr: inloggning krävs
