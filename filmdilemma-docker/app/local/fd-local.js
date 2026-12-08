@@ -612,7 +612,7 @@
     menu.innerHTML = "";
     if (!d) { menu.appendChild(el("span", { class: "fd-plex-empty", text: "Laddar …" })); return; }
     if (d.pending.length) {
-      menu.appendChild(el("div", { class: "fd-mega-h", text: "Aktiva" }));
+      menu.appendChild(el("div", { class: "fd-mega-h", text: "Pågående" }));
       d.pending.forEach(function (p) {
         var pct = p.progress != null ? Math.round(p.progress) : null;
         var st = p.failed ? "fail" : pct != null ? "dl" : (/godk|väntar/i.test(p.summary || "") ? "wait" : "busy");
