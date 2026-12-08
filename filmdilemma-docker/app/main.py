@@ -30,7 +30,7 @@ from . import pfsense
 from . import calendar_view
 from . import swipe
 from . import newsletter
-from . import mfa, selfupdate, quotes, fixer, extras, critics, awards
+from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
@@ -4696,6 +4696,7 @@ async def lifespan(app):
     tasks.append(asyncio.create_task(_safe(quotes.loop())))
     tasks.append(asyncio.create_task(_safe(asyncio.to_thread(_quiz_pool))))  # bygg quiz-urvalet i förväg
     tasks.append(asyncio.create_task(_safe(_lists_loop())))  # TSPDT, Sight and Sound, priser, Criterion, A24, böcker
+    tasks.append(asyncio.create_task(_safe(listsv.loop())))  # svenska listnamn (via OpenAI om nyckel finns)
     yield
     for t in tasks:
         t.cancel()

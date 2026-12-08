@@ -215,6 +215,33 @@
     "A wrong pick reveals the genres and the director.": "Ett fel val visar genrerna och regissören.",
     "A wrong pick reveals the third still and the director.": "Ett fel val visar den tredje bilden och regissören.",
     "This round has expired. Load the next movie to keep playing.": "Rundan har gått ut. Hämta nästa film för att spela vidare.",
+    "Cookies keep you signed in, and analytics show which pages work.": "Kakor håller dig inloggad, och statistiken visar vilka sidor som fungerar.",
+    "Privacy Policy": "Integritetspolicy", "Watch on Amazon": "Se på Amazon", "Ask": "Fråga",
+    "Find your next movie on Filmkväll": "Hitta din nästa film på Filmkväll", "Find your next movie": "Hitta din nästa film",
+    "Describe your dilemma": "Beskriv ditt filmdilemma", "Watch the tour": "Se rundturen", "Advanced": "Avancerat",
+    "Hide advanced": "Dölj avancerat", "View all": "Visa alla", "TSPDT Top 1000": "TSPDT topp 1000", "View list": "Visa listan",
+    "Documentaries": "Dokumentärer", "Movie lists": "Filmlistor", "View all lists": "Visa alla listor",
+    "From the critics' polls": "Från kritikeromröstningarna", "Shuffle": "Blanda", "Rated highest": "Högst betyg",
+    "Great older films": "Äldre favoriter", "Sight and Sound Top 250": "Sight and Sound topp 250",
+    "Most listed films": "Mest listade filmer", "Back to top": "Till toppen", "Product": "Produkt", "About": "Om",
+    "How it works": "Så fungerar det", "Get the app": "Hämta appen", "Video tour": "Videorundtur", "Video Guides": "Videoguider",
+    "Explore": "Utforska", "Franchises": "Filmserier", "For Film Critics": "För filmkritiker", "Contact": "Kontakt",
+    "Legal": "Juridik", "Terms": "Villkor", "Disclaimer": "Ansvarsfriskrivning", "Sounds: Off": "Ljud: av", "Sounds: On": "Ljud: på",
+    "Some content on this site is sourced from Wikipedia and is available under the": "En del innehåll på sidan kommer från Wikipedia och är tillgängligt under",
+    "; additional terms may apply. Wikipedia® is a registered trademark of the Wikimedia Foundation, Inc.": "; ytterligare villkor kan gälla. Wikipedia® är ett registrerat varumärke som tillhör Wikimedia Foundation, Inc.",
+    "Dialogue data via": "Dialogdata via",
+    "This website uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.": "Den här sajten använder TMDB och TMDB:s API men är inte godkänd, certifierad eller på annat sätt stödd av TMDB.",
+    "Recently viewed": "Senast visade", "Random movie settings": "Inställningar för slumpad film", "Buy me a coffee": "Bjud på en kaffe",
+    "Search movie or tv-show": "Sök film eller serie", "Open The Fixer chat": "Öppna The Fixer", "New chat": "Ny chatt",
+    "Your chats": "Dina chattar", "Expand The Fixer chat": "Förstora The Fixer", "Minimize The Fixer": "Minimera The Fixer",
+    "Copy message": "Kopiera meddelandet", "Report this answer": "Rapportera svaret", "Privacy details": "Integritetsdetaljer",
+    "Open menu": "Öppna menyn", "Filters": "Filter", "Play Trailer": "Spela trailer", "Previous lists": "Föregående listor",
+    "Save this list": "Spara listan", "Next lists": "Nästa listor", "Previous collections": "Föregående samlingar",
+    "Next collections": "Nästa samlingar", "Previous awards and festivals": "Föregående priser och festivaler",
+    "Next awards and festivals": "Nästa priser och festivaler", "Previous": "Föregående", "Mark this movie as watched": "Markera som sedd",
+    "Rate this film": "Betygsätt filmen", "Rate": "Betygsätt", "Add to Watchlist": "Lägg till i bevakningslistan",
+    "Remove from Watchlist": "Ta bort från bevakningslistan", "Magnifier View": "Förstoringsvy", "You might also enjoy": "Du kanske också gillar",
+    "Click to un-mark as watched": "Klicka för att avmarkera som sedd", "Browse all": "Bläddra bland alla",
     "IMDb Top 250 movies": "IMDb Topp 250 filmer", "IMDb Top 250 TV shows": "IMDb Topp 250 serier",
     "TMDb Top rated TV": "TMDb högst rankade serier", "TMDb Top rated movies": "TMDb högst rankade filmer",
     "Collections": "Samlingar", "Awards and festivals": "Priser och festivaler", "Award winners": "Prisvinnare",
@@ -225,6 +252,12 @@
     "Reveal bundle not ready": "Svaret är inte klart än", "Something went quiet.": "Något gick fel.", "Retry": "Försök igen"
   };
   var SV_ATTRS = ["placeholder", "aria-label", "title"];
+  var SV_GENRE = { comedy: "komedi", drama: "drama", horror: "skräck", action: "action", thriller: "thriller", romance: "romantik",
+    romantic: "romantik", animation: "animerade ", animated: "animerade ", "sci-fi": "sci-fi-", "science fiction": "sci-fi-",
+    crime: "kriminal", war: "krigs", western: "western", documentary: "dokumentär", family: "familje", fantasy: "fantasy",
+    mystery: "mysterie", adventure: "äventyrs", music: "musik", musical: "musikal", history: "historiska ", heist: "kupp",
+    christmas: "jul", sports: "sport", sport: "sport", superhero: "superhjälte", zombie: "zombie", spy: "spion", disaster: "katastrof" };
+  function svGenre(g) { var k = String(g).toLowerCase(); return SV_GENRE[k] != null ? SV_GENRE[k] : k + "-"; }
   function svWord(t) {
     if (SV[t]) return SV[t];
     var m = /^Hide: (.+)$/.exec(t); if (m) return "Dölj: " + (SV[m[1]] || m[1]);
@@ -233,6 +266,17 @@
     m = /^Round (\d+)$/.exec(t); if (m) return "Runda " + m[1];
     m = /^Next round \((\d+\/\d+)\)$/.exec(t); if (m) return "Nästa runda (" + m[1] + ")";
     m = /^(\d+) ?pts?$/.exec(t); if (m) return m[1] + " p";
+    m = /^(\d+) movies?( ·)?$/.exec(t); if (m) return m[1] + " filmer" + (m[2] || "");
+    m = /^Best movies about (.+)$/.exec(t); if (m) return "Bästa filmerna om " + m[1];
+    m = /^Best (.+?) movies of the (\d{4})s$/.exec(t); if (m) return "Bästa " + svGenre(m[1]) + "filmerna från " + m[2] + "-talet";
+    m = /^Best (.+?) movies$/.exec(t); if (m) return "Bästa " + svGenre(m[1]) + "filmerna";
+    m = /^Tonight's theme: (.+?) movies$/.exec(t); if (m) return "Kvällens tema: " + svGenre(m[1]) + "filmer";
+    m = /^New in (\d{4})$/.exec(t); if (m) return "Nytt " + m[1];
+    m = /^Top (\d+) ·$/.exec(t); if (m) return "Topp " + m[1] + " ·";
+    m = /^The (\d{4})s$/.exec(t); if (m) return m[1] + "-talet";
+    m = /^Site rating: (.+)$/.exec(t); if (m) return "Betyg: " + m[1];
+    m = /^Show (\d+) more$/.exec(t); if (m) return "Visa " + m[1] + " till";
+    if (/Up to \d+ searches a day\./.test(t)) return t.replace(/\.?\. Up to (\d+) searches a day\./g, ". Upp till $1 sökningar per dag.");
     m = /^STREAK (\d+)$/.exec(t); if (m) return "SVIT " + m[1];
     m = /^CORRECT! \+(\d+)$/.exec(t); if (m) return "RÄTT! +" + m[1];
     m = /^Guessed on try (\d+)$/.exec(t); if (m) return "Gissade rätt på försök " + m[1];
@@ -245,7 +289,7 @@
   function svRoots() {
     var roots = Array.prototype.slice.call(document.querySelectorAll(".movies-filter-sidebar, [role=listbox], [role=menu], [role=dialog], [data-radix-popper-content-wrapper]"));
     if (/^\/(movies|discover)(\/quote-quiz)?\/?$/.test(location.pathname) || /^\/play\//.test(location.pathname)) { var mn = document.querySelector("main"); if (mn) roots.push(mn); }
-    if (location.pathname === "/") document.querySelectorAll('section[aria-label="Collections"], section[aria-label="Awards and festivals"]').forEach(function (n) { roots.push(n); });
+    if (location.pathname === "/") document.querySelectorAll('#root main, #root footer, [aria-label="Cookie notice"], [aria-label="The Fixer chat"]').forEach(function (n) { roots.push(n); });
     return roots;
   }
   function svSkip(n) { return n.closest && n.closest('a[href^="/movies/"], #fd-top10, #fd-media-chips, .fd-local-root, [contenteditable]'); }
@@ -259,7 +303,7 @@
         n.nodeValue = raw.replace(t, sv);
       }
       r.querySelectorAll("[placeholder],[aria-label],[title]").forEach(function (e) {
-        if (svSkip(e)) return;
+        if ((svSkip(e) && e.tagName !== "BUTTON") || e.tagName === "SECTION") return;   // sektionernas aria-label används som krokar (t.ex. Collections)
         SV_ATTRS.forEach(function (a) { var v = e.getAttribute(a); var sv = v && svWord(v.trim()); if (sv && sv !== v) e.setAttribute(a, sv); });
       });
     });

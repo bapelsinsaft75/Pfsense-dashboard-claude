@@ -1,6 +1,7 @@
 """Gör om databasrader till de JSON-format som Film Dilemma-frontenden förväntar sig."""
 from . import db
 from . import awards
+from . import listsv
 from . import config
 from .languages import lang_name
 
@@ -183,9 +184,9 @@ def list_summary(row, previews=None):
     return {
         "id": row["id"],
         "list_id": row["id"],
-        "name": row["name"],
-        "final_name": row["name"],
-        "description": row["description"],
+        "name": listsv.name(row["name"], row["kind"]),
+        "final_name": listsv.name(row["name"], row["kind"]),
+        "description": listsv.description(row["description"], row["kind"]),
         "movie_count": row["movie_count"] if "movie_count" in row.keys() else None,
         "list_kind": "curated",
         "kind": row["kind"],
