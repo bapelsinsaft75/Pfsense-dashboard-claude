@@ -62,6 +62,170 @@ def _genre_eq(g):
     return out
 
 
+# TMDB:s egna genrer (filmer + serier). Allt annat i genrelistan (Heist, Zombie, Neo-Noir …) är
+# undergenrer som TMDB inte har – de matchas mot nyckelord i stället, precis som teman.
+TMDB_GENRES = {
+    "action", "adventure", "animation", "comedy", "crime", "documentary", "drama", "family", "fantasy",
+    "history", "horror", "music", "mystery", "romance", "science fiction", "tv movie", "thriller", "war",
+    "western", "action & adventure", "kids", "news", "reality", "sci-fi & fantasy", "soap", "talk",
+    "war & politics",
+}
+GENRE_ALIAS = {"sci-fi": "Science Fiction", "scifi": "Science Fiction", "musical": None}
+# Namn i listorna som heter något annat bland TMDB:s nyckelord
+KEYWORD_ALIAS = {
+    "post-apocalypse": ["post-apocalyptic future", "post-apocalyptic", "apocalypse"],
+    "bank heist": ["bank robbery", "heist"],
+    "sport": ["sports"],
+    "biography": ["biography", "biographical"],
+    "erotic": ["erotic movie", "erotica", "erotic thriller"],
+    "lgbtq+": ["lgbt", "gay theme", "lesbian", "lgbt interest"],
+    "aliens": ["alien", "alien life-form"],
+    "alien invasion": ["alien invasion"],
+    "ghosts": ["ghost"],
+    "high school": ["high school", "highschool"],
+    "artificial intelligence": ["artificial intelligence (a.i.)", "artificial intelligence"],
+    "mental health": ["mental illness", "mental health"],
+    "memory loss": ["amnesia", "memory loss"],
+    "time loop": ["time loop"],
+    "superhero": ["superhero", "based on comic"],
+    "found footage": ["found footage"],
+    "true crime": ["true crime", "based on true story"],
+    "romantic comedy": ["romantic comedy", "romcom", "rom-com"],
+    "lovecraftian horror": ["lovecraftian", "cosmic horror", "h.p. lovecraft"],
+    "supernatural drama": ["supernatural", "supernatural drama"],
+    "workplace comedy": ["workplace comedy", "workplace", "office"],
+    "police procedural": ["police procedural", "police detective", "police investigation"],
+    "teen drama": ["teen drama", "teenager", "teen angst"],
+    "news": ["journalism", "journalist", "news"],
+    "experimental": ["experimental", "avant-garde", "surreal"],
+    "anthology": ["anthology", "multiple storylines"],
+    "family bonds": ["family relationships", "family", "brother sister relationship", "father son relationship",
+                     "mother daughter relationship"],
+    "forbidden love": ["forbidden love", "forbidden romance"],
+    "unlikely friendship": ["unlikely friendship", "unlikely friends"],
+    "hostage situation": ["hostage", "hostage situation"],
+    "murder mystery": ["murder mystery", "whodunit", "murder investigation"],
+    "truth seeking": ["search for truth", "conspiracy", "truth"],
+    "cat and mouse": ["cat and mouse"],
+    "courtroom": ["courtroom", "courtroom drama", "trial"],
+    "legal": ["lawyer", "legal drama", "legal thriller"],
+    "race against time": ["race against time"],
+    "power fantasy": ["superpower", "super power"],
+    "hero's journey": ["hero's journey", "chosen one"],
+    "fate vs. free will": ["fate", "free will", "destiny"],
+    "good vs. evil": ["good versus evil", "good vs evil"],
+    "philosophical": ["philosophy", "existentialism"],
+    "spiritual discovery": ["spirituality", "spiritual journey"],
+    "self-discovery": ["self-discovery", "finding oneself"],
+    "school setting": ["school", "boarding school", "high school"],
+    "speculative society": ["dystopia", "utopia", "totalitarian regime"],
+    "space exploration": ["space travel", "space exploration", "outer space", "astronaut"],
+    "neon dystopia": ["cyberpunk", "dystopia", "tech noir"],
+    "portal": ["portal", "parallel world", "alternate dimension"],
+    "doomsday": ["end of the world", "doomsday", "armageddon"],
+    "ancient artifacts": ["artifact", "ancient artifact", "treasure hunt", "archaeologist"],
+    "supernatural elements": ["supernatural", "supernatural power"],
+    "beasts": ["monster", "creature", "giant monster", "kaiju"],
+    "environmental": ["environmentalism", "environmental", "climate change", "nature"],
+    "anti-war": ["anti war", "anti-war"],
+    "global politics": ["politics", "political", "cold war", "geopolitics"],
+    "power struggle": ["power struggle", "struggle for power"],
+    "anti-establishment": ["anti establishment", "rebel", "counterculture"],
+    "holiday": ["holiday", "christmas", "vacation"],
+    "stoner culture": ["stoner", "marijuana", "stoner comedy"],
+    "entrepreneurship": ["entrepreneur", "business", "startup"],
+    "urban": ["urban setting", "inner city", "city life"],
+    "organized crime": ["organized crime", "gangster", "mafia"],
+    "mental health": ["mental illness", "mental health", "psychiatric hospital"],
+}
+
+
+# Temagrupper som i filmdilemma.com (skickas till sidan via /api/v1/feature-flags)
+THEME_GROUPS = {
+    "Relationships": ["Family Bonds", "Love", "Friendship", "Love Triangle", "Forbidden Love", "Betrayal",
+                      "Obsession", "Unlikely Friendship"],
+    "Crime World": ["Organized Crime", "Hostage Situation", "Corruption", "Mafia", "Bank Heist"],
+    "The Hunt": ["Investigation", "Murder Mystery", "Truth Seeking", "Cat and Mouse"],
+    "Law & Order": ["Prison", "Courtroom", "Legal", "Justice"],
+    "Against the Odds": ["Escape", "Survival", "Race Against Time", "Isolation"],
+    "Heroes & Villains": ["Revenge", "Power Fantasy", "Redemption", "Greed", "Hero's Journey", "Sacrifice",
+                          "Fate vs. Free Will", "Destiny", "Heroism", "Good vs. Evil", "Morality"],
+    "Grief": ["Death", "Tragedy", "Loss"],
+    "Inner Life": ["Depression", "Addiction", "Mental Health", "Philosophical", "Paranoia", "Memory Loss", "Trauma",
+                   "Fear", "Identity", "Spiritual Discovery", "Self-Discovery", "Desperation"],
+    "Growing Up": ["High School", "Identity", "Self-Discovery", "School Setting"],
+    "Future Worlds": ["Speculative Society", "Time Travel", "Aliens", "Space Exploration", "Alien Invasion",
+                      "Artificial Intelligence", "Neon Dystopia", "Time Loop", "Portal", "Discovery"],
+    "End of the World": ["Post-Apocalypse", "Apocalypse", "Doomsday"],
+    "Otherworldly": ["Ghosts", "Ancient Artifacts", "Supernatural Elements", "Beasts"],
+    "Society": ["LGBTQ+", "Environmental", "Oppression", "Anti-War", "Feminism", "Rebellion", "Revolution",
+                "Global Politics", "Power Struggle", "Anti-Establishment"],
+    "Lifestyle": ["Holiday", "Fashion", "Stoner Culture", "Entrepreneurship", "Urban"],
+}
+_THEME_GROUP_LOW = {k.lower(): v for k, v in THEME_GROUPS.items()}
+
+
+def theme_groups_config():
+    return {"version": "fk1", "groups": THEME_GROUPS, "order": list(THEME_GROUPS)}
+
+
+def _expand_themes(names):
+    out = []
+    for n in names:
+        out += _THEME_GROUP_LOW.get(str(n).strip().lower(), [n])
+    return out
+
+
+def _kw_variants(name):
+    n = str(name).strip().lower()
+    out = {n, n.replace("-", " "), n.replace(" ", "-"), n.replace(" ", "")}
+    if n.endswith("s") and len(n) > 4:
+        out.add(n[:-1])
+    else:
+        out.add(n + "s")
+    out.update(KEYWORD_ALIAS.get(n, []))
+    return sorted(x for x in out if x)
+
+
+def _kw_cond(names):
+    """Film som har ett nyckelord som heter som namnet (eller börjar/slutar med det som eget ord)."""
+    vs = sorted({v for n in _expand_themes(names) for v in _kw_variants(n)})
+    likes = " OR ".join("k.name LIKE ? OR k.name LIKE ?" for _ in vs)
+    sql = ("EXISTS (SELECT 1 FROM movie_keywords mk JOIN keywords k ON k.id=mk.keyword_id WHERE mk.movie_id=m.id"
+           " AND (k.name COLLATE NOCASE IN (%s) OR %s))" % (",".join("?" * len(vs)), likes))
+    args = list(vs)
+    for v in vs:
+        args += [v + " %", "% " + v]
+    return sql, args
+
+
+def _genre_cond(names):
+    """Villkor för att en film har NÅGON av genrerna (TMDB-genre eller undergenre via nyckelord)."""
+    parts, args, kws = [], [], []
+    for g in names:
+        low = str(g).strip().lower()
+        alias = GENRE_ALIAS.get(low, g)
+        if alias and str(alias).lower() in TMDB_GENRES:
+            eq = _genre_eq(alias)
+            parts.append("EXISTS (SELECT 1 FROM json_each(m.genres) j WHERE j.value COLLATE NOCASE IN (%s))"
+                         % ",".join("?" * len(eq)))
+            args += eq
+        else:
+            kws.append(g)
+    if kws:
+        sql, a = _kw_cond(kws)
+        parts.append(sql)
+        args += a
+    return "(" + " OR ".join(parts) + ")", args
+
+
+def _groups(params, name):
+    return [[x.strip() for x in str(v).replace(",", "|").split("|") if x.strip()]
+            for v in (params.getlist(name) if hasattr(params, "getlist") else
+                      (params[name] if isinstance(params.get(name), list) else [params.get(name)]))
+            if v not in (None, "")]
+
+
 def search(params, user_id=None):
     where, args, joins = [], [], []
 
@@ -76,27 +240,41 @@ def search(params, user_id=None):
         where.append("(m.title LIKE ? OR m.original_title LIKE ?)")
         args += [f"%{q}%", f"%{q}%"]
 
-    genres = _multi(params, "genres", "genre")
+    for g in _multi(params, "genres", "genre"):
+        c, a = _genre_cond([g])
+        where.append(c)
+        args += a
     genres_or = _multi(params, "genres_or")
-    for g in genres:
-        eq = _genre_eq(g)
-        where.append("EXISTS (SELECT 1 FROM json_each(m.genres) j WHERE j.value COLLATE NOCASE IN (%s))"
-                     % ",".join("?" * len(eq)))
-        args += eq
     if genres_or:
-        eq = [x for g in genres_or for x in _genre_eq(g)]
-        where.append("EXISTS (SELECT 1 FROM json_each(m.genres) j WHERE j.value COLLATE NOCASE IN (%s))"
-                     % ",".join("?" * len(eq)))
-        args += eq
+        c, a = _genre_cond(genres_or)
+        where.append(c)
+        args += a
+    for grp in _groups(params, "genre_groups"):
+        c, a = _genre_cond(grp)
+        where.append(c)
+        args += a
     for g in _multi(params, "exclude_genres"):
-        where.append("NOT EXISTS (SELECT 1 FROM json_each(m.genres) j WHERE j.value = ? COLLATE NOCASE)")
-        args.append(g)
+        c, a = _genre_cond([g])
+        where.append("NOT " + c)
+        args += a
 
-    themes = _multi(params, "themes", "themes_or", "keywords", "tags")
-    if themes:
-        where.append("""EXISTS (SELECT 1 FROM movie_keywords mk JOIN keywords k ON k.id=mk.keyword_id
-            WHERE mk.movie_id=m.id AND k.name COLLATE NOCASE IN (%s))""" % ",".join("?" * len(themes)))
-        args += themes
+    for t in _multi(params, "themes", "keywords", "tags"):
+        c, a = _kw_cond([t])
+        where.append(c)
+        args += a
+    themes_or = _multi(params, "themes_or")
+    if themes_or:
+        c, a = _kw_cond(themes_or)
+        where.append(c)
+        args += a
+    for grp in _groups(params, "theme_groups"):
+        c, a = _kw_cond(grp)
+        where.append(c)
+        args += a
+    for t in _multi(params, "exclude_themes"):
+        c, a = _kw_cond([t])
+        where.append("NOT " + c)
+        args += a
 
     for lo, hi, col in (("year_min", "year_max", "m.year"), ("min_year", "max_year", "m.year"),
                         ("min_rating", "max_rating", "m.vote_average"),

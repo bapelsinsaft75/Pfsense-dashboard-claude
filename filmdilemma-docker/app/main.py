@@ -2241,7 +2241,9 @@ async def provider_regions(request):
 
 @route("/api/v1/feature-flags", methods=("GET",))
 async def feature_flags(request):
-    return ok({})
+    from .search import theme_groups_config
+    # Temagrupper (Relationships, Crime World …) som i filmdilemma.com
+    return ok({"flags": {"theme_groups": True}, "config": {"theme_groups": theme_groups_config()}})
 
 
 @route("/api/v1/app/config", methods=("GET",))
