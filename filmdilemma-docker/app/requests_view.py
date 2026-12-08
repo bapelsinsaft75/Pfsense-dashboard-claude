@@ -597,7 +597,8 @@ async def build(user_row, scope="mine"):
                                                                      if k.startswith("req-") and k[4:].isdigit()])
         except (httpx.HTTPError, ValueError):
             results, note = None, "Statusen kunde inte hämtas just nu. Försök igen om en stund."
-        via_site = site_requesters(conn) if config.shared_seerr_user() else {}
+        # Önskningar gjorda via sidan: namnet på sidan visas (även om inställningen senare tagits bort)
+        via_site = site_requesters(conn)
         for q in results or []:
             media = q.get("media") or {}
             mtype = "tv" if (q.get("type") or media.get("mediaType")) == "tv" else "movie"
