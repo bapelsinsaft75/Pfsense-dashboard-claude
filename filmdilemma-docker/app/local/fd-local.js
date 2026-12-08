@@ -1969,6 +1969,42 @@
     });
   }
 
+  /* ---------- Tillbaka-knapp i sidhuvudet ----------
+     Webbläsarens bakåtknapp finns inte alltid (hemskärms-app, vissa mobiler). Knappen visas på alla sidor utom
+     startsidan och går ett steg tillbaka i Filmkväll – aldrig ut från sidan: är man på den första sidan i fliken
+     (t.ex. öppnad från en länk i ett mejl) går den till startsidan i stället. */
+  var BACK_FIRST = "fd-back-first", BACK_INAPP = "fd-back-inapp";
+  function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
+  function hereKey() { return location.pathname + location.search; }
+  function markInApp() { ssSet(BACK_INAPP, "1"); }
+  (function initBack() {
+    var fromHere = false;
+    try { fromHere = !!document.referrer && new URL(document.referrer).origin === location.origin; } catch (e) {}
+    if (fromHere) markInApp();
+    else if (!ssGet(BACK_FIRST)) ssSet(BACK_FIRST, hereKey());
+  })();
+  function canGoBack() {
+    return ssGet(BACK_INAPP) === "1" && history.length > 1 && ssGet(BACK_FIRST) !== hereKey();
+  }
+  function addBackButton() {
+    var btn = document.getElementById("fd-back");
+    var show = token() && location.pathname !== "/" && !/^\/(plex-login|inbjudan)/.test(location.pathname);
+    if (!show) { if (btn) btn.remove(); return; }
+    var logo = document.querySelector("header a.fd-wordmark-lockup");
+    if (!logo || !logo.parentNode) return;
+    if (btn && btn.nextSibling === logo) return;
+    if (btn) btn.remove();
+    btn = el("button", { id: "fd-back", type: "button", class: "fd-back", "aria-label": "Tillbaka", title: "Tillbaka" });
+    btn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" ' +
+      'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>';
+    btn.addEventListener("click", function () {
+      if (canGoBack()) history.back();
+      else if (window.fdLocalGo) window.fdLocalGo("/"); else location.href = "/";
+    });
+    logo.parentNode.insertBefore(btn, logo);
+  }
+
   function tick() {
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
@@ -1977,6 +2013,7 @@
     }
     refreshBox(false);
     addNavLink();
+    addBackButton();
     addDilemmaScope();
     hideServicePicker();
     cleanup();
@@ -1986,6 +2023,7 @@
     var orig = history[fn];
     history[fn] = function () {
       var r = orig.apply(this, arguments);
+      if (fn === "pushState") markInApp();
       setTimeout(tick, 0);
       return r;
     };

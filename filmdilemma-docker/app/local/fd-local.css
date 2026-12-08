@@ -543,3 +543,9 @@ body.fd-searching #fd-top10{display:none}
 
 .fd-plex-hint-skip{display:flex;align-items:center;gap:8px;margin:0 0 14px;color:var(--text-2,#b9b5ad);font-size:14px;cursor:pointer}
 .fd-plex-hint-skip input{width:18px;height:18px;accent-color:var(--accent,#f5c400)}
+
+/* Tillbaka-knappen i sidhuvudet */
+.fd-back{display:inline-flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;margin-right:6px;padding:0;border:1px solid var(--hairline-2,#3e3e48);border-radius:999px;background:transparent;color:var(--text,#f2efe8);cursor:pointer}
+.fd-back:hover{background:var(--surface-2,#212127)}
+.fd-back:focus-visible{outline:2px solid var(--focus,#ffd22e);outline-offset:2px}
+@media (max-width:420px){.fd-back{width:36px;height:36px;margin-right:4px}}
