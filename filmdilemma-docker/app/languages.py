@@ -28,3 +28,10 @@ def lang_code(value):
     if not value:
         return value
     return CODES.get(str(value).lower(), value)
+
+
+# Språknamn som filmdilemma.com:s språkgrupper använder men som saknas ovan
+for _n, _c in {"mandarin chinese": "zh", "scottish gaelic": "gd", "navajo": "nv", "maori": "mi",
+               "pashto": "ps", "somali": "so"}.items():
+    CODES.setdefault(_n, _c)
+    NAMES.setdefault(_c, _n.title())

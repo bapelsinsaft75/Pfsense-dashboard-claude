@@ -1,5 +1,7 @@
 """Filtrering och sortering av filmer (motsvarar /api/v1/movies/advanced-search/)."""
+import json
 import math
+import os
 
 from . import db
 from .languages import lang_code
@@ -90,6 +92,13 @@ KEYWORD_ALIAS = {
     "superhero": ["superhero", "based on comic"],
     "found footage": ["found footage"],
     "true crime": ["true crime", "based on true story"],
+    "film-noir": ["film noir", "neo-noir"],
+    "paranormal romance": ["paranormal romance", "supernatural romance", "vampire human love"],
+    "military sci-fi": ["military science fiction", "space marine", "alien invasion"],
+    "non-stop action": ["one man army", "nonstop action", "action hero"],
+    "hidden badass": ["hidden past", "former assassin", "retired assassin", "one man army"],
+    "smartest narrator in the room": ["voice-over", "narration", "breaking the fourth wall"],
+    "short": ["short film"],
     "romantic comedy": ["romantic comedy", "romcom", "rom-com"],
     "lovecraftian horror": ["lovecraftian", "cosmic horror", "h.p. lovecraft"],
     "supernatural drama": ["supernatural", "supernatural drama"],
@@ -140,39 +149,35 @@ KEYWORD_ALIAS = {
 }
 
 
-# Temagrupper som i filmdilemma.com (skickas till sidan via /api/v1/feature-flags)
-THEME_GROUPS = {
-    "Relationships": ["Family Bonds", "Love", "Friendship", "Love Triangle", "Forbidden Love", "Betrayal",
-                      "Obsession", "Unlikely Friendship"],
-    "Crime World": ["Organized Crime", "Hostage Situation", "Corruption", "Mafia", "Bank Heist"],
-    "The Hunt": ["Investigation", "Murder Mystery", "Truth Seeking", "Cat and Mouse"],
-    "Law & Order": ["Prison", "Courtroom", "Legal", "Justice"],
-    "Against the Odds": ["Escape", "Survival", "Race Against Time", "Isolation"],
-    "Heroes & Villains": ["Revenge", "Power Fantasy", "Redemption", "Greed", "Hero's Journey", "Sacrifice",
-                          "Fate vs. Free Will", "Destiny", "Heroism", "Good vs. Evil", "Morality"],
-    "Grief": ["Death", "Tragedy", "Loss"],
-    "Inner Life": ["Depression", "Addiction", "Mental Health", "Philosophical", "Paranoia", "Memory Loss", "Trauma",
-                   "Fear", "Identity", "Spiritual Discovery", "Self-Discovery", "Desperation"],
-    "Growing Up": ["High School", "Identity", "Self-Discovery", "School Setting"],
-    "Future Worlds": ["Speculative Society", "Time Travel", "Aliens", "Space Exploration", "Alien Invasion",
-                      "Artificial Intelligence", "Neon Dystopia", "Time Loop", "Portal", "Discovery"],
-    "End of the World": ["Post-Apocalypse", "Apocalypse", "Doomsday"],
-    "Otherworldly": ["Ghosts", "Ancient Artifacts", "Supernatural Elements", "Beasts"],
-    "Society": ["LGBTQ+", "Environmental", "Oppression", "Anti-War", "Feminism", "Rebellion", "Revolution",
-                "Global Politics", "Power Struggle", "Anti-Establishment"],
-    "Lifestyle": ["Holiday", "Fashion", "Stoner Culture", "Entrepreneurship", "Urban"],
-}
+# Genreträd, temagrupper och språkgrupper som i filmdilemma.com (skickas till sidan via /api/v1/feature-flags)
+_GROUPS_FILE = os.path.join(os.path.dirname(__file__), "filter_groups.json")
+with open(_GROUPS_FILE, encoding="utf-8") as _f:
+    FILTER_GROUPS = json.load(_f)
+THEME_GROUPS = FILTER_GROUPS["theme_groups"]["groups"]
 _THEME_GROUP_LOW = {k.lower(): v for k, v in THEME_GROUPS.items()}
+_LANG_GROUP_LOW = {k.lower(): v for k, v in FILTER_GROUPS["language_groups"]["groups"].items()}
 
 
 def theme_groups_config():
-    return {"version": "fk1", "groups": THEME_GROUPS, "order": list(THEME_GROUPS)}
+    return FILTER_GROUPS["theme_groups"]
+
+
+def feature_flags():
+    return {"flags": {"subgenre_split": True, "theme_groups": True, "language_groups": True},
+            "config": FILTER_GROUPS}
 
 
 def _expand_themes(names):
     out = []
     for n in names:
         out += _THEME_GROUP_LOW.get(str(n).strip().lower(), [n])
+    return out
+
+
+def _lang_expand(names):
+    out = []
+    for n in names:
+        out += _LANG_GROUP_LOW.get(str(n).strip().lower(), [n])
     return out
 
 
@@ -287,10 +292,18 @@ def search(params, user_id=None):
             where.append(f"{col} <= ?")
             args.append(b)
 
-    langs = [lang_code(x) for x in _multi(params, "languages", "languages_or", "original_language", "language")]
+    langs = [lang_code(x) for x in _lang_expand(_multi(params, "languages", "languages_or", "original_language",
+                                                         "language"))]
     if langs:
         where.append("m.original_language IN (%s)" % ",".join("?" * len(langs)))
         args += langs
+    for grp in _groups(params, "language_groups"):
+        codes = [lang_code(x) for x in _lang_expand(grp)]
+        where.append("m.original_language IN (%s)" % ",".join("?" * len(codes)))
+        args += codes
+    for x in _lang_expand(_multi(params, "exclude_languages")):
+        where.append("COALESCE(m.original_language,'') != ?")
+        args.append(lang_code(x))
 
     for role, names in (("actor", _multi(params, "actors", "actor", "cast")),
                         ("director", _multi(params, "directors", "director")),
