@@ -2004,18 +2004,46 @@
     placeBack(btn);
   }
   // Nere till vänster: ovanför mobilens menyrad och ovanför årskavalkadens ruta när de finns
+  // Knappen flyttar sig förbi det som ligger fast i nederkanten (bottenmeny, listrad, Ditt filmår m.m.)
+  // och förbi en fast sidopanel till vänster (t.ex. filterpanelen på filmsidan).
   function placeBack(btn) {
-    var bottom = window.innerWidth <= 768 ? 12 : 24;
-    var nav = null;
-    document.querySelectorAll("nav").forEach(function (n) {
-      var r = n.getBoundingClientRect();
-      if (!nav && r.height > 0 && r.top > window.innerHeight / 2 && getComputedStyle(n).position === "fixed") nav = r;
-    });
-    if (nav) bottom = Math.max(bottom, window.innerHeight - nav.top + 10);
-    var wr = document.getElementById("fd-wrapped");
-    if (wr) { var w = wr.getBoundingClientRect(); if (w.height && w.left < 200) bottom = Math.max(bottom, window.innerHeight - w.top + 10); }
-    var v = Math.round(bottom) + "px";
-    if (btn.style.bottom !== v) btn.style.bottom = v;
+    var W = window.innerWidth, H = window.innerHeight;
+    var left = W <= 768 ? 12 : 16, bottom = W <= 768 ? 12 : 24;
+    var bw = btn.offsetWidth || 120, bh = btn.offsetHeight || 40;
+    function fixedAt(x, y) {
+      var out = [];
+      (document.elementsFromPoint ? document.elementsFromPoint(x, y) : []).forEach(function (e) {
+        if (e === btn || btn.contains(e) || e === document.body || e === document.documentElement) return;
+        var pos = getComputedStyle(e).position;
+        if (pos === "fixed" || pos === "sticky") out.push(e);
+      });
+      return out;
+    }
+    for (var round = 0; round < 6; round++) {
+      var moved = false, top = H - bottom - bh;
+      var hits = [];
+      [left + 6, left + bw / 2, left + bw - 6].forEach(function (x) {
+        [top + 4, top + bh / 2, H - bottom - 4].forEach(function (y) {
+          if (x >= 0 && x < W && y >= 0 && y < H) hits = hits.concat(fixedAt(x, y));
+        });
+      });
+      var rects = hits.map(function (e) { return e.getBoundingClientRect(); })
+        .filter(function (r) { return !(r.width >= W * 0.9 && r.height >= H * 0.8); });   // helskärmsruta: låt bli
+      // Först sidopanel till vänster (då hamnar knappen bredvid den), sedan saker i nederkanten
+      var side = rects.filter(function (r) { return r.height >= H * 0.6 && r.left <= 2 && r.width < W * 0.5; })[0];
+      if (side) { left = Math.max(left, side.right + 16); moved = true; }
+      else {
+        var low = rects.filter(function (r) { return r.top > H * 0.4; });
+        if (low.length) {
+          bottom = Math.max(bottom, H - Math.min.apply(null, low.map(function (r) { return r.top; })) + 10);
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    var b = Math.round(bottom) + "px", l = Math.round(left) + "px";
+    if (btn.style.bottom !== b) btn.style.bottom = b;
+    if (btn.style.left !== l) btn.style.left = l;
   }
   window.addEventListener("resize", function () { var b = document.getElementById("fd-back"); if (b) placeBack(b); });
 
