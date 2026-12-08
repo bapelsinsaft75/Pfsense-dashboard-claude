@@ -2771,7 +2771,7 @@ async def local_config(request):
     return ok({
         "plex_configured": plex.configured(),
         "request_backend": config.request_backend(),
-        "request_mode": config.REQUEST_MODE,
+        "request_mode": config.request_mode(),
         "require_login": config.REQUIRE_LOGIN,
         "user": auth.user_json(u) if u else None,
         "admin_here": bool(u and u["is_admin"] and admin_here(request)),
@@ -2849,7 +2849,7 @@ async def local_movie_status(request):
         "watched": mid in st.watched,
         "request_status": req["status"] if req else None,
         "request_backend": config.request_backend(),
-        "request_mode": config.REQUEST_MODE,
+        "request_mode": config.request_mode(),
         "request_detail": public_detail(req["status"], req["detail"]) if req else None,
         "logged_in": bool(u),
         "plex_configured": plex.configured(),
@@ -2864,6 +2864,10 @@ def public_detail(status, detail):
     if not detail or not _SERVICES.search(str(detail)):
         return detail
     low = str(detail).lower()
+    if "seerr-användaren" in low:     # den gemensamma användaren saknas eller saknar behörighet
+        if "saknar rätt" in low:
+            return "Det går inte att önska den här typen av titel just nu. Be administratören."
+        return "Önskningar är inte färdiginställda än. Be administratören."
     if "finns inte i" in low and "konto" in low:
         return "Ditt konto är inte kopplat till önskningar än. Be administratören."
     if "saknar rätt" in low:
@@ -2905,7 +2909,7 @@ async def do_request(u, mid):
             when = time.strftime("%-d/%-m kl. %H:%M", time.localtime(q["next_free"])) if q["next_free"] else "om några dagar"
             return err(f"Du har använt dina {q['limit']} önskningar för veckan. Nästa blir ledig {when}.", 429)
     try:
-        if config.REQUEST_MODE == "watchlist":
+        if config.request_mode() == "watchlist":
             status, detail = await plex.add_to_watchlist(u, row)
             seerr_id = None
         else:
@@ -3055,7 +3059,7 @@ async def _delete_request(u, key):
                 n = await _cancel_download(movie, others)
                 if n:
                     notes.append(n)
-            if r["status"] == "watchlist" or config.REQUEST_MODE == "watchlist":
+            if r["status"] == "watchlist" or config.request_mode() == "watchlist":
                 try:
                     if await plex.remove_from_watchlist(owner, movie):
                         notes.append("borttagen från din Plex-watchlist")
@@ -3081,6 +3085,12 @@ async def _delete_request(u, key):
         media = q.get("media") or {}
         mtype = "tv" if (q.get("type") or media.get("mediaType")) == "tv" else "movie"
         lid = (db.TV_OFFSET if mtype == "tv" else 0) + int(media.get("tmdbId") or 0)
+        site_rows = conn.execute("SELECT * FROM requests WHERE seerr_id=?", (int(key[6:]),)).fetchall()
+        if not u["is_admin"] and any(x["user_id"] != u["id"] for x in site_rows):
+            # Flera har önskat samma titel via sidan (samma önskan i Seerr): ta bara bort den här personens
+            conn.execute("DELETE FROM requests WHERE seerr_id=? AND user_id=?", (int(key[6:]), u["id"]))
+            conn.commit()
+            return True, "Önskan borttagen – någon annan har också önskat titeln, så den ligger kvar för dem."
         async with plex._lan_client() as c:
             r = await c.delete(f"{config.SEERR_URL}/api/v1/request/{key[6:]}", headers=plex._seerr_headers())
         if r.status_code not in (200, 204, 404):
@@ -3090,6 +3100,11 @@ async def _delete_request(u, key):
         who = q.get("requestedBy") or {}
         owner = conn.execute("SELECT * FROM users WHERE plex_id=?", (who.get("plexId"),)).fetchone() \
             if who.get("plexId") else None
+        if site_rows:
+            # Önskad via sidan (t.ex. genom den gemensamma Seerr-användaren): det är personen på sidan som äger den
+            owner = conn.execute("SELECT * FROM users WHERE id=?", (site_rows[0]["user_id"],)).fetchone()
+            conn.execute("DELETE FROM requests WHERE seerr_id=?", (int(key[6:]),))
+            conn.commit()
         movie = _movie_row(lid)
         if movie:
             others = [x for x in all_q or [] if str(x.get("id")) != key[6:]

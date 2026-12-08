@@ -98,6 +98,9 @@ OMDB_API_KEY = env("OMDB_API_KEY")
 #   watchlist (standard) – lägg titeln på den inloggades Plex-watchlist; Seerr:s "Plex Watchlist Sync" önskar den
 #   seerr               – skicka önskan direkt till Seerr (eller Radarr) via API
 REQUEST_MODE = (env("REQUEST_MODE", "watchlist") or "watchlist").lower()
+# Seerr-användare som alla Plex-kontons önskningar skickas genom (t.ex. "filmkvall"). Då behöver bara den
+# användaren ha rätt behörigheter i Seerr. Sidan håller själv reda på vem som önskade vad.
+SEERR_REQUEST_USER = env("SEERR_REQUEST_USER").strip()
 PLEX_DISCOVER_URL = env("PLEX_DISCOVER_URL", "https://discover.provider.plex.tv").rstrip("/")
 PLEX_METADATA_URL = env("PLEX_METADATA_URL", "https://metadata.provider.plex.tv").rstrip("/")       # valfri, för IMDb-betyg när Plex saknar dem
 
@@ -166,6 +169,16 @@ def plex_web_url(rating_key):
     if not mid or not rk:
         return None
     return (f"https://app.plex.tv/desktop/#!/server/{mid}/details?key=%2Flibrary%2Fmetadata%2F{rk}")
+
+
+def shared_seerr_user():
+    """Namnet på den gemensamma Seerr-användaren, eller "" om önskningar skickas i var och ens namn."""
+    return SEERR_REQUEST_USER if SEERR_REQUEST_USER and request_backend() == "seerr" else ""
+
+
+def request_mode():
+    """watchlist eller seerr. Med en gemensam Seerr-användare skickas önskningar alltid direkt till Seerr."""
+    return "seerr" if shared_seerr_user() else REQUEST_MODE
 
 
 def request_backend():

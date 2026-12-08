@@ -106,6 +106,15 @@ async def test_seerr():
             ud = users.json()
             n = (ud.get("pageInfo") or {}).get("results") or len(ud.get("results") or [])
             r["details"].append(f"{n} användare i Seerr")
+            shared = config.shared_seerr_user()
+            if shared:
+                sid = await plex.shared_seerr_id(c)
+                if not sid:
+                    r["message"] = f"Seerr nås, men användaren {shared} (SEERR_REQUEST_USER) finns inte i Seerr."
+                    r["hint"] = ("Skapa Plex-användaren, dela servern med den och importera den i Seerr under "
+                                 "Users → Import Plex Users. Ge den rätt att önska filmer och serier (gärna Auto-Approve).")
+                    return r
+                r["details"].append(f"Alla Plex-kontons önskningar går via Seerr-användaren {shared}")
             for kind, name in (("radarr", "Radarr"), ("sonarr", "Sonarr")):
                 s = await c.get(f"{config.SEERR_URL}/api/v1/settings/{kind}", headers=h)
                 if s.status_code == 200:

@@ -431,13 +431,32 @@ def shares(conn, user_id=None):
             conn.execute("SELECT item_key, created_by FROM request_shares WHERE user_id=?", (user_id,))}
 
 
+def own_seerr_ids(user_id):
+    """Seerr-önskningar som den här personen gjort via sidan (sparade lokalt; behövs när alla önskningar
+    går genom en gemensam Seerr-användare och Seerr själv inte vet vem som önskade)."""
+    return {int(r[0]) for r in db.connect().execute(
+        "SELECT seerr_id FROM requests WHERE user_id=? AND seerr_id IS NOT NULL", (user_id,))}
+
+
+def site_requesters(conn):
+    """{seerr_id: [användarnamn]} för önskningar som gjorts via sidan."""
+    out = {}
+    for r in conn.execute("""SELECT r.seerr_id, u.username FROM requests r JOIN users u ON u.id=r.user_id
+                             WHERE r.seerr_id IS NOT NULL ORDER BY r.created_at"""):
+        out.setdefault(int(r[0]), []).append(r[1])
+    return out
+
+
 async def _seerr_list(user_row, show_all, shared_ids=()):
     """Önskningar i Seerr: den inloggades egna (plus de som admin delat med kontot), eller allas (bara admin)."""
     params = {"take": 100, "skip": 0, "sort": "added", "filter": "all"}
+    own = own_seerr_ids(user_row["id"])
     async with plex._lan_client() as c:
         sid = await plex.seerr_user_id(c, user_row)
         results = []
-        if not show_all and not sid and not shared_ids:
+        if not show_all and not sid and not shared_ids and not own:
+            if config.shared_seerr_user():
+                return [], None
             return None, "Dina önskningar kunde inte hämtas – kontot är inte kopplat än. Be administratören."
         if show_all or sid:
             if not show_all:
@@ -449,7 +468,21 @@ async def _seerr_list(user_row, show_all, shared_ids=()):
             # Spärr ifall Seerr skulle ignorera filtret: visa aldrig någon annans önskningar
             results = [q for q in results if sid and (q.get("requestedBy") or {}).get("id") == sid]
             have = {q.get("id") for q in results}
-            for i in shared_ids:
+            if own - have:
+                # Gjorda via sidan genom den gemensamma Seerr-användaren: hämta hans lista en gång och plocka ut dem
+                try:
+                    shared_id = await plex.shared_seerr_id(c)
+                except httpx.HTTPError:
+                    shared_id = None
+                if shared_id:
+                    r = await c.get(f"{config.SEERR_URL}/api/v1/request",
+                                    params={**params, "requestedBy": shared_id}, headers=plex._seerr_headers())
+                    if r.status_code == 200:
+                        for q in r.json().get("results", []):
+                            if q.get("id") in own and q.get("id") not in have:
+                                results.append(q)
+                                have.add(q.get("id"))
+            for i in list(own - have) + [x for x in shared_ids if x not in own]:
                 if i in have:
                     continue
                 try:
@@ -457,9 +490,11 @@ async def _seerr_list(user_row, show_all, shared_ids=()):
                 except httpx.HTTPError:
                     continue
                 if r.status_code == 200 and isinstance(r.json(), dict) and r.json().get("id") == int(i):
-                    results.append({**r.json(), "_shared": True})
+                    results.append({**r.json(), "_shared": i not in own})
+                    have.add(int(i))
     for q in results:
-        q["_mine"] = bool(sid) and (q.get("requestedBy") or {}).get("id") == sid and not q.get("_shared")
+        q["_mine"] = (q.get("id") in own or (bool(sid) and (q.get("requestedBy") or {}).get("id") == sid)) \
+            and not q.get("_shared")
     return results, None
 
 
@@ -548,7 +583,7 @@ async def build(user_row, scope="mine"):
     conn = db.connect()
     plex_ids = {r[0] for r in conn.execute("SELECT tmdb_id FROM plex_library")}
     note = None
-    mode = config.REQUEST_MODE
+    mode = config.request_mode()
     wl_rows = conn.execute("SELECT user_id, movie_id, created_at FROM requests WHERE status IN ('watchlist','sent','available')"
                            + ("" if show_all else f" AND user_id={int(user_row['id'])}")).fetchall()
     watchlist_at = {r["movie_id"]: r["created_at"] for r in wl_rows if r["created_at"]}
@@ -562,6 +597,7 @@ async def build(user_row, scope="mine"):
                                                                      if k.startswith("req-") and k[4:].isdigit()])
         except (httpx.HTTPError, ValueError):
             results, note = None, "Statusen kunde inte hämtas just nu. Försök igen om en stund."
+        via_site = site_requesters(conn) if config.shared_seerr_user() else {}
         for q in results or []:
             media = q.get("media") or {}
             mtype = "tv" if (q.get("type") or media.get("mediaType")) == "tv" else "movie"
@@ -571,6 +607,13 @@ async def build(user_row, scope="mine"):
             info = await _title(mtype, tmdb_id)
             lid = _local_id(mtype, tmdb_id)
             who = q.get("requestedBy") or {}
+            if via_site.get(q.get("id")):
+                # Önskad via sidan genom den gemensamma Seerr-användaren: visa vem på sidan som önskade.
+                # Bara admin ser andras namn; övriga ser sitt eget.
+                names = via_site[q.get("id")] if user_row["is_admin"] else \
+                    ([user_row["username"]] if q.get("_mine") else [])
+                if names:
+                    who = {**who, "displayName": ", ".join(names)}
             mod = q.get("modifiedBy") or {}
             rs = SEERR_REQ.get(q.get("status"), "pending")
             approval = {"approved": "approved", "completed": "approved", "declined": "declined",
@@ -708,6 +751,7 @@ async def seerr_request(user_row, seerr_id):
         sid = await plex.seerr_user_id(c, user_row)
     for q in results or []:
         if str(q.get("id")) == str(seerr_id):
-            q["_mine"] = bool(sid) and (q.get("requestedBy") or {}).get("id") == sid
+            q["_mine"] = (q.get("id") in own_seerr_ids(user_row["id"])
+                          or (bool(sid) and (q.get("requestedBy") or {}).get("id") == sid))
             return q, results
     return None, results

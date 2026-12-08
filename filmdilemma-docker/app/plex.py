@@ -1394,6 +1394,29 @@ async def seerr_user_id(c, user_row):
     return sid
 
 
+def _match_shared(users, name):
+    n = (name or "").strip().lower()
+    for key in ("username", "plexUsername", "email", "displayName"):
+        for u in users:
+            if n and (u.get(key) or "").strip().lower() == n:
+                return u["id"]
+    return None
+
+
+async def shared_seerr_id(c):
+    """Seerr-id för den gemensamma användaren (SEERR_REQUEST_USER), eller None om den inte finns i Seerr."""
+    name = config.shared_seerr_user()
+    if not name:
+        return None
+    users = _seerr_users.get("list")
+    if users is None or time.time() - _seerr_users["at"] > 600:
+        users = await _load_seerr_users(c)
+    sid = _match_shared(users, name)
+    if sid is None and time.time() - _seerr_users["at"] > 5:
+        sid = _match_shared(await _load_seerr_users(c), name)
+    return sid
+
+
 def _seerr_detail(status):
     return {"pending": "Väntar på godkännande i Seerr", "sent": "Godkänd i Seerr – laddas ner",
             "declined": "Nekad i Seerr", "available": "Tillgänglig", "failed": "Misslyckades i Seerr"}.get(status, "")
@@ -1452,13 +1475,20 @@ async def send_request(movie_row, user_row=None):
     async with _lan_client() as c:
         if backend == "seerr":
             plex_id = user_row["plex_id"] if user_row else None
+            shared = config.shared_seerr_user()
             try:
-                su = await seerr_user_id(c, user_row)
+                # Gemensam användare (admins val): alla önskningar går genom den, sidan minns vem som önskade.
+                # Annars i den inloggades eget namn – aldrig i någon annan persons namn.
+                su = await (shared_seerr_id(c) if shared else seerr_user_id(c, user_row))
             except httpx.HTTPError as ex:
                 return "failed", f"Kunde inte läsa användarna i Seerr: {ex}", None
+            if not su and shared:
+                log.warning("Seerr-användaren %r (SEERR_REQUEST_USER) finns inte i Seerr", shared)
+                return "failed", f"Seerr-användaren {shared} finns inte i Seerr. Be admin importera den i Seerr.", None
             if not su:
-                # Skicka aldrig i någon annans namn
                 return "failed", "Ditt Plex-konto finns inte i Seerr. Be admin importera Plex-användare i Seerr.", None
+            if shared:
+                plex_id = None
             body = {"mediaType": "tv", "mediaId": tmdb_id, "seasons": "all"} if is_tv \
                 else {"mediaType": "movie", "mediaId": tmdb_id}
             r = await c.post(f"{config.SEERR_URL}/api/v1/request", json=body, headers=_seerr_headers(su))
@@ -1472,6 +1502,8 @@ async def send_request(movie_row, user_row=None):
                 d = _seerr_detail(st)
                 return st, "Redan önskad i Seerr – " + (d[:1].lower() + d[1:]), sid
             if r.status_code == 403 and su:
+                if shared:
+                    return "failed", f"Seerr nekade: Seerr-användaren {shared} saknar rätt att önska " + ("serier" if is_tv else "filmer"), None
                 return "failed", "Seerr nekade: ditt Seerr-konto saknar rätt att önska " + ("serier" if is_tv else "filmer"), None
             return "failed", f"Seerr svarade {r.status_code}: {r.text[:200]}", None
         if backend == "radarr" and is_tv:
