@@ -144,6 +144,12 @@
 .fd-player-video { width: 100%; height: 100%; display: block; background: #000; }
 .fd-player-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 10px 16px; border-radius: 10px; background: rgba(14,14,16,.8); color: var(--text, #f2efe8); font-size: 15px; pointer-events: none; text-align: center; }
 .fd-player-msg[hidden] { display: none; }
+.fd-player-choice { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: 10px; min-width: min(300px, calc(100% - 32px)); padding: 20px; border-radius: 14px; background: rgba(14,14,16,.92); border: 1px solid var(--hairline-2, #3e3e48); text-align: center; z-index: 2; }
+.fd-player-choice-q { margin: 0 0 4px; color: var(--text-2, #b3b0aa); font-size: 15px; }
+.fd-player-choice .fd-player-btn { min-height: 44px; font-size: 16px; }
+.fd-player-choice-main { background: var(--accent, #ffc800); border-color: var(--accent, #ffc800); color: var(--accent-ink, #141000); font-weight: 600; }
+.fd-player-choice-main:hover { background: var(--accent, #ffc800); filter: brightness(1.08); }
+.fd-player-btn:focus-visible { outline: 2px solid var(--focus, #ffd22e); outline-offset: 2px; }
 @media (max-width: 600px) { .fd-player { padding: 0; background: #000; } .fd-player-stage { border-radius: 0; } .fd-player-bar { padding: 8px 10px; } .fd-player-info { display: none; } }
 /* Watch-knappen */
 .fd-plex-watch { background: var(--accent, #ffc800); border-color: var(--accent, #ffc800); color: var(--accent-ink, #141000); }
@@ -534,3 +540,6 @@ body.fd-searching #fd-top10{display:none}
 #fd-disc-seen-box.fd-local-root { max-width: none; margin: 0; padding: 20px 24px 28px; }
 #fd-disc-seen .fd-ds-short { display: none; }
 @media (max-width: 639px) { #fd-disc-seen .fd-ds-long { display: none; } #fd-disc-seen .fd-ds-short { display: inline; } }
+
+.fd-plex-hint-skip{display:flex;align-items:center;gap:8px;margin:0 0 14px;color:var(--text-2,#b9b5ad);font-size:14px;cursor:pointer}
+.fd-plex-hint-skip input{width:18px;height:18px;accent-color:var(--accent,#f5c400)}

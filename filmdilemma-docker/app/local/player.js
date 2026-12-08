@@ -40,11 +40,16 @@
 
   function report(state, keepalive, sid, ms) {
     sid = sid || (P && P.session);
-    if (!sid) return;
-    fetch("/api/local/play/session/" + sid + "/timeline", {
+    if (!sid) return Promise.resolve();
+    return fetch("/api/local/play/session/" + sid + "/timeline", {
       method: "POST", headers: authHeaders(true), keepalive: !!keepalive,
       body: JSON.stringify({ state: state, time: (ms != null ? ms : position()) / 1000 })
     }).catch(function () {});
+  }
+
+  // Väntar högst ms millisekunder på ett promise (en hängande Plex ska inte stoppa spelaren)
+  function within(promise, ms) {
+    return Promise.race([promise || Promise.resolve(), new Promise(function (res) { setTimeout(res, ms); })]);
   }
 
   function detach() {
@@ -59,6 +64,7 @@
     if (!P) return;
     report("stopped", true);
     clearInterval(P.timer);
+    clearTimeout(P.watchdog);
     detach();
     P.overlay.remove();
     document.removeEventListener("keydown", P.onKey);
@@ -208,12 +214,17 @@
   async function load(ratingKey, opts) {
     var me = P, gen = ++P.gen;
     var oldSid = P.session;
-    if (oldSid) {
-      report("stopped", false, oldSid, position());   // avslutar den gamla omkodningen hos Plex
-      P.session = null;
-    }
+    clearTimeout(P.watchdog);
+    hideChoice();
     detach();
     showMsg(opts.note || (opts.switching ? "Byter undertext …" : "Hämtar från Plex …"));
+    if (oldSid) {
+      P.session = null;
+      // Avsluta den gamla omkodningen hos Plex innan nästa startas – startar båda samtidigt kan Plex
+      // fastna på den nya (spelaren "hänger" vid Börja om)
+      await within(report("stopped", false, oldSid, opts.oldPos != null ? opts.oldPos : position()), 5000);
+      if (me !== P || gen !== P.gen) return;
+    }
     var body = { from_start: !!opts.fromStart };
     if (opts.subtitle != null) body.subtitle = opts.subtitle;
     if (opts.at != null) body.at = opts.at;
@@ -248,7 +259,62 @@
       P.info.textContent = d.offset > 0 ? "Fortsätter från " + fmt(d.offset) : "";
       P.restart.hidden = !(d.offset > 0);
     }
+    if (opts.ask && d.offset > 0) {
+      // Påbörjad tidigare: fråga innan något strömmas (omkodningen hos Plex startar först när strömmen hämtas)
+      P.msg.hidden = true;
+      askResume(d, opts);
+      return;
+    }
+    attach(d, me, gen, opts);
+  }
 
+  function hideChoice() { if (P && P.choice) { P.choice.remove(); P.choice = null; } }
+
+  function askResume(d, opts) {
+    var box = el("div", "fd-player-choice");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Var vill du börja?");
+    box.appendChild(el("p", "fd-player-choice-q", "Du har sett " + fmt(d.offset) +
+      (d.duration ? " av " + fmt(d.duration) : "") + "."));
+    var resume = el("button", "fd-player-btn fd-player-choice-main", "▶ Fortsätt från " + fmt(d.offset)); resume.type = "button";
+    var fresh = el("button", "fd-player-btn", "⟲ Spela från början"); fresh.type = "button";
+    box.appendChild(resume); box.appendChild(fresh);
+    P.stage.appendChild(box);
+    P.choice = box;
+    P.info.textContent = ""; P.restart.hidden = true;     // samma val finns i rutan
+    var me = P, gen = P.gen;
+    resume.addEventListener("click", function () {
+      if (me !== P || gen !== P.gen) return;
+      hideChoice();
+      P.info.textContent = "Fortsätter från " + fmt(d.offset); P.restart.hidden = false;
+      attach(d, me, gen, opts);
+    });
+    fresh.addEventListener("click", function () {
+      if (me !== P || gen !== P.gen) return;
+      hideChoice();
+      // Strömmen för "fortsätt" startades aldrig hos Plex: släpp den utan att rapportera något
+      P.session = null;
+      load(P.ratingKey, { title: opts.title, fromStart: true, keep: P.subValue });
+    });
+    setTimeout(function () { try { resume.focus(); } catch (e) {} }, 0);
+  }
+
+  // Vakt: kommer strömmen inte igång inom 30 sekunder startas den om en gång från samma ställe
+  function guard(me, gen, opts) {
+    clearTimeout(me.watchdog);
+    me.started = false;
+    me.userPaused = false;     // pausen när den förra strömmen kopplades bort räknas inte
+    me.watchdog = setTimeout(function () {
+      // readyState >= 2: strömmen har kommit fram (t.ex. bara pausad eller autostart blockerad) – inget fel
+      if (me !== P || gen !== P.gen || me.started || me.userPaused || me.video.readyState >= 2) return;
+      if (opts.retried) { showMsg("Plex svarar inte. Stäng spelaren och försök igen om en stund."); return; }
+      load(me.ratingKey, Object.assign({}, opts, { ask: false, fromStart: false, at: me.offset, retried: true,
+                                                     keep: me.subValue, switching: true, note: "Startar om strömmen …" }));
+    }, 30000);
+  }
+
+  async function attach(d, me, gen, opts) {
+    guard(me, gen, opts);
     var video = P.video;
     if (window.MediaSource || window.ManagedMediaSource) {
       var Hls = await loadHls().catch(function () { return null; });
@@ -327,7 +393,8 @@
     overlay.appendChild(box);
     document.body.appendChild(overlay);
 
-    P = { overlay: overlay, video: video, hls: null, session: null, offset: 0, gen: 0, ratingKey: ratingKey,
+    P = { overlay: overlay, video: video, stage: stage, choice: null, watchdog: null, started: false, userPaused: false,
+          hls: null, session: null, offset: 0, gen: 0, ratingKey: ratingKey,
           title: title, info: info, msg: msg, restart: restart, subSel: subSel, subWrap: subWrap,
           audioSel: audioSel, audioWrap: audioWrap, syncWrap: syncWrap, syncVal: syncVal, delBtn: delBtn, file: file, sync: 0, custom: null, customList: [],
           track: null, plexSub: "p:0", subValue: "p:0", loadedOnce: false,
@@ -344,7 +411,7 @@
     overlay.addEventListener("click", function (e) { if (e.target === overlay) close(); });
     restart.addEventListener("click", function () {
       restart.hidden = true; P.info.textContent = "";
-      load(P.ratingKey, { fromStart: true, switching: false, keep: P.subValue });
+      load(P.ratingKey, { fromStart: true, switching: false, keep: P.subValue, oldPos: position(), note: "Börjar om …" });
     });
     subSel.addEventListener("change", onSubChange);
     audioSel.addEventListener("change", function () {
@@ -354,13 +421,15 @@
     delBtn.addEventListener("click", onDelete);
     syncMinus.addEventListener("click", function () { P.sync -= 500; renderCustom(); updateSubControls(); });
     syncPlus.addEventListener("click", function () { P.sync += 500; renderCustom(); updateSubControls(); });
-    video.addEventListener("playing", function () { msg.hidden = true; });
+    video.addEventListener("playing", function () { msg.hidden = true; if (P) { P.started = true; P.userPaused = false; clearTimeout(P.watchdog); } });
+    video.addEventListener("timeupdate", function () { if (P && !P.started && video.currentTime > 0) { P.started = true; clearTimeout(P.watchdog); } });
     video.addEventListener("waiting", function () { if (P && P.session) showMsg("Laddar …"); });
-    video.addEventListener("pause", function () { if (!video.ended && P && P.session) report("paused"); });
+    video.addEventListener("pause", function () { if (P) P.userPaused = true; if (!video.ended && P && P.session) report("paused"); });
     video.addEventListener("ended", function () { report("stopped"); });
     P.timer = setInterval(function () { if (P && !video.paused && P.session) report("playing"); }, 10000);
 
-    load(ratingKey, { title: opts.title, fromStart: !!opts.fromStart });
+    // Påbörjad film/avsnitt: fråga om fortsätt eller från början (om inte anroparen redan bestämt)
+    load(ratingKey, { title: opts.title, fromStart: !!opts.fromStart, ask: opts.fromStart == null });
   }
 
   window.addEventListener("pagehide", function () { if (P) report("stopped", true); });

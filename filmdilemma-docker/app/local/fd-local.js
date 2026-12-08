@@ -1077,6 +1077,42 @@
     dlg.showModal();
   };
 
+  /* ---------- Watch on Plex: Plex webb har en egen inloggning ----------
+     Länken öppnar app.plex.tv, som har sin egen inloggning (sparad hos Plex, inte här). Filmkväll kan inte logga
+     in där åt någon utan att lämna ut Plex-nyckeln i adressen. Förklara det (tills personen väljer "Visa inte igen"), och erbjud spelaren
+     här på sidan i stället. */
+  var PLEX_HINT = "fd-plex-web-hint";
+  document.addEventListener("click", function (e) {
+    var a = e.target && e.target.closest && e.target.closest('a[href^="https://app.plex.tv/desktop"]');
+    if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    var seen = null;
+    try { seen = localStorage.getItem(PLEX_HINT); } catch (x) {}
+    if (seen) return;
+    e.preventDefault();
+    var url = a.href;
+    var dlg = el("dialog", { class: "fd-report", "aria-label": "Logga in på Plex" });
+    var go = el("button", { type: "button", class: "fd-report-send", text: "OK, öppna Plex" });
+    var cancel = el("button", { type: "button", class: "fd-report-cancel", text: "Avbryt" });
+    var skip = el("input", { type: "checkbox" });
+    dlg.appendChild(el("h2", { text: "Logga in på Plex" }));
+    dlg.appendChild(el("p", { class: "fd-report-lead", text: "Plex öppnas i en ny flik. Plex har en egen inloggning, " +
+      "skild från Filmkväll, så du kan behöva logga in på Plex en gång till. Logga in med samma Plex-konto – " +
+      "sedan kommer Plex ihåg dig i den här webbläsaren." }));
+    dlg.appendChild(el("p", { class: "fd-report-lead", text: "Vill du slippa det? Använd Watch – då spelas filmen direkt här." }));
+    dlg.appendChild(el("label", { class: "fd-plex-hint-skip" }, [skip, el("span", { text: "Visa inte det här igen" })]));
+    dlg.appendChild(el("div", { class: "fd-report-acts" }, [cancel, go]));
+    go.addEventListener("click", function () {
+      if (skip.checked) { try { localStorage.setItem(PLEX_HINT, "1"); } catch (x) {} }
+      dlg.close();
+      window.open(url, "_blank", "noopener");
+    });
+    cancel.addEventListener("click", function () { dlg.close(); });
+    dlg.addEventListener("close", function () { dlg.remove(); });
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    go.focus();
+  }, true);
+
   /* ---------- Collections på startsidan: våra topplistor i stället för originalets (admin kan ändra) ---------- */
   var COLL = { data: null, busy: false };
   var COLL_CARD = "fd-coll fd-card-lift snap-start shrink-0 flex w-[var(--way-card-w,13rem)] min-h-[6.5rem] flex-col justify-between gap-3 rounded-card border border-hairline bg-surface p-4 text-left hover:-translate-y-1 hover:border-hairline-2 transition-[transform,border-color] duration-150";
