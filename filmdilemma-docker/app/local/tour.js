@@ -65,7 +65,7 @@
     search: function () { return '<div class="fdt-search">🔍 <span>Sök titlar, skådespelare, regissörer …</span></div>'; },
     profile: function () {
       return '<div class="fdt-menu"><div class="fdt-av">' + esc((me().username || "?").slice(0, 2).toUpperCase()) + '</div><div class="fdt-menu-l">' +
-        "<span>Profil och historik</span><span>För dig</span><span>Ditt filmår</span><span>Konto och säkerhet</span><span>Guide</span><span>Logga ut</span></div></div>";
+        "<span>Profil och historik</span><span>Ditt filmår</span><span>Konto och säkerhet</span><span>Guide</span><span>Logga ut</span></div></div>";
     },
     admin: function () {
       return '<div class="fdt-menu"><div class="fdt-av">⚙️</div><div class="fdt-menu-l"><span>👥 Användare</span><span>🔌 Anslutningar</span><span>🎨 Önskemål – tema</span></div></div>';
@@ -96,8 +96,8 @@
       text: "Kan ni inte bestämma er? Välj mellan två filmer åt gången – efter några val föreslår sidan kvällens film utifrån vad ni gillar." },
     { id: "movies", label: "Movies & TV", title: "Movies & TV",
       text: "Filmer och serier på ett ställe – med betyg, trailers och var de finns att se. Välj **Alla**, **Filmer** eller **Serier** och filtrera på genre, år och betyg." },
-    { id: "foryou", label: "För dig", title: "För dig",
-      text: "Förslag utifrån det du sett, betygsatt och bevakat – och vad de som tittar som du gillat. Tryck **✕** på ett förslag du inte är intresserad av så slipper du det." },
+    { id: "foryou", label: "Upptäck", title: "Upptäck",
+      text: "Förslag utifrån det du sett, betygsatt och bevakat – tryck **✕** på ett förslag du inte vill ha. Här kan du också välja en eller flera filmer du gillar och få liknande, eller utforska **filmgrafen**." },
     { id: "lists", label: "Listor", title: "Listor",
       text: "Färdiga listor att beta av – klassiker, skräck, Oscarsvinnare och mycket mer. På startsidan finns också **Collections** med IMDb:s och TMDB:s topplistor." },
     { id: "requests", label: "Önskemål", note: "visas bara för konton som får önska", title: "Önskemål",

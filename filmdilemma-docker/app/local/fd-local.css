@@ -523,3 +523,14 @@ header button.fd-has-msg::after{content:"";position:absolute;top:6px;left:34px;w
   .fd-media-chips button{flex:1 1 0;padding:0 8px;min-height:40px}
 }
 body.fd-searching #fd-top10{display:none}
+
+/* Upptäck: fliken "Baserat på vad du sett" döljer sök/val och resultat från de andra flikarna */
+.fd-seen-on > section.card:first-child > :not(.mt-4) { display: none !important; }
+.fd-seen-on > section.card:first-child > .mt-4 > :not(.mb-5) { display: none !important; }
+.fd-seen-on > section.card:first-child .mb-5 { margin-bottom: 0 !important; }
+.fd-seen-on > section.card:not(:first-child):not(#fd-disc-seen-box) { display: none !important; }
+#fd-disc-seen { display: flex; align-items: center; justify-content: center; gap: .4rem; }
+.fd-disc-box .rec-sec:first-of-type .rec-h { margin-top: 0; }
+#fd-disc-seen-box.fd-local-root { max-width: none; margin: 0; padding: 20px 24px 28px; }
+#fd-disc-seen .fd-ds-short { display: none; }
+@media (max-width: 639px) { #fd-disc-seen .fd-ds-long { display: none; } #fd-disc-seen .fd-ds-short { display: inline; } }

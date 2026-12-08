@@ -2491,7 +2491,7 @@
     var playBox = el("div", "on-playing"); pI.appendChild(playBox);
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
-      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/for-dig/, "För dig"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"],
+      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"],
       [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
@@ -2904,7 +2904,7 @@
     root.appendChild(el("p", "lead", "Bestäm hur mobilmenyn och sidan Önskemål ser ut för alla användare."));
     var card = el("section", "adm-card rq-theme-card");
     var mobFold = collapsible(card, "Mobilmenyn", "mobtheme");
-    card.appendChild(el("p", "small", "Gäller bara i mobilen. Menyraden längst ner är alltid Hem · Movies & TV · För dig · Listor, och profilmenyn (din bild uppe till höger) har resten. Temat avgör var Vad ska jag se?, Önskemål, Plex och Randomizer ligger."));
+    card.appendChild(el("p", "small", "Gäller bara i mobilen. Menyraden längst ner är alltid Hem · Movies & TV · Upptäck · Listor, och profilmenyn (din bild uppe till höger) har resten. Temat avgör var Vad ska jag se?, Önskemål, Plex och Randomizer ligger."));
     var OPTS = [["A", "Snabbval under sidhuvudet", "En rad knappar direkt under sidhuvudet: Vad ska jag se? · Önskemål · Plex · Randomizer. Alltid ett tryck bort. (Standard)"],
                 ["B", "Snabbval i profilmenyn", "Sidan hålls ren. Önskemål, Plex och Random film/serie/lista ligger som stora knappar överst i profilmenyn."]];
     var grid = el("div", "rq-theme-grid"), msg = el("p", "msg"); msg.setAttribute("role", "status");
@@ -3485,10 +3485,12 @@
     return li;
   }
 
-  async function forYouView(root) {
-    root.classList.remove("fd-narrow");
-    document.title = "För dig | Filmkväll";
-    root.appendChild(el("h1", null, "För dig"));
+  async function forYouView(root, embedded) {
+    if (!embedded) {
+      root.classList.remove("fd-narrow");
+      document.title = "För dig | Filmkväll";
+      root.appendChild(el("h1", null, "För dig"));
+    }
     var lead = el("p", "lead", "Förslag utifrån det du har sett, betygsatt och bevakat – och vad de som tittar som du har gillat. Ju mer du tittar och betygsätter, desto bättre blir de.");
     root.appendChild(lead);
     var loading = el("p", "small", "Letar fram förslag …"); root.appendChild(loading);
@@ -4190,8 +4192,8 @@
     var sec = el("section", "rec-row");
     var h = el("div", "rec-rowhead");
     h.appendChild(el("h2", "rec-h", d.cold ? "Populärt på Filmkväll" : "För dig"));
-    var more = el("a", "rec-more", "Visa alla ›"); more.href = "/for-dig";
-    more.addEventListener("click", function (e) { e.preventDefault(); go("/for-dig"); });
+    var more = el("a", "rec-more", "Visa alla ›"); more.href = "/discover";
+    more.addEventListener("click", function (e) { e.preventDefault(); go("/discover"); });
     h.appendChild(more); sec.appendChild(h);
     var ul = el("ul", "rec-strip");
     items.slice(0, 14).forEach(function (it) { ul.appendChild(recCard(it, null)); });
@@ -4225,7 +4227,16 @@
     return root;
   }
 
+  // Upptäck-sidan (/discover) visar "Baserat på vad du sett" som första flik
+  window.fdForYou = function (root) { return forYouView(root, true); };
+
   function route() {
+    // "För dig" har blivit första fliken på Upptäck
+    if (/^\/for-dig\/?$/.test(location.pathname)) {
+      history.replaceState({}, "", "/discover");
+      window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+      return;
+    }
     // Originalets Contact-sida skickar ingenstans – använd vårt eget kontaktformulär
     if (/^\/contact\/?$/.test(location.pathname)) history.replaceState(history.state, "", "/kontakt");
     var root = ensureRoot();
@@ -4259,8 +4270,7 @@
     else if (p === "/meddelanden") job = inboxView(root);
     else if (p === "/konto") job = accountView(root);
     else if (p === "/ditt-filmar") job = statsView(root);
-    else if (p === "/for-dig") job = forYouView(root);
-    else if (p === "/kalender") job = calendarView(root);
+        else if (p === "/kalender") job = calendarView(root);
     else if (p === "/nytt-i-plex") job = newsView(root);
     else if (p === "/swipe") job = swipeView(root, null);
     else if ((m = /^\/swipe\/([A-Za-z0-9]{4,8})$/.exec(p))) job = swipeView(root, m[1].toUpperCase());
