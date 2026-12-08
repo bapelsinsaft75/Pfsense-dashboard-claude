@@ -6,9 +6,11 @@ förslagen alltid går att klicka sig vidare till. Filmer som finns i Plex visas
 
 Miljövariabler:
   OPENAI_API_KEY     nyckeln (krävs – utan den är The Fixer avstängd)
-  OPENAI_MODEL       modell, standard gpt-5-mini
   OPENAI_BASE_URL    standard https://api.openai.com/v1 (går att peka mot en kompatibel tjänst)
-  FIXER_DAILY_LIMIT  meddelanden per användare och dygn, standard 40 (0 = obegränsat)
+  Tre nivåer som i originalet, var och en med egen modell och egen dagsgräns per användare (0 = obegränsat):
+  FIXER_MODEL_DEEP      standard gpt-5        FIXER_LIMIT_DEEP      standard 5
+  FIXER_MODEL_STANDARD  standard gpt-5-mini   FIXER_LIMIT_STANDARD  standard 5   (OPENAI_MODEL går också)
+  FIXER_MODEL_QUICK     standard gpt-5-nano   FIXER_LIMIT_QUICK     standard 10
 """
 import json
 import logging
@@ -23,12 +25,38 @@ from .search import FILTER_GROUPS, search
 
 log = logging.getLogger("fixer")
 
-MODEL = os.environ.get("OPENAI_MODEL", "").strip() or "gpt-5-mini"
 BASE_URL = (os.environ.get("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1").rstrip("/")
-try:
-    DAILY_LIMIT = int(os.environ.get("FIXER_DAILY_LIMIT", "40"))
-except ValueError:
-    DAILY_LIMIT = 40
+
+
+def _env_int(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+LANES = {
+    "deep": {"label": "Deep", "model": os.environ.get("FIXER_MODEL_DEEP", "").strip() or "gpt-5",
+             "daily": _env_int("FIXER_LIMIT_DEEP", 5),
+             "tagline": "Vassaste förslagen."},
+    "standard": {"label": "Standard", "model": os.environ.get("FIXER_MODEL_STANDARD", "").strip()
+                 or os.environ.get("OPENAI_MODEL", "").strip() or "gpt-5-mini",
+                 "daily": _env_int("FIXER_LIMIT_STANDARD", 5),
+                 "tagline": "Grundlig, tar lite tid."},
+    "quick": {"label": "Quick", "model": os.environ.get("FIXER_MODEL_QUICK", "").strip() or "gpt-5-nano",
+              "daily": _env_int("FIXER_LIMIT_QUICK", 10),
+              "tagline": "Snabb."},
+}
+LANE_ORDER = ["deep", "standard", "quick"]
+
+
+def lane(name):
+    return name if name in LANES else "standard"
+
+
+def engines_v2():
+    return [{"id": k, "label": LANES[k]["label"], "tagline": LANES[k]["tagline"],
+             "daily": LANES[k]["daily"] if LANES[k]["daily"] > 0 else None} for k in LANE_ORDER]
 
 
 def api_key():
@@ -85,22 +113,30 @@ def _day():
     return time.strftime("%Y-%m-%d")
 
 
-def used_today(user_id):
-    return int(db.get_meta(f"fixer_n:{user_id}:{_day()}", 0) or 0)
+def used_today(user_id, ln=None):
+    if ln is None:
+        return sum(used_today(user_id, k) for k in LANES)
+    return int(db.get_meta(f"fixer_n:{user_id}:{ln}:{_day()}", 0) or 0)
 
 
 def total_today():
     return int(db.get_meta(f"fixer_total:{_day()}", 0) or 0)
 
 
-def remaining(user_id):
-    if DAILY_LIMIT <= 0:
+def remaining(user_id, ln="standard"):
+    lim = LANES[lane(ln)]["daily"]
+    if lim <= 0:
         return -1
-    return max(0, DAILY_LIMIT - used_today(user_id))
+    return max(0, lim - used_today(user_id, lane(ln)))
 
 
-def _count(user_id):
-    db.set_meta(f"fixer_n:{user_id}:{_day()}", used_today(user_id) + 1)
+def remaining_all(user_id):
+    return {"remaining_today": remaining(user_id, "standard"), "deep_remaining_today": remaining(user_id, "deep"),
+            "quick_remaining_today": remaining(user_id, "quick")}
+
+
+def _count(user_id, ln):
+    db.set_meta(f"fixer_n:{user_id}:{ln}:{_day()}", used_today(user_id, ln) + 1)
     db.set_meta(f"fixer_total:{_day()}", total_today() + 1)
 
 
@@ -152,8 +188,8 @@ def _user_context(user_id):
 
 # ------------------------------------------------------------------ OpenAI
 
-async def _complete(messages):
-    body = {"model": MODEL, "messages": messages, "response_format": {"type": "json_object"}}
+async def _complete(messages, model):
+    body = {"model": model, "messages": messages, "response_format": {"type": "json_object"}}
     headers = {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json"}
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(80, connect=10)) as c:
@@ -174,7 +210,7 @@ async def _complete(messages):
         raise FixerError("OpenAI ber oss vänta lite. Försök igen strax.", 503, "provider_error",
                          int(float(ra)) + 1 if ra and ra.replace(".", "").isdigit() else 5)
     if r.status_code == 404:
-        raise FixerError(f"Modellen {MODEL} finns inte för den här nyckeln. Byt OPENAI_MODEL.", 503, "model")
+        raise FixerError(f"Modellen {model} finns inte för den här nyckeln. Byt modell med FIXER_MODEL_DEEP/STANDARD/QUICK.", 503, "model")
     if r.status_code >= 400:
         log.warning("OpenAI svarade %s: %s", r.status_code, r.text[:300])
         raise FixerError("OpenAI svarade med ett fel. Försök igen om en stund.", 502)
@@ -339,19 +375,19 @@ def _history_msgs(hist):
     return out
 
 
-async def ask(user_id, message, hist, card_fn):
+async def ask(user_id, message, hist, card_fn, ln="standard"):
+    ln = lane(ln)
     msgs = [{"role": "system", "content": _system_prompt()}]
     ctx = _user_context(user_id)
     if ctx:
         msgs.append({"role": "system", "content": ctx})
     msgs += _history_msgs(hist)
     msgs.append({"role": "user", "content": message[:2000]})
-    data = await _complete(msgs)
-    _count(user_id)
+    data = await _complete(msgs, LANES[ln]["model"])
+    _count(user_id, ln)
     reply = str(data.get("reply") or "").strip() or "Här är några förslag."
     movies, params = resolve(data, user_id, card_fn)
     save(user_id, "user", message)
     save(user_id, "assistant", reply, movies, params)
     return {"reply": reply, "movies": movies, "interpreted_filters": [], "search_params": params,
-            "search_grounded": True, "remaining_today": remaining(user_id), "quick_remaining_today": remaining(user_id),
-            "deep_remaining_today": remaining(user_id)}
+            "search_grounded": True, "engine": ln, **remaining_all(user_id)}

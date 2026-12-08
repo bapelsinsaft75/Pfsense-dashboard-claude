@@ -1770,9 +1770,33 @@
     if (lab && lab.tagName === "P" && lab.textContent !== want) lab.textContent = want;
   }
 
+  function patchFixer() {
+    // The Fixer: inga Amazon-länkar, svenska texter
+    document.querySelectorAll(".fixer-theme").forEach(function (fx) {
+      fx.querySelectorAll("a").forEach(function (a) {
+        if (/amazon\./i.test(a.href || "") || /^Watch on Amazon$/i.test((a.textContent || "").trim())) a.style.display = "none";
+      });
+      fx.querySelectorAll("p, span").forEach(function (el) {
+        if (el.childElementCount) return;
+        var t = (el.textContent || "").trim();
+        if (/^As an Amazon Associate/i.test(t)) el.style.display = "none";
+        else if (/^Only real films from the .* catalog\.$/i.test(t)) el.textContent = "Bara riktiga filmer ur Filmkvälls katalog.";
+        else if (t === "Tell it your dilemma.") el.textContent = "Berätta vad du är sugen på.";
+      });
+      fx.querySelectorAll("input, textarea").forEach(function (i) {
+        if (/^a heist movie/i.test(i.placeholder || "")) i.placeholder = "t.ex. en mysig svensk komedi från 90-talet";
+      });
+      fx.querySelectorAll("button").forEach(function (b) {
+        if (b.childNodes.length && (b.textContent || "").trim() === "Ask") {
+          b.childNodes.forEach(function (n) { if (n.nodeType === 3 && n.nodeValue.trim() === "Ask") n.nodeValue = "Fråga"; });
+        }
+      });
+    });
+  }
   function cleanup() {
     patchDiscover();
     patchQuiz();
+    patchFixer();
     // Discover: quiz-rutorna kräver data vi inte har (citat, kändisars favoriter)
     if (location.pathname === "/discover") {
       document.querySelectorAll("main h2, main h3, main p, main span").forEach(function (h) {

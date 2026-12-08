@@ -30,7 +30,7 @@ from . import pfsense
 from . import calendar_view
 from . import swipe
 from . import newsletter
-from . import mfa, selfupdate, quotes, fixer
+from . import mfa, selfupdate, quotes, fixer, extras
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
@@ -4432,27 +4432,129 @@ async def local_plex_sync(request):
     return ok({"started": True})
 
 
+# ------------------------------------------------------------------ Filmsidans extrafunktioner och spel
+
+@route("/api/v1/movies/{mid:int}/stills", methods=("GET",))
+async def movie_stills(request):
+    mid = request.path_params["mid"]
+    limit = max(1, min(int(request.query_params.get("limit") or 20), 30))
+    return ok({"stills": await extras.stills(mid, limit), "movie_id": mid})
+
+
+@route("/api/v1/movies/{mid:int}/remix/options", methods=("GET",))
+async def movie_remix_options(request):
+    row = _movie_row(request.path_params["mid"])
+    if not row:
+        return err("Not found", 404)
+    return ok({"options": extras.remix_options(row), "vote_genre": None, "source_levels": []})
+
+
+@route("/api/v1/movies/{mid:int}/remix", methods=("GET",))
+async def movie_remix(request):
+    row = _movie_row(request.path_params["mid"])
+    if not row:
+        return err("Not found", 404)
+    key = request.query_params.get("dir") or ""
+    st = UserState(uid(request))
+    rows = await asyncio.to_thread(extras.remix, row, key, similar_rows)
+    opt = next((o for o in extras.remix_options(row) if o["key"] == key), None)
+    label = opt["label"] if opt else (extras.REMIX.get(key, (None, None, ""))[2])
+    return ok({"results": [movie_card(r, st) for r in rows], "label": label, "key": key,
+               "options": extras.remix_options(row), "movie": movie_card(row, st)})
+
+
+@route("/api/v1/directors/{name}/known-for", methods=("GET",))
+async def director_known_for(request):
+    name = request.path_params["name"]
+    qp = request.query_params
+    limit = max(1, min(int(qp.get("limit") or 3), 12))
+    try:
+        excl = int(qp.get("exclude_movie_id") or 0)
+    except ValueError:
+        excl = 0
+    rows = db.connect().execute("""SELECT m.* FROM movie_people mp JOIN people p ON p.id = mp.person_id
+        JOIN movies m ON m.id = mp.movie_id
+        WHERE p.name = ? COLLATE NOCASE AND mp.role = 'director' AND m.id != ? AND m.poster_path IS NOT NULL
+          AND COALESCE(m.media_type, 'movie') = 'movie'
+        GROUP BY m.id ORDER BY m.vote_count DESC LIMIT ?""", (name, excl, limit)).fetchall()
+    st = UserState(uid(request))
+    return ok([movie_card(r, st) for r in rows])
+
+
+def _game_name(request):
+    g = request.path_params["game"]
+    return g if g in extras.GAMES else None
+
+
+@route("/api/v1/games/{game}/round", methods=("GET",))
+async def game_round(request):
+    g = _game_name(request)
+    if not g:
+        return err("Not found", 404)
+    qp = request.query_params
+    recent = set(re.split(r"[|,]", qp.get("recent") or ""))
+    r = await extras.round_(g, qp.get("mode") or "hard", recent, _mask_names)
+    return ok(r) if r else err("Inga filmer att spela med än.", 404)
+
+
+@route("/api/v1/games/{game}/guess", methods=("POST",))
+async def game_guess(request):
+    g = _game_name(request)
+    if not g:
+        return err("Not found", 404)
+    b = await body_json(request)
+    st = UserState(uid(request))
+    try:
+        mid = int(b.get("movie_id")) if b.get("movie_id") is not None else None
+    except (TypeError, ValueError):
+        mid = None
+    r = extras.guess(g, b.get("round_token"), mid, uid(request), lambda row: movie_card(row, st))
+    return ok(r) if r else err("Rundan har gått ut.", 409)
+
+
+@route("/api/v1/games/{game}/end", methods=("POST",))
+async def game_end(request):
+    g = _game_name(request)
+    if not g:
+        return err("Not found", 404)
+    b = await body_json(request)
+    st = UserState(uid(request))
+    r = extras.end(g, b.get("round_token"), lambda row: movie_card(row, st))
+    return ok(r) if r else err("Rundan har gått ut.", 409)
+
+
+@route("/api/v1/games/{game}/me", methods=("GET",))
+async def game_me(request):
+    g = _game_name(request)
+    return ok(extras.me(g, uid(request))) if g else err("Not found", 404)
+
+
+@route("/api/v1/games/{game}/leaderboard", methods=("GET",))
+async def game_leaderboard(request):
+    g = _game_name(request)
+    return ok(extras.leaderboard(g, request.query_params.get("period") or "week")) if g else err("Not found", 404)
+
+
 # ------------------------------------------------------------------ The Fixer (filmchatt via OpenAI)
 
 @route("/api/v1/chat/status", methods=("GET",))
 async def chat_status(request):
     u = current_user(request)
-    rem = fixer.remaining(u["id"]) if u else None
-    return ok({"enabled": fixer.enabled(), "authenticated": bool(u), "daily_limit": fixer.DAILY_LIMIT or None,
-               "remaining_today": rem, "quick_remaining_today": rem, "deep_remaining_today": rem,
-               "deep_available": False, "engines": []})
+    rem = fixer.remaining_all(u["id"]) if u else {}
+    return ok(dict({"enabled": fixer.enabled(), "authenticated": bool(u), "daily_limit": fixer.LANES["standard"]["daily"] or None,
+                    "deep_available": True, "engines": []}, **rem))
 
 
 @route("/api/v1/chat/config", methods=("GET",))
 async def chat_config(request):
-    return ok({"enabled": fixer.enabled()})
+    return ok({"enabled": fixer.enabled(), "engines_v2": fixer.engines_v2()})
 
 
 @route("/api/v1/chat/quota-status", methods=("GET",))
 async def chat_quota(request):
     u = current_user(request)
     return ok({"global": {"messages_today": fixer.total_today(), "daily_limit": None},
-               "user": {"messages_today": fixer.used_today(u["id"]) if u else 0, "daily_limit": fixer.DAILY_LIMIT or None}})
+               "user": {"messages_today": fixer.used_today(u["id"]) if u else 0}})
 
 
 @route("/api/v1/chat/history", methods=("GET",))
@@ -4492,11 +4594,15 @@ async def chat_send(request):
     msg = str(b.get("message") or "").strip()
     if not msg:
         return _fixer_err("Skriv något först.", 400, "empty")
-    if fixer.remaining(u["id"]) == 0:
-        return _fixer_err("Du har använt dagens meddelanden till The Fixer. Försök igen i morgon.", 429, "daily_cap")
+    ln = fixer.lane(str(b.get("engine") or b.get("level") or "standard"))
+    if fixer.remaining(u["id"], ln) == 0:
+        d = {"detail": "Dagens sökningar på den här nivån är slut.", "message": "Dagens sökningar på den här nivån är slut.",
+             "code": "daily_cap"}
+        d.update(fixer.remaining_all(u["id"]))
+        return JSONResponse(d, status_code=429)
     st = UserState(u["id"])
     try:
-        res = await fixer.ask(u["id"], msg, b.get("history") or [], lambda r: movie_card(r, st))
+        res = await fixer.ask(u["id"], msg, b.get("history") or [], lambda r: movie_card(r, st), ln)
     except fixer.FixerError as ex:
         return _fixer_err(str(ex), ex.status, ex.code, ex.retry_after)
     return ok(res)
