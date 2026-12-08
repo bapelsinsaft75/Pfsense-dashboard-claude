@@ -571,9 +571,29 @@ def build_lists(conn):
         lists.append((f"Best {g.lower()} movies of the {decade}s",
                       f"Top-rated {g.lower()} films from {decade}–{decade + 9}.", "genre-decade", decade, mids))
 
+    # Varje lista behåller sitt id mellan ombyggnader (startsidan och sparade länkar pekar på id:t).
+    # Nyckel: sort + källa (nyckelord/samling); genre+årtionde har samma källa (årtiondet) för flera genrer
+    # och nycklas därför även på namnet. Nya listor får id över det högsta som delats ut, så ett gammalt id
+    # aldrig återanvänds för en annan lista.
+    def lkey(kind, src, name):
+        return (kind, src, name) if kind == "genre-decade" else (kind, src)
+    old_ids = {lkey(r["kind"], r["source_id"], r["name"]): r["id"] for r in
+               conn.execute("SELECT id, kind, source_id, name FROM lists WHERE kind != 'curated'")}
+    top = max([int(db.get_meta("list_id_max") or 0)] + list(old_ids.values()) + [0])
+    ids, used = [], set()
+    for name, desc, kind, src, mids in lists:
+        i = old_ids.get(lkey(kind, src, name))
+        if i is None or i in used:
+            top += 1
+            i = top
+        used.add(i)
+        ids.append(i)
+    if top >= 900000:
+        log.warning("List-id närmar sig admins samlingar (900000)")
+
     # Skriv allt i en transaktion så att sidan ser gamla listor tills de nya är klara
     rows, links = [], []
-    for i, (name, desc, kind, src, mids) in enumerate(lists, start=1):
+    for i, (name, desc, kind, src, mids) in zip(ids, lists):
         rows.append((i, name, desc, kind, src, sum(movies[m]["popularity"] or 0 for m in mids[:20])))
         links += [(i, m, rank) for rank, m in enumerate(mids, start=1)]
     with conn:
@@ -582,6 +602,7 @@ def build_lists(conn):
         conn.execute("DELETE FROM lists WHERE kind != 'curated'")
         conn.executemany("INSERT INTO lists(id,name,description,kind,source_id,popularity) VALUES(?,?,?,?,?,?)", rows)
         conn.executemany("INSERT INTO list_movies(list_id,movie_id,rank) VALUES(?,?,?)", links)
+    db.set_meta("list_id_max", top)
     log.info("Klart: %d listor", len(rows))
 
 
