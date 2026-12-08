@@ -24,7 +24,7 @@ DEFAULTS = [
 ]
 # Inbyggda samlingar (byggs av awards.py/critics.py, inte av en länk). Kan slås av, flyttas och tas bort som andra.
 BUILTIN = [
-    {"key": "books", "title": "Book Adaptations", "note": "Filmer från böcker", "list_id": 126328, "sort": "rating"},
+    {"key": "books", "title": "Bokfilmatiseringar", "note": "Filmer från böcker", "list_id": 126328, "sort": "rating"},
     {"key": "sight-and-sound", "title": "Sight & Sound", "note": "BFI:s kritikeromröstning", "list_id": 96326},
     {"key": "tspdt", "title": "TSPDT", "note": "Kritikernas 1 000 bästa", "list_id": 66326},
     {"key": "a24", "title": "A24", "note": "Studio", "list_id": 126329, "sort": "rating"},

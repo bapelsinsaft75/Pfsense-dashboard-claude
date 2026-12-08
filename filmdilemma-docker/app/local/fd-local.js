@@ -215,6 +215,12 @@
     "A wrong pick reveals the genres and the director.": "Ett fel val visar genrerna och regissören.",
     "A wrong pick reveals the third still and the director.": "Ett fel val visar den tredje bilden och regissören.",
     "This round has expired. Load the next movie to keep playing.": "Rundan har gått ut. Hämta nästa film för att spela vidare.",
+    "IMDb Top 250 movies": "IMDb Topp 250 filmer", "IMDb Top 250 TV shows": "IMDb Topp 250 serier",
+    "TMDb Top rated TV": "TMDb högst rankade serier", "TMDb Top rated movies": "TMDb högst rankade filmer",
+    "Collections": "Samlingar", "Awards and festivals": "Priser och festivaler", "Award winners": "Prisvinnare",
+    "Festival winners": "Festivalvinnare", "Book Adaptations": "Bokfilmatiseringar", "Films from books": "Filmer från böcker",
+    "BFI critics' poll": "BFI:s kritikeromröstning", "The critics' 1,000 greatest": "Kritikernas 1 000 bästa",
+    "Academy Awards (Oscars)": "Oscarsgalan", "British Academy Film Awards (BAFTA)": "BAFTA", "Venice": "Venedig",
     "Answer": "Svara", "Next": "Nästa", "Run": "Poäng", "Round": "Runda", "This film": "Den här filmen",
     "Reveal bundle not ready": "Svaret är inte klart än", "Something went quiet.": "Något gick fel.", "Retry": "Försök igen"
   };
@@ -239,6 +245,7 @@
   function svRoots() {
     var roots = Array.prototype.slice.call(document.querySelectorAll(".movies-filter-sidebar, [role=listbox], [role=menu], [role=dialog], [data-radix-popper-content-wrapper]"));
     if (/^\/(movies|discover)(\/quote-quiz)?\/?$/.test(location.pathname) || /^\/play\//.test(location.pathname)) { var mn = document.querySelector("main"); if (mn) roots.push(mn); }
+    if (location.pathname === "/") document.querySelectorAll('section[aria-label="Collections"], section[aria-label="Awards and festivals"]').forEach(function (n) { roots.push(n); });
     return roots;
   }
   function svSkip(n) { return n.closest && n.closest('a[href^="/movies/"], #fd-top10, #fd-media-chips, .fd-local-root, [contenteditable]'); }
