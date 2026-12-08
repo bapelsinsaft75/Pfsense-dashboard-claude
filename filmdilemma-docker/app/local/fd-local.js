@@ -1991,19 +1991,33 @@
     var btn = document.getElementById("fd-back");
     var show = token() && location.pathname !== "/" && !/^\/(plex-login|inbjudan)/.test(location.pathname);
     if (!show) { if (btn) btn.remove(); return; }
-    var logo = document.querySelector("header a.fd-wordmark-lockup");
-    if (!logo || !logo.parentNode) return;
-    if (btn && btn.nextSibling === logo) return;
-    if (btn) btn.remove();
-    btn = el("button", { id: "fd-back", type: "button", class: "fd-back", "aria-label": "Tillbaka", title: "Tillbaka" });
-    btn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" ' +
-      'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>';
-    btn.addEventListener("click", function () {
-      if (canGoBack()) history.back();
-      else if (window.fdLocalGo) window.fdLocalGo("/"); else location.href = "/";
-    });
-    logo.parentNode.insertBefore(btn, logo);
+    if (!btn) {
+      btn = el("button", { id: "fd-back", type: "button", class: "fd-back", "aria-label": "Tillbaka" });
+      btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" ' +
+        'stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span>Tillbaka</span>';
+      btn.addEventListener("click", function () {
+        if (canGoBack()) history.back();
+        else if (window.fdLocalGo) window.fdLocalGo("/"); else location.href = "/";
+      });
+      document.body.appendChild(btn);
+    }
+    placeBack(btn);
   }
+  // Nere till vänster: ovanför mobilens menyrad och ovanför årskavalkadens ruta när de finns
+  function placeBack(btn) {
+    var bottom = window.innerWidth <= 768 ? 12 : 24;
+    var nav = null;
+    document.querySelectorAll("nav").forEach(function (n) {
+      var r = n.getBoundingClientRect();
+      if (!nav && r.height > 0 && r.top > window.innerHeight / 2 && getComputedStyle(n).position === "fixed") nav = r;
+    });
+    if (nav) bottom = Math.max(bottom, window.innerHeight - nav.top + 10);
+    var wr = document.getElementById("fd-wrapped");
+    if (wr) { var w = wr.getBoundingClientRect(); if (w.height && w.left < 200) bottom = Math.max(bottom, window.innerHeight - w.top + 10); }
+    var v = Math.round(bottom) + "px";
+    if (btn.style.bottom !== v) btn.style.bottom = v;
+  }
+  window.addEventListener("resize", function () { var b = document.getElementById("fd-back"); if (b) placeBack(b); });
 
   function tick() {
     if (location.pathname !== lastPath) {
