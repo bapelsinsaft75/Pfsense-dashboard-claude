@@ -30,7 +30,7 @@ from . import pfsense
 from . import calendar_view
 from . import swipe
 from . import newsletter
-from . import mfa, selfupdate
+from . import mfa, selfupdate, quotes
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
@@ -1807,6 +1807,147 @@ async def movie_similar(request):
     limit = int(request.query_params.get("limit") or request.query_params.get("page_size") or 24)
     movies = [dict(movie_card(r, st), similarity=round(r["score"], 1)) for r in similar_rows(mid, limit)]
     return ok({"movies": movies, "items": movies, "total": len(movies), "is_fallback": False})
+
+
+# ------------------------------------------------------------------ Movie Quote Quiz (Upptäck)
+# Frågor: repliker från Wikiquote, TMDB-taglines och handlingen (titeln bortmaskad).
+# Rätt svar skickas krypterat i förväg ("reveal pack") och låses upp med nyckeln från /answer.
+_QUIZ = {}
+_QUIZ_LABEL = {"quote": "Citat", "tagline": "Tagline", "plot": "Handling"}
+
+
+def _quiz_pool_sql():
+    return "COALESCE(m.media_type,'movie')='movie' AND m.vote_count >= 300 AND m.poster_path IS NOT NULL"
+
+
+def _mask_title(text, title):
+    for w in sorted(set(re.findall(r"[A-Za-zÀ-ÿ0-9']+", title or "")), key=len, reverse=True):
+        if len(w) > 3:
+            text = re.sub(r"\b%s\b" % re.escape(w), "___", text, flags=re.I)
+    return text
+
+
+def _quiz_pick(kind):
+    conn = db.connect()
+    plex_first = "EXISTS(SELECT 1 FROM plex_items i WHERE i.tmdb_id=m.id) DESC," if random.random() < 0.5 else ""
+    if kind == "quote":
+        quotes.ensure()
+        r = conn.execute(f"""SELECT m.*, q.text AS qtext, q.character AS qchar FROM quotes q JOIN movies m ON m.id=q.movie_id
+                             WHERE {_quiz_pool_sql()} ORDER BY {plex_first} RANDOM() LIMIT 1""").fetchone()
+        return (r, r["qtext"], r["qchar"]) if r else (None, None, None)
+    if kind == "tagline":
+        r = conn.execute(f"""SELECT m.* FROM movies m WHERE {_quiz_pool_sql()} AND LENGTH(COALESCE(m.tagline,'')) >= 15
+                             ORDER BY {plex_first} RANDOM() LIMIT 1""").fetchone()
+        return (r, _mask_title(r["tagline"], r["title"]), None) if r else (None, None, None)
+    r = conn.execute(f"""SELECT m.* FROM movies m WHERE {_quiz_pool_sql()} AND LENGTH(COALESCE(m.overview,'')) >= 80
+                         ORDER BY {plex_first} RANDOM() LIMIT 1""").fetchone()
+    if not r:
+        return None, None, None
+    sents = re.split(r"(?<=[.!?])\s+", r["overview"].strip())
+    text = " ".join(sents[:2])
+    if len(text) > 280:
+        text = text[:277].rsplit(" ", 1)[0] + " …"
+    return r, _mask_title(text, r["title"]), None
+
+
+def _quiz_choices(row):
+    genres = db.jl(row["genres"])
+    year = row["year"] or 2000
+    conn = db.connect()
+    like = " OR ".join("m.genres LIKE ?" for _ in genres[:3]) or "1"
+    rows = conn.execute(f"""SELECT m.* FROM movies m WHERE {_quiz_pool_sql()} AND m.id != ? AND ({like})
+                            AND ABS(COALESCE(m.year, 2000) - ?) <= 15 ORDER BY RANDOM() LIMIT 3""",
+                        [row["id"]] + [f'%"{g}"%' for g in genres[:3]] + [year]).fetchall()
+    if len(rows) < 3:
+        rows += conn.execute(f"SELECT m.* FROM movies m WHERE {_quiz_pool_sql()} AND m.id != ? ORDER BY RANDOM() LIMIT ?",
+                             (row["id"], 3 - len(rows))).fetchall()
+    ch = [{"movie_id": r["id"], "title": r["title"], "year": r["year"], "poster_path": r["poster_path"]}
+          for r in list(rows)[:3] + [row]]
+    random.shuffle(ch)
+    return ch
+
+
+def _b64u(b):
+    import base64
+    return base64.urlsafe_b64encode(b).decode().rstrip("=")
+
+
+@route("/api/v1/games/quote-quiz/status", methods=("GET",))
+async def quote_quiz_status(request):
+    quotes.ensure()
+    st = quotes.stats()
+    n = db.connect().execute(f"SELECT COUNT(*) FROM movies m WHERE {_quiz_pool_sql()} AND LENGTH(COALESCE(m.tagline,'')) >= 15").fetchone()[0]
+    return ok({"enabled": n >= 20 or st["movies"] >= 20, "quotes": st["quotes"], "quote_movies": st["movies"]})
+
+
+@route("/api/v1/games/quote-quiz/question", methods=("GET",))
+async def quote_quiz_question(request):
+    now = time.time()
+    for k in [k for k, v in _QUIZ.items() if now - v["t"] > 7200]:
+        _QUIZ.pop(k, None)
+    quotes.ensure()
+    has_quotes = quotes.stats()["movies"] >= 20
+    kinds = ["quote"] * 6 + ["tagline"] * 3 + ["plot"] * 2 if has_quotes else ["tagline"] * 3 + ["plot"] * 2
+    row = None
+    for _ in range(4):
+        kind = random.choice(kinds)
+        row, text, char = _quiz_pick(kind)
+        if row:
+            break
+    if not row:
+        return err("Inga frågor finns än.", 404)
+    token = _b64u(os.urandom(18))
+    _QUIZ[token] = {"movie_id": row["id"], "key": os.urandom(32), "uid": uid(request), "t": now, "answered": False}
+    return ok({"question_token": token, "quote_text": text, "character": char, "kind": kind,
+               "label": _QUIZ_LABEL[kind], "choices": _quiz_choices(row)})
+
+
+@route("/api/v1/games/quote-quiz/reveal-pack", methods=("GET",))
+async def quote_quiz_reveal(request):
+    q = _QUIZ.get(request.query_params.get("question_token") or "")
+    if not q:
+        return err("Frågan har gått ut.", 410)
+    row = _movie_row(q["movie_id"])
+    detail = movie_detail(row, UserState(uid(request)))
+    data = json.dumps(detail, ensure_ascii=False).encode()
+    key = q["key"]
+    enc = bytes(b ^ key[i % len(key)] for i, b in enumerate(data))
+    return ok({"encrypted_reveal": "v1." + _b64u(enc)})
+
+
+@route("/api/v1/games/quote-quiz/answer", methods=("POST",))
+async def quote_quiz_answer(request):
+    b = await body_json(request)
+    q = _QUIZ.get(str(b.get("question_token") or ""))
+    if not q:
+        return err("Frågan har gått ut.", 410)
+    try:
+        picked = int(b.get("picked_movie_id"))
+    except (TypeError, ValueError):
+        return err("Ogiltigt svar.", 400)
+    correct = picked == q["movie_id"]
+    first = not q["answered"]
+    q["answered"] = True
+    return ok({"correct": correct, "points_earned": 1 if correct and first else 0,
+               "picked_movie_id": picked, "reveal_key": _b64u(q["key"])})
+
+
+@route("/api/v1/games/quote-quiz/best", methods=("GET", "POST"))
+async def quote_quiz_best(request):
+    u = uid(request)
+    key = f"quote_quiz_best:{u}"
+    best = int(db.get_meta(key, 0) or 0) if u else 0
+    if request.method == "POST":
+        try:
+            score = max(0, min(10, int((await body_json(request)).get("score") or 0)))
+        except (TypeError, ValueError):
+            score = 0
+        improved = bool(u) and score > best
+        if improved:
+            db.set_meta(key, score)
+            best = score
+        return ok({"best_score": best, "improved": improved})
+    return ok({"best_score": best})
 
 
 @route("/api/v1/movies/similar/multi", methods=("GET",))
@@ -4256,6 +4397,7 @@ async def lifespan(app):
     if pfsense.configured():
         tasks.append(asyncio.create_task(_safe(pfsense.loop())))
     tasks.append(asyncio.create_task(_safe(notices.loop())))
+    tasks.append(asyncio.create_task(_safe(quotes.loop())))
     yield
     for t in tasks:
         t.cancel()

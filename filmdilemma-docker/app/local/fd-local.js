@@ -12,7 +12,15 @@
     if (!X || X.__fdPage) return;
     X.__fdPage = true;
     var open = X.open, send = X.send;
-    X.open = function (m, url) { try { var u = new URL(String(url), location.href); this.__fdApi = u.origin === location.origin && /^\/api\//.test(u.pathname); } catch (e) { this.__fdApi = false; } return open.apply(this, arguments); };
+    X.open = function (m, url) {
+      try { var u = new URL(String(url), location.href); this.__fdApi = u.origin === location.origin && /^\/api\//.test(u.pathname);
+            this.__fdQuiz = this.__fdApi && /\/games\/quote-quiz\/question$/.test(u.pathname); } catch (e) { this.__fdApi = false; }
+      if (this.__fdQuiz) this.addEventListener("load", function () {
+        // Quizet: vilken sorts fråga det är (citat, tagline eller handling) – rubriken byts i patchQuiz
+        try { var d = JSON.parse(this.responseText); window.__fdQuizLabel = d.label || "Citat"; } catch (e) {}
+      });
+      return open.apply(this, arguments);
+    };
     X.send = function () {
       if (this.__fdApi) try { this.setRequestHeader("X-FD-Page", (location.pathname + location.search).slice(0, 500)); } catch (e) {}
       return send.apply(this, arguments);
@@ -122,7 +130,10 @@
   }
   /* ---------- Svenska texter i filterpanelen och verktygsraden på Movies & TV ---------- */
   var SV = {
-    "Discover": "Upptäck", "You might enjoy": "Liknande", "Multi": "Flera", "Graph": "Graf",
+    "Discover": "Upptäck", "Movie Quote Quiz": "Filmcitat-quiz", "Take a break": "Ta en paus",
+    "Ten rounds. Guess the film from famous lines. Good when you want a break from picking.": "Tio rundor. Gissa filmen utifrån repliker, taglines och handlingen. Bra när du vill ta en paus från att välja.",
+    "Play quote quiz": "Spela quiz", "Which film?": "Vilken film?", "Correct.": "Rätt!",
+    "Your picks \u2014 open in new tab": "Dina val – öppna i ny flik", "You might enjoy": "Liknande", "Multi": "Flera", "Graph": "Graf",
     "Pick films you already love and see what to watch next.": "Förslag utifrån det du har sett – eller välj filmer du älskar och se vad du kan titta på härnäst.",
     "Search movies...": "Sök filmer …", "Search movies to add...": "Sök filmer att lägga till …",
     "Search a movie to start the graph...": "Sök en film att starta grafen med …", "Copy link": "Kopiera länk",
@@ -187,7 +198,7 @@
   }
   function svRoots() {
     var roots = Array.prototype.slice.call(document.querySelectorAll(".movies-filter-sidebar, [role=listbox], [role=menu], [role=dialog], [data-radix-popper-content-wrapper]"));
-    if (/^\/(movies|discover)\/?$/.test(location.pathname)) { var mn = document.querySelector("main"); if (mn) roots.push(mn); }
+    if (/^\/(movies|discover)(\/quote-quiz)?\/?$/.test(location.pathname)) { var mn = document.querySelector("main"); if (mn) roots.push(mn); }
     return roots;
   }
   function svSkip(n) { return n.closest && n.closest('a[href^="/movies/"], #fd-top10, #fd-media-chips, .fd-local-root, [contenteditable]'); }
@@ -1737,12 +1748,22 @@
     if (box) box.hidden = !discSeen;
   }
 
+  /* Quizet: rubriken ovanför texten visar frågetypen (Citat / Tagline / Handling) */
+  function patchQuiz() {
+    if (!/^\/discover\/quote-quiz/.test(location.pathname)) return;
+    var bq = document.querySelector("main blockquote");
+    var lab = bq && bq.previousElementSibling;
+    var want = window.__fdQuizLabel || "Citat";
+    if (lab && lab.tagName === "P" && lab.textContent !== want) lab.textContent = want;
+  }
+
   function cleanup() {
     patchDiscover();
+    patchQuiz();
     // Discover: quiz-rutorna kräver data vi inte har (citat, kändisars favoriter)
     if (location.pathname === "/discover") {
       document.querySelectorAll("main h2, main h3, main p, main span").forEach(function (h) {
-        if (/^(movie quote quiz|whose favorites\?|take a break)$/i.test((h.textContent || "").trim())) {
+        if (/^(whose favorites\?)$/i.test((h.textContent || "").trim())) {
           var box = h.closest("aside, section, [class*=dashed]") || h.parentElement;
           if (box && !box.querySelector("input")) hide(box);
         }
