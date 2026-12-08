@@ -122,6 +122,19 @@
   }
   /* ---------- Svenska texter i filterpanelen och verktygsraden på Movies & TV ---------- */
   var SV = {
+    "Pick films you already love and see what to watch next.": "Välj filmer du redan älskar och se vad du kan titta på härnäst.",
+    "You might also enjoy": "Du kanske också gillar", "Based on multiple films": "Utifrån flera filmer",
+    "Movie graph": "Filmgraf", "Movie Graph": "Filmgraf", "Your pick": "Ditt val", "Your picks": "Dina val",
+    "Choose 1 movie and get up to 8 like it.": "Välj en film och få upp till 8 liknande.",
+    "Choose 2 or 3 movies and get one list that fits all of them.": "Välj 2 eller 3 filmer och få en lista som passar alla.",
+    "Add a movie you love": "Lägg till en film du älskar", "Search above": "Sök ovan", "Results": "Resultat",
+    "Add your movie above to see recommendations.": "Lägg till en film ovan för att se förslag.",
+    "Add 2 movies above to get recommendations.": "Lägg till 2 filmer ovan för att få förslag.",
+    "Find recommendations": "Hitta förslag", "Add 2 movies to continue.": "Lägg till 2 filmer för att fortsätta.",
+    "Start movie": "Startfilm", "Pick a movie to drop into the similarity graph.": "Välj en film att börja grafen med.",
+    "Explore the Movie Graph": "Utforska filmgrafen", "Drop or search": "Släpp eller sök",
+    "Click any poster to grow its similar films. Drag to pan, scroll to zoom.": "Klicka på en affisch för att visa liknande filmer. Dra för att flytta, scrolla för att zooma.",
+    "Share start": "Dela start", "Movie page": "Filmsida", "Mark watched": "Markera som sedd",
     "Filters": "Filter", "Tune genres": "Finjustera genrer", "Cinephile Classic": "Cineastklassiker",
     "Saved": "Sparade", "Save": "Spara", "Rating": "Betyg", "Year": "År", "My Rating": "Mitt betyg",
     "My rating": "Mitt betyg", "Any": "Alla", "Recommended by": "Rekommenderad av", "Famous fans": "Kända fans",
@@ -1436,13 +1449,13 @@
 
   /* Länkar till Discover/Famous Fans/Coffee var de än dyker upp (t.ex. i "More"-menyn) */
   function hideExtraLinks() {
-    document.querySelectorAll('a[href="/discover"], a[href="/famous-fans"], a[href="/recommended-by"], a[href="/about"], a[href="/contact"]').forEach(function (a) {
+    document.querySelectorAll('a[href="/famous-fans"], a[href="/recommended-by"], a[href="/about"], a[href="/contact"]').forEach(function (a) {
       if (!a.closest("main")) hide(a.parentElement && a.parentElement.tagName === "LI" ? a.parentElement : a);
     });
     document.querySelectorAll("header ~ * a, header ~ * button, [role=menu] a, [role=menu] button").forEach(function (b) {
       if (b.closest("main")) return;
       var t = (b.textContent || "").trim();
-      if (/^(famous fans|discover|coffee|buy me a coffee)$/i.test(t)) hide(b);
+      if (/^(famous fans|coffee|buy me a coffee)$/i.test(t)) hide(b);
     });
   }
 
@@ -1670,10 +1683,19 @@
   }
 
   function cleanup() {
-    // Meny: Coffee och Discover
+    // Discover: quiz-rutorna kräver data vi inte har (citat, kändisars favoriter)
+    if (location.pathname === "/discover") {
+      document.querySelectorAll("main h2, main h3, main p, main span").forEach(function (h) {
+        if (/^(movie quote quiz|whose favorites\?|take a break)$/i.test((h.textContent || "").trim())) {
+          var box = h.closest("aside, section, [class*=dashed]") || h.parentElement;
+          if (box && !box.querySelector("input")) hide(box);
+        }
+      });
+    }
+    // Meny: Coffee
     document.querySelectorAll("header button, header a").forEach(function (b) {
       var t = (b.textContent || b.getAttribute("aria-label") || "").trim();
-      if (/^coffee$|buy me a coffee/i.test(t) || b.getAttribute("href") === "/discover") {
+      if (/^coffee$|buy me a coffee/i.test(t)) {
         hide(b.parentElement && b.parentElement.tagName === "LI" ? b.parentElement : b);
       }
     });

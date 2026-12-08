@@ -1809,6 +1809,36 @@ async def movie_similar(request):
     return ok({"movies": movies, "items": movies, "total": len(movies), "is_fallback": False})
 
 
+@route("/api/v1/movies/similar/multi", methods=("GET",))
+async def movie_similar_multi(request):
+    """Discover: filmer som passar alla valda filmer (2–3 st). Högst poäng till dem som liknar flera."""
+    ids = [int(x) for x in (request.query_params.get("ids") or "").split(",") if x.strip().isdigit()][:5]
+    limit = min(int(request.query_params.get("limit") or 8), 40)
+    st = UserState(uid(request))
+    score, hits, rows = {}, {}, {}
+    for mid in ids:
+        for r in similar_rows(mid, 80):
+            if r["id"] in ids:
+                continue
+            score[r["id"]] = score.get(r["id"], 0) + float(r["score"] or 0)
+            hits[r["id"]] = hits.get(r["id"], 0) + 1
+            rows[r["id"]] = r
+    best = sorted(score, key=lambda i: (-hits[i], -score[i]))[:limit]
+    movies = [dict(movie_card(rows[i], st), similarity=round(score[i], 1), matched_seeds=hits[i]) for i in best]
+    return ok({"movies": movies, "results": movies, "items": movies, "total": len(movies)})
+
+
+@route("/api/v1/movies/{mid:int}/graph-neighbors", methods=("GET",))
+async def movie_graph_neighbors(request):
+    """Discover: filmgrafen – de mest lika filmerna till en film."""
+    mid = request.path_params["mid"]
+    limit = min(int(request.query_params.get("limit") or 8), 30)
+    st = UserState(uid(request))
+    row = _movie_row(mid)
+    neighbors = [dict(movie_card(r, st), similarity=round(r["score"], 1)) for r in similar_rows(mid, limit)]
+    return ok({"center": movie_card(row, st) if row else None, "neighbors": neighbors})
+
+
 @route("/api/v1/movies/{mid:int}/watch-providers", methods=("GET",))
 async def movie_providers(request):
     row = _movie_row(request.path_params["mid"])
