@@ -3339,9 +3339,22 @@ async def local_request_plex_candidates(request):
     u, it, e = await _admin_request_item(request)
     if e:
         return e
-    q = (request.query_params.get("q") or it.get("title") or "").strip()
+    asked = (request.query_params.get("q") or "").strip()
+    q = asked or (it.get("title") or "").strip()
+    queries = [q]
+    if not asked:   # första sökningen: prova även originaltiteln (Plex kan ha titeln på ett annat språk)
+        row = db.connect().execute("SELECT original_title FROM movies WHERE id=?", (it["movie_id"],)).fetchone()
+        orig = ((row and row["original_title"]) or "").strip()
+        if orig and orig.lower() != q.lower():
+            queries.append(orig)
+    kind = "show" if it["media_type"] == "tv" else "movie"
+    res, seen = [], set()
     try:
-        res = await plex.search_library(q, "show" if it["media_type"] == "tv" else "movie")
+        for qq in queries:
+            for r in await plex.search_library(qq, kind):
+                if r["rating_key"] not in seen:
+                    seen.add(r["rating_key"])
+                    res.append(r)
     except Exception as ex:  # noqa: BLE001
         log.warning("Sökning i Plex misslyckades: %s", ex)
         return err("Kunde inte söka i Plex just nu.", 502)

@@ -731,9 +731,28 @@
         var d = el("button", "btn small-btn rq-btn-del", "Ta bort"); d.type = "button";
         d.addEventListener("click", function (e) { e.stopPropagation(); remove(it, d); }); row.appendChild(d);
       }
-      if (DATA && DATA.is_admin && !opts.noDelete && it.shared_with) return shareBox(it, row);
-      return row;
+      var findBtn = null;
+      if (DATA && DATA.is_admin && !opts.noDelete && it.steps && it.steps[5].state !== "done") {
+        findBtn = el("button", "btn small-btn rq-btn-find", "🔎 Hitta i Plex"); findBtn.type = "button";
+        findBtn.title = "Koppla önskan till en titel som redan finns i Plex";
+        row.appendChild(findBtn);
+      }
+      var out = DATA && DATA.is_admin && !opts.noDelete && it.shared_with ? shareBox(it, row) : row;
+      if (!findBtn) return out;
+      // Admin: öppnar sök- och kopplingsrutan direkt under knapparna
+      var wrap = el("div", "rq-find");
+      var holder = el("div", "rq-find-box"); holder.hidden = true;
+      wrap.appendChild(out); wrap.appendChild(holder);
+      function show() { linkOpen = it.id; holder.innerHTML = ""; holder.appendChild(plexAdmin(it)); holder.hidden = false; }
+      findBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (holder.hidden) show(); else { linkOpen = null; holder.hidden = true; holder.innerHTML = ""; }
+      });
+      if (linkOpen === it.id && findOpen === it.id) show();
+      findBtn.addEventListener("click", function () { findOpen = holder.hidden ? null : it.id; });
+      return wrap;
     }
+    var findOpen = null;                                // önskan vars Hitta i Plex-ruta är öppen
     // Admin: visa önskan för andra användare (hamnar under deras Mina önskemål). Inget skickas i deras namn.
     var shareUsers = null, shareOpen = null;
     function shareBox(it, row) {
@@ -829,10 +848,14 @@
         form.appendChild(inp); form.appendChild(go); form.appendChild(cl);
         var list = el("ul", "rq-link-list");
         panel.appendChild(form); panel.appendChild(list);
+        var first = true;
         async function find() {
           list.innerHTML = ""; list.appendChild(el("li", "small", "Söker i Plex …"));
           try {
-            var r = await api("/api/local/requests/item/" + encodeURIComponent(it.id) + "/plex-candidates?q=" + encodeURIComponent(inp.value));
+            // Första sökningen låter servern prova både svensk titel och originaltitel
+            var qs = first ? "" : "?q=" + encodeURIComponent(inp.value);
+            first = false;
+            var r = await api("/api/local/requests/item/" + encodeURIComponent(it.id) + "/plex-candidates" + qs);
             list.innerHTML = "";
             if (!r.results.length) list.appendChild(el("li", "small", "Inget i Plex matchar \u201d" + r.query + "\u201d. Prova ett kortare ord."));
             r.results.forEach(function (c) {
