@@ -4493,7 +4493,7 @@ async def game_round(request):
         return err("Not found", 404)
     qp = request.query_params
     recent = set(re.split(r"[|,]", qp.get("recent") or ""))
-    r = await extras.round_(g, qp.get("mode") or "hard", recent, _mask_names)
+    r = await extras.round_(g, qp.get("mode") or "hard", recent, _mask_names, qp.get("scope"), uid(request))
     return ok(r) if r else err("Inga filmer att spela med än.", 404)
 
 
@@ -4508,7 +4508,11 @@ async def game_guess(request):
         mid = int(b.get("movie_id")) if b.get("movie_id") is not None else None
     except (TypeError, ValueError):
         mid = None
-    r = extras.guess(g, b.get("round_token"), mid, uid(request), lambda row: movie_card(row, st))
+    try:
+        streak = int(b.get("streak") or 0)
+    except (TypeError, ValueError):
+        streak = 0
+    r = extras.guess(g, b.get("round_token"), mid, uid(request), lambda row: movie_card(row, st), streak)
     return ok(r) if r else err("Rundan har gått ut.", 409)
 
 
@@ -4532,7 +4536,7 @@ async def game_me(request):
 @route("/api/v1/games/{game}/leaderboard", methods=("GET",))
 async def game_leaderboard(request):
     g = _game_name(request)
-    return ok(extras.leaderboard(g, request.query_params.get("period") or "week")) if g else err("Not found", 404)
+    return ok(extras.leaderboard(g, request.query_params.get("period") or "week", uid(request))) if g else err("Not found", 404)
 
 
 # ------------------------------------------------------------------ The Fixer (filmchatt via OpenAI)

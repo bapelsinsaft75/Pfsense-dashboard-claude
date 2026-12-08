@@ -194,9 +194,14 @@ def unseal(token):
 # ------------------------------------------------------------------ spelen
 
 GAMES = ("cast-guess", "plot-guess", "stills-guess", "genre-guess")
-SECONDS = 60
-ALLOWED = 3
+SECONDS = {"plot-guess": 90}
+ALLOWED = {"easy": 2, "hard": 3}
+SEEN_NEEDED = 12
 _POOL = {"t": 0}
+
+
+def _secs(game):
+    return SECONDS.get(game, 60)
 
 
 def _pool():
@@ -213,15 +218,29 @@ def _pool():
     return _POOL
 
 
-def _pick(game, recent):
+def _seen_ids(user_id):
+    if not user_id:
+        return set()
+    return {r[0] for r in db.connect().execute("SELECT movie_id FROM watched WHERE user_id=?", (user_id,))}
+
+
+def _eligible(game, scope, user_id):
     pool = _pool()
     ids = pool["plot"] if game == "plot-guess" else pool["all"]
+    if scope == "seen":
+        seen = _seen_ids(user_id)
+        ids = [i for i in ids if i in seen]
+    return ids
+
+
+def _pick(game, recent, ids):
+    pool = _pool()
     if game == "stills-guess":
         ensure()
-        have = [r[0] for r in db.connect().execute("SELECT movie_id FROM movie_stills WHERE LENGTH(data) > 200")]
-        have = [i for i in have if i in pool["meta"]]
-        if len(have) >= 30 and random.random() < 0.7:
-            ids = have
+        have = {r[0] for r in db.connect().execute("SELECT movie_id FROM movie_stills WHERE LENGTH(data) > 200")}
+        cached = [i for i in ids if i in have]
+        if len(cached) >= 30 and random.random() < 0.7:
+            ids = cached
     ids = [i for i in ids if str(i) not in recent] or ids
     if not ids:
         return None
@@ -236,13 +255,14 @@ def _row(mid):
     return db.connect().execute("SELECT * FROM movies WHERE id=?", (mid,)).fetchone()
 
 
-def _choices(row):
+def _choices(row, n=3):
+    """Lätt nivå: rätt film + n lockfilmer från ungefär samma tid och genre."""
     pool = _pool()
     year, genres = row["year"] or 2000, _genres(row)
     sample = random.sample(pool["all"], min(len(pool["all"]), 3000))
-    pick = [i for i in sample if i != row["id"] and abs(pool["meta"][i][0] - year) <= 12 and pool["meta"][i][1] & genres][:5]
+    pick = [i for i in sample if i != row["id"] and abs(pool["meta"][i][0] - year) <= 12 and pool["meta"][i][1] & genres][:n]
     for i in sample:
-        if len(pick) >= 5:
+        if len(pick) >= n:
             break
         if i != row["id"] and i not in pick:
             pick.append(i)
@@ -255,8 +275,8 @@ def _choices(row):
 
 
 def _director(row):
-    d = db.jl(row["directors"]) or []
-    return d[0] if d else None
+    d = [x for x in (db.jl(row["directors"]) or []) if x]
+    return ", ".join(d[:3]) if d else None
 
 
 def _plot_text(row, mask_fn):
@@ -268,16 +288,33 @@ def _plot_text(row, mask_fn):
     return re.sub(r"___(\s+___)+", "___", mask_fn(out, row))
 
 
-async def round_(game, mode, recent, mask_fn):
+def _genre_scores(row, kws):
+    """Genrer med styrka 0–100: första genren starkast, nyckelord som matchar genren höjer."""
+    gl = db.jl(row["genres"]) or []
+    kwl = " ".join(k.lower() for k in kws)
+    out = []
+    for i, g in enumerate(gl[:5]):
+        score = max(35, 90 - i * 15)
+        if g.lower().split()[0] in kwl:
+            score = min(100, score + 8)
+        out.append({"name": g, "genre": g, "score": score})
+    return out
+
+
+async def round_(game, mode, recent, mask_fn, scope=None, user_id=None):
     mode = "easy" if mode == "easy" else "hard"
+    scope = "seen" if scope == "seen" else "all"
+    ids = _eligible(game, scope, user_id)
+    if scope == "seen" and len(ids) < SEEN_NEEDED:
+        return {"needs_scope_choice": True, "eligible": len(ids), "needed": SEEN_NEEDED, "mode": mode}
     for _ in range(8):
-        mid = _pick(game, recent)
+        mid = _pick(game, recent, ids)
         if not mid:
             return None
         row = _row(mid)
         if not row:
             continue
-        extra = {}
+        extra, hint = {}, {}
         if game == "cast-guess":
             cast = [c for c in (db.jl(row["cast_json"]) or []) if c.get("name")][:4]
             if len(cast) < 4:
@@ -300,17 +337,22 @@ async def round_(game, mode, recent, mask_fn):
             kws = [r[0] for r in db.connect().execute(
                 "SELECT k.name FROM movie_keywords mk JOIN keywords k ON k.id=mk.keyword_id WHERE mk.movie_id=?", (mid,))] \
                 if _has_keywords() else []
+            kwset = {k.lower() for k in kws}
             themes_all = {t.lower(): t for v in FILTER_GROUPS["theme_groups"]["groups"].values() for t in v}
-            extra["genres"] = list(_genres(row))
-            extra["sub_genres"] = [g for g in FILTER_GROUPS["subgenres"].get("parents", {}) if g.lower() in {k.lower() for k in kws}][:4]
+            extra["genres"] = _genre_scores(row, kws)
+            subs = [g for g in FILTER_GROUPS["subgenres"].get("parents", {}) if g.lower() in kwset][:4]
+            extra["sub_genres"] = [{"name": s, "score": max(30, 75 - i * 12)} for i, s in enumerate(subs)]
             extra["themes"] = [themes_all[k.lower()] for k in kws if k.lower() in themes_all][:6] or kws[:6]
             if not extra["genres"]:
                 continue
+            if mode == "easy" and row["year"]:
+                hint["decade"] = (row["year"] // 10) * 10
         state = {"g": game, "m": mid, "mo": mode, "n": 0, "t": int(time.time())}
         if "_all" in extra:
             state["s"] = extra.pop("_all")
-        out = {"round_token": seal(state), "mode": mode, "guesses_allowed": ALLOWED, "seconds_limit": SECONDS,
-               "hint": {}, "choices": _choices(row) if mode == "easy" else None, "needs_scope_choice": False}
+        out = {"round_token": seal(state), "mode": mode, "scope": scope, "guesses_allowed": ALLOWED[mode],
+               "seconds_limit": _secs(game), "hint": hint, "choices": _choices(row) if mode == "easy" else None,
+               "needs_scope_choice": False}
         out.update(extra)
         return out
     return None
@@ -326,16 +368,30 @@ def _has_keywords():
 
 
 def _hint(state, row, misses):
-    """Ledtrådar efter missar: hård nivå först decenniet (+ genrer), sedan regissören; lätt nivå direkt allt."""
-    h = {}
-    level = misses if state["mo"] == "hard" else (2 if misses else 0)
-    if level >= 1 and row["year"]:
-        h["decade"] = (row["year"] // 10) * 10
-        h["genres"] = list(_genres(row))
-    if level >= 2 and _director(row):
-        h["director"] = _director(row)
-    if state["g"] == "stills-guess" and state.get("s"):
-        h["stills"] = [IMG + "w780" + p for p in state["s"][:1 + min(misses, 2)]]
+    """Ledtrådar efter missar, per spel.
+    Svår: cast/genre → decennium, sedan regissör; plot → decennium + genrer, sedan regissör;
+          stills → bild 2 + decennium, sedan bild 3 + regissör.
+    Lätt (två försök): en miss avslöjar regissören (plot även genrer, stills tredje bilden)."""
+    g, h = state["g"], {}
+    if state["mo"] == "easy":
+        if g == "genre-guess" and row["year"]:
+            h["decade"] = (row["year"] // 10) * 10
+        if misses >= 1:
+            if _director(row):
+                h["director"] = _director(row)
+            if g == "plot-guess":
+                h["genres"] = list(db.jl(row["genres"]) or [])
+        n_stills = 3 if misses >= 1 else 1
+    else:
+        if misses >= 1 and row["year"]:
+            h["decade"] = (row["year"] // 10) * 10
+            if g == "plot-guess":
+                h["genres"] = list(db.jl(row["genres"]) or [])
+        if misses >= 2 and _director(row):
+            h["director"] = _director(row)
+        n_stills = 1 + min(misses, 2)
+    if g == "stills-guess" and state.get("s"):
+        h["stills"] = [IMG + "w780" + p for p in state["s"][:n_stills]]
     return h
 
 
@@ -344,10 +400,20 @@ def _answer(row, card_fn):
     return {"id": row["id"], "name": row["title"], "year": row["year"], "poster_url": c.get("poster_url")}
 
 
-def _points(state, guess_no):
+def _difficulty(row):
+    vc = row["vote_count"] or 0
+    return 1.0 if vc >= 8000 else 1.15 if vc >= 3000 else 1.3
+
+
+def _points(state, row, guess_no, seconds_left, streak):
+    """50 + sekunder kvar, gånger svårighet (mindre känd film ger bonus), plus streak-bonus.
+    Andra/tredje försöket ger mindre, lätt nivå ger halva poängen."""
+    diff = _difficulty(row)
+    base = (50 + max(0, seconds_left)) * diff + 5 * min(max(0, streak), 6)
+    base *= {1: 1.0, 2: 0.6}.get(guess_no, 0.35)
     if state["mo"] == "easy":
-        return 1
-    return max(1, 4 - guess_no)
+        base /= 2
+    return max(1, int(round(base))), diff
 
 
 def _save(user_id, game, points, correct):
@@ -361,25 +427,34 @@ def _save(user_id, game, points, correct):
     return True
 
 
-def guess(game, token, movie_id, user_id, card_fn):
+def guess(game, token, movie_id, user_id, card_fn, streak=0):
     state = unseal(token)
     if not state or state.get("g") != game:
         return None
     row = _row(state["m"])
     if not row:
         return None
-    late = time.time() - state["t"] > SECONDS + 10
+    limit = _secs(game)
+    elapsed = time.time() - state["t"]
+    late = elapsed > limit + 5
+    seconds_left = max(0, int(limit - elapsed))
+    allowed = ALLOWED.get(state["mo"], 3)
     correct = not late and movie_id is not None and int(movie_id) == state["m"]
     misses = state["n"] + (0 if correct else 1)
-    over = correct or late or misses >= ALLOWED
+    over = correct or late or misses >= allowed
     if over:
-        pts = _points(state, state["n"] + 1) if correct else 0
-        return {"correct": correct, "round_over": True, "points": pts, "answer": _answer(row, card_fn),
-                "timed_out": late, "saved": _save(user_id, game, pts, correct),
-                "hint": _hint(state, row, ALLOWED)}
+        guess_no = state["n"] + 1
+        pts, diff = _points(state, row, guess_no, seconds_left, streak) if correct else (0, _difficulty(row))
+        out = {"correct": correct, "round_over": True, "points": pts, "answer": _answer(row, card_fn),
+               "timed_out": late, "saved": _save(user_id, game, pts, correct),
+               "hint": _hint(state, row, allowed), "seconds_left": seconds_left}
+        if correct:
+            out["breakdown"] = {"guess_number": guess_no, "seconds_left": seconds_left, "difficulty_factor": diff,
+                                "streak": max(0, int(streak or 0)), "mode": state["mo"]}
+        return out
     state["n"] = misses
     return {"correct": False, "round_over": False, "round_token": seal(state), "hint": _hint(state, row, misses),
-            "seconds_left": max(1, int(SECONDS - (time.time() - state["t"])))}
+            "seconds_left": max(1, seconds_left), "guesses_left": allowed - misses}
 
 
 def end(game, token, card_fn):
@@ -397,16 +472,21 @@ def me(game, user_id):
         return {"total_points": 0, "rounds": 0, "correct": 0}
     r = db.connect().execute("SELECT COALESCE(SUM(points),0) p, COUNT(*) n, COALESCE(SUM(correct),0) c FROM game_scores WHERE user_id=? AND game=?",
                              (user_id, game)).fetchone()
-    return {"total_points": r["p"], "points": r["p"], "rounds": r["n"], "correct": r["c"]}
+    w = db.connect().execute("SELECT COALESCE(SUM(points),0) FROM game_scores WHERE user_id=? AND game=? AND created_at>=?",
+                             (user_id, game, int(time.time()) - 7 * 86400)).fetchone()[0]
+    return {"total_points": r["p"], "points": r["p"], "week_points": w, "rounds": r["n"], "correct": r["c"]}
 
 
-def leaderboard(game, period):
+def leaderboard(game, period, user_id=None):
     ensure()
-    since = time.time() - (7 * 86400 if period == "week" else 30 * 86400 if period == "month" else 10 ** 10)
-    rows = db.connect().execute("""SELECT g.user_id, COALESCE(u.username, 'Spelare') name, SUM(g.points) p, COUNT(*) n
+    period = "all" if period == "all" else "week"
+    since = int(time.time()) - 7 * 86400 if period == "week" else 0
+    rows = db.connect().execute("""SELECT g.user_id, COALESCE(u.username, 'Spelare') name, SUM(g.points) p
                                    FROM game_scores g LEFT JOIN users u ON u.id = g.user_id
-                                   WHERE g.game=? AND g.created_at >= ? GROUP BY g.user_id ORDER BY p DESC LIMIT 20""",
+                                   WHERE g.game=? AND g.created_at >= ? GROUP BY g.user_id
+                                   HAVING SUM(g.points) > 0 ORDER BY p DESC""",
                                 (game, since)).fetchall()
-    entries = [{"rank": i + 1, "username": r["name"], "display_name": r["name"], "points": r["p"], "score": r["p"], "rounds": r["n"]}
-               for i, r in enumerate(rows)]
-    return {"period": period, "entries": entries, "leaderboard": entries}
+    allrows = [{"rank": i + 1, "display_name": r["name"], "username": r["name"], "points": r["p"],
+                "is_me": bool(user_id) and r["user_id"] == user_id} for i, r in enumerate(rows)]
+    mine = next((r for r in allrows if r["is_me"]), None)
+    return {"period": period, "rows": allrows[:20], "me": mine}

@@ -195,6 +195,26 @@
     "Loading best score": "Hämtar bästa resultat", "Could not load the next question.": "Kunde inte hämta nästa fråga.",
     "Could not validate answer.": "Kunde inte rätta svaret.", "Show the plot": "Visa handlingen",
     "Show character name": "Visa rollfigur", "Quote": "Citat", "Answer to continue": "Svara för att fortsätta",
+    "Seen films": "Sedda filmer", "All films": "Alla filmer", "Which films": "Vilka filmer", "HARD": "SVÅR", "EASY": "LÄTT",
+    "Not enough films you have seen for this game yet": "Du har inte sett tillräckligt många filmer för det här spelet än",
+    "Play with all films instead? Spoiler warning: rounds may involve films you have not seen.": "Spela med alla filmer i stället? Varning: rundorna kan handla om filmer du inte har sett.",
+    "Play with all films instead? Spoiler warning: rounds may show clues from films you have not seen.": "Spela med alla filmer i stället? Varning: ledtrådarna kan komma från filmer du inte har sett.",
+    "Play with all films": "Spela med alla filmer", "Leaderboard": "Topplista", "This week": "Den här veckan", "All time": "Totalt",
+    "No scores yet. Win a round to be first.": "Inga poäng än. Vinn en runda och bli först.", "Sub-genres": "Undergenrer", "Themes": "Teman",
+    "Which movie has these genres?": "Vilken film har de här genrerna?", "Pick the movie": "Välj filmen", "Next movie": "Nästa film",
+    "The movie was": "Filmen var", "Reveal": "Visa svaret", "Wrong guesses": "Fel gissningar", "Try again": "Försök igen",
+    "Type a movie title...": "Skriv en filmtitel …", "First try!": "Första försöket!", "Bonus: less famous film": "Bonus: mindre känd film",
+    "Easy mode: half points": "Lätt nivå: halva poängen", "Finish this round to switch mode": "Avsluta rundan för att byta nivå",
+    "Game mode": "Spelnivå", "Playing as a guest.": "Du spelar som gäst.", "Sign in to get on the leaderboard": "Logga in för att komma med på topplistan",
+    "OUT OF GUESSES +0": "SLUT PÅ GISSNINGAR +0", "REVEALED +0": "AVSLÖJAD +0", "TIME'S UP +0": "TIDEN ÄR UTE +0",
+    "CHECKING": "KONTROLLERAR", "LOADING": "LADDAR",
+    "A miss reveals another still and the decade, then a third still and the director.": "En miss visar en bild till och decenniet, sedan en tredje bild och regissören.",
+    "A miss reveals the decade and the genres, then the director.": "En miss visar decenniet och genrerna, sedan regissören.",
+    "A miss reveals the decade, then the director.": "En miss visar decenniet, sedan regissören.",
+    "A wrong pick reveals the director.": "Ett fel val visar regissören.",
+    "A wrong pick reveals the genres and the director.": "Ett fel val visar genrerna och regissören.",
+    "A wrong pick reveals the third still and the director.": "Ett fel val visar den tredje bilden och regissören.",
+    "This round has expired. Load the next movie to keep playing.": "Rundan har gått ut. Hämta nästa film för att spela vidare.",
     "Answer": "Svara", "Next": "Nästa", "Run": "Poäng", "Round": "Runda", "This film": "Den här filmen",
     "Reveal bundle not ready": "Svaret är inte klart än", "Something went quiet.": "Något gick fel.", "Retry": "Försök igen"
   };
@@ -207,11 +227,18 @@
     m = /^Round (\d+)$/.exec(t); if (m) return "Runda " + m[1];
     m = /^Next round \((\d+\/\d+)\)$/.exec(t); if (m) return "Nästa runda (" + m[1] + ")";
     m = /^(\d+) ?pts?$/.exec(t); if (m) return m[1] + " p";
+    m = /^STREAK (\d+)$/.exec(t); if (m) return "SVIT " + m[1];
+    m = /^CORRECT! \+(\d+)$/.exec(t); if (m) return "RÄTT! +" + m[1];
+    m = /^Guessed on try (\d+)$/.exec(t); if (m) return "Gissade rätt på försök " + m[1];
+    m = /^(\d+) seconds? to spare$/.exec(t); if (m) return m[1] + " sekunder över";
+    m = /^(\d+) seconds left$/.exec(t); if (m) return m[1] + " sekunder kvar";
+    m = /^(\d+) picks? left$/.exec(t); if (m) return m[1] + " val kvar";
+    m = /^Only (\d+) of the (\d+) needed work here\. (.*)$/.exec(t); if (m) return "Bara " + m[1] + " av de " + m[2] + " som behövs fungerar här. Betygsätt filmer eller markera dem som sedda för att låsa upp rundor från din egen lista.";
     return null;
   }
   function svRoots() {
     var roots = Array.prototype.slice.call(document.querySelectorAll(".movies-filter-sidebar, [role=listbox], [role=menu], [role=dialog], [data-radix-popper-content-wrapper]"));
-    if (/^\/(movies|discover)(\/quote-quiz)?\/?$/.test(location.pathname)) { var mn = document.querySelector("main"); if (mn) roots.push(mn); }
+    if (/^\/(movies|discover)(\/quote-quiz)?\/?$/.test(location.pathname) || /^\/play\//.test(location.pathname)) { var mn = document.querySelector("main"); if (mn) roots.push(mn); }
     return roots;
   }
   function svSkip(n) { return n.closest && n.closest('a[href^="/movies/"], #fd-top10, #fd-media-chips, .fd-local-root, [contenteditable]'); }
