@@ -1820,11 +1820,36 @@ def _quiz_pool_sql():
     return "COALESCE(m.media_type,'movie')='movie' AND m.vote_count >= 300 AND m.poster_path IS NOT NULL"
 
 
-def _mask_title(text, title):
-    for w in sorted(set(re.findall(r"[A-Za-zÀ-ÿ0-9']+", title or "")), key=len, reverse=True):
-        if len(w) > 3:
-            text = re.sub(r"\b%s\b" % re.escape(w), "___", text, flags=re.I)
+_MASK_SKIP = {"himself", "herself", "themselves", "voice", "uncredited", "collection", "the", "and", "young", "older",
+              "little", "doctor", "officer", "agent", "captain", "detective", "father", "mother", "narrator", "self"}
+
+
+def _mask_words(text, words, ci, minlen=4):
+    words = {re.sub(r"['’]s$", "", w).strip("'-") for w in words}
+    for w in sorted(words, key=len, reverse=True):
+        if len(w) >= minlen and w.lower() not in _MASK_SKIP:
+            text = re.sub(r"(?<![\w-])%s(?:['’]s)?(?![\w-])" % re.escape(w), "___", text, flags=re.I if ci else 0)
     return text
+
+
+def _mask_title(text, title):
+    return _mask_words(text, re.findall(r"[A-Za-zÀ-ÿ0-9'-]+", title or ""), True)
+
+
+def _mask_names(text, row):
+    """Dölj titel, filmserie samt rollfigurers och skådespelares namn så att frågan inte avslöjar svaret."""
+    text = _mask_title(text, row["title"])
+    if row["original_title"] and row["original_title"] != row["title"]:
+        text = _mask_title(text, row["original_title"])
+    text = _mask_title(text, re.sub(r"\s*(Collection|Samlingen|- Samling)$", "", row["collection_name"] or ""))
+    names = []
+    for c in (db.jl(row["cast_json"]) or [])[:20]:
+        for n in (c.get("character") or "", c.get("name") or ""):
+            for part in re.split(r"\s*/\s*|\s*\(", n):
+                names += re.findall(r"[A-ZÀ-Þ][\wÀ-ÿ'-]+", part)
+    for n in db.jl(row["directors"]) or []:
+        names += re.findall(r"[A-ZÀ-Þ][\wÀ-ÿ'-]+", n)
+    return _mask_words(text, names, False, 3)
 
 
 def _quiz_pick(kind):
@@ -1834,11 +1859,11 @@ def _quiz_pick(kind):
         quotes.ensure()
         r = conn.execute(f"""SELECT m.*, q.text AS qtext, q.character AS qchar FROM quotes q JOIN movies m ON m.id=q.movie_id
                              WHERE {_quiz_pool_sql()} ORDER BY {plex_first} RANDOM() LIMIT 1""").fetchone()
-        return (r, r["qtext"], r["qchar"]) if r else (None, None, None)
+        return (r, _mask_names(r["qtext"], r), r["qchar"]) if r else (None, None, None)
     if kind == "tagline":
         r = conn.execute(f"""SELECT m.* FROM movies m WHERE {_quiz_pool_sql()} AND LENGTH(COALESCE(m.tagline,'')) >= 15
                              ORDER BY {plex_first} RANDOM() LIMIT 1""").fetchone()
-        return (r, _mask_title(r["tagline"], r["title"]), None) if r else (None, None, None)
+        return (r, _mask_names(r["tagline"], r), None) if r else (None, None, None)
     r = conn.execute(f"""SELECT m.* FROM movies m WHERE {_quiz_pool_sql()} AND LENGTH(COALESCE(m.overview,'')) >= 80
                          ORDER BY {plex_first} RANDOM() LIMIT 1""").fetchone()
     if not r:
@@ -1847,7 +1872,7 @@ def _quiz_pick(kind):
     text = " ".join(sents[:2])
     if len(text) > 280:
         text = text[:277].rsplit(" ", 1)[0] + " …"
-    return r, _mask_title(text, r["title"]), None
+    return r, re.sub(r"___(\s+___)+", "___", _mask_names(text, r)), None
 
 
 def _quiz_choices(row):

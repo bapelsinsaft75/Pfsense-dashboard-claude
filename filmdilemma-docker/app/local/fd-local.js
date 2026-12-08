@@ -187,13 +187,26 @@
     "Sorted descending. Switch to ascending": "Fallande ordning. Byt till stigande",
     "Sorted ascending. Switch to descending": "Stigande ordning. Byt till fallande",
     "Choose theme": "Välj tema", "Browse & Filter Movies by Genre, Year & Rating": "Bläddra och filtrera filmer och serier",
-    "Hide: none": "Dölj: inga", "Number of films": "Antal filmer", "Name": "Namn"
+    "Hide: none": "Dölj: inga", "Number of films": "Antal filmer", "Name": "Namn",
+    "Next question": "Nästa fråga", "Final score": "Slutresultat", "Run again": "Spela igen", "Best": "Bästa",
+    "New personal best": "Nytt personbästa!", "Share your result": "Dela ditt resultat", "Finished": "Klart",
+    "Scoring your pick...": "Rättar ditt svar …", "Drawing next reel...": "Hämtar nästa fråga …",
+    "Tallying your run...": "Räknar ihop poängen …", "Sign in to save your best score.": "Logga in för att spara ditt bästa resultat.",
+    "Loading best score": "Hämtar bästa resultat", "Could not load the next question.": "Kunde inte hämta nästa fråga.",
+    "Could not validate answer.": "Kunde inte rätta svaret.", "Show the plot": "Visa handlingen",
+    "Show character name": "Visa rollfigur", "Quote": "Citat", "Answer to continue": "Svara för att fortsätta",
+    "Answer": "Svara", "Next": "Nästa", "Run": "Poäng", "Round": "Runda", "This film": "Den här filmen",
+    "Reveal bundle not ready": "Svaret är inte klart än", "Something went quiet.": "Något gick fel.", "Retry": "Försök igen"
   };
   var SV_ATTRS = ["placeholder", "aria-label", "title"];
   function svWord(t) {
     if (SV[t]) return SV[t];
     var m = /^Hide: (.+)$/.exec(t); if (m) return "Dölj: " + (SV[m[1]] || m[1]);
     m = /^(\d[\d,.\s]*) results?$/i.exec(t); if (m) return m[1] + " träffar";
+    m = /^Not quite\. That quote is from (.+)\.$/.exec(t); if (m) return "Fel. Rätt svar är " + m[1] + ".";
+    m = /^Round (\d+)$/.exec(t); if (m) return "Runda " + m[1];
+    m = /^Next round \((\d+\/\d+)\)$/.exec(t); if (m) return "Nästa runda (" + m[1] + ")";
+    m = /^(\d+) ?pts?$/.exec(t); if (m) return m[1] + " p";
     return null;
   }
   function svRoots() {
@@ -206,7 +219,7 @@
     svRoots().forEach(function (r) {
       var w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT), n;
       while ((n = w.nextNode())) {
-        var raw = n.nodeValue; if (!raw || raw.length > 90) continue;
+        var raw = n.nodeValue; if (!raw || raw.length > 160) continue;
         var t = raw.trim(); if (!t || !/[A-Za-z]/.test(t)) continue;
         var sv = svWord(t); if (!sv || svSkip(n.parentElement)) continue;
         n.nodeValue = raw.replace(t, sv);
