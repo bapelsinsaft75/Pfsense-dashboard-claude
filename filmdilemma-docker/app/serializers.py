@@ -92,6 +92,10 @@ def movie_card(row, st: UserState = None):
 def movie_detail(row, st: UserState):
     d = movie_card(row, st)
     cast = db.jl(row["cast_json"])
+    cast_list = [{"name": c["name"], "actor": c["name"], "actor_name": c["name"], "character_name": c.get("character"),
+                  "character": c.get("character"), "photo_url": profile_url(c.get("profile_path")),
+                  "image_url": profile_url(c.get("profile_path")), "actor_billing": c.get("order"), "id": c["id"]}
+                 for c in cast]
     kws = db.jl(row["keywords"])
     conn = db.connect()
     franchise = []
@@ -115,11 +119,9 @@ def movie_detail(row, st: UserState):
         "writers": db.jl(row["writers"]),
         "composers": db.jl(row["composers"]),
         "cinematographer": row["cinematographer"],
-        "actors": [c["name"] for c in cast],
-        "cast": [{"name": c["name"], "actor_name": c["name"], "character_name": c.get("character"),
-                  "character": c.get("character"), "photo_url": profile_url(c.get("profile_path")),
-                  "image_url": profile_url(c.get("profile_path")), "actor_billing": c.get("order"), "id": c["id"]}
-                 for c in cast],
+        # Nyare frontend läser rollistan från "actors" som objekt (äldre läste namnlistan) – samma objekt i båda
+        "actors": cast_list,
+        "cast": cast_list,
         "trailer_youtube_key": row["trailer_key"] or "no_trailer",
         "franchise_id": row["collection_id"],
         "franchise_name": row["collection_name"],

@@ -30,7 +30,7 @@ from . import pfsense
 from . import calendar_view
 from . import swipe
 from . import newsletter
-from . import mfa, selfupdate, quotes
+from . import mfa, selfupdate, quotes, fixer
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
@@ -893,7 +893,7 @@ async def admin_invite_revoke(request):
 @route("/inbjudan/{token}")
 async def invite_page(request):
     with open(os.path.join(LOCAL, "invite.html"), encoding="utf-8") as fh:
-        return HTMLResponse(fh.read(), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        return HTMLResponse(fh.read(), headers={"Cache-Control": "no-store", "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
 @route("/api/local/invite/{token}", methods=("GET", "POST"))
@@ -1812,7 +1812,44 @@ async def movie_similar(request):
 # ------------------------------------------------------------------ Movie Quote Quiz (Upptäck)
 # Frågor: repliker från Wikiquote, TMDB-taglines och handlingen (titeln bortmaskad).
 # Rätt svar skickas krypterat i förväg ("reveal pack") och låses upp med nyckeln från /answer.
-_QUIZ = {}
+_QUIZ = {}  # token -> besvarad (bara för att inte ge poäng två gånger)
+
+
+def _quiz_secret():
+    sec = db.get_meta("quiz_secret")
+    if not sec:
+        sec = os.urandom(32).hex()
+        db.set_meta("quiz_secret", sec)
+    return bytes.fromhex(sec)
+
+
+def _quiz_token(mid):
+    """Frågan bärs helt i token (krypterat film-id + tid), så den överlever omstarter och kräver inget minne."""
+    import hmac
+    nonce = os.urandom(12) + int(time.time()).to_bytes(5, "big")
+    pad = hmac.new(_quiz_secret(), nonce + b"m", "sha256").digest()[:8]
+    enc = bytes(a ^ b for a, b in zip(int(mid).to_bytes(8, "big"), pad))
+    mac = hmac.new(_quiz_secret(), nonce + enc, "sha256").digest()[:8]
+    return _b64u(nonce + enc + mac)
+
+
+def _quiz_open(token):
+    """-> (movie_id, nyckel) eller None."""
+    import base64, hmac
+    try:
+        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+    except (ValueError, TypeError):
+        return None
+    if len(raw) != 33:
+        return None
+    nonce, enc, mac = raw[:17], raw[17:25], raw[25:]
+    if not hmac.compare_digest(mac, hmac.new(_quiz_secret(), nonce + enc, "sha256").digest()[:8]):
+        return None
+    if time.time() - int.from_bytes(nonce[12:], "big") > 86400:
+        return None
+    pad = hmac.new(_quiz_secret(), nonce + b"m", "sha256").digest()[:8]
+    mid = int.from_bytes(bytes(a ^ b for a, b in zip(enc, pad)), "big")
+    return mid, hmac.new(_quiz_secret(), nonce + b"k", "sha256").digest()
 _QUIZ_LABEL = {"quote": "Citat", "tagline": "Tagline", "plot": "Handling"}
 
 
@@ -1852,22 +1889,56 @@ def _mask_names(text, row):
     return _mask_words(text, names, False, 3)
 
 
-def _quiz_pick(kind):
+_QPOOL = {"t": 0}
+
+
+def _quiz_pool():
+    """Urvalet hålls i minnet (förnyas var 20:e minut) så att varje fråga bara kräver uppslag per id –
+    ORDER BY RANDOM() över hela filmtabellen blir långsamt i en stor databas."""
+    if time.time() - _QPOOL["t"] < 1200 and _QPOOL.get("all"):
+        return _QPOOL
     conn = db.connect()
-    plex_first = "EXISTS(SELECT 1 FROM plex_items i WHERE i.tmdb_id=m.id) DESC," if random.random() < 0.5 else ""
-    if kind == "quote":
-        quotes.ensure()
-        r = conn.execute(f"""SELECT m.*, q.text AS qtext, q.character AS qchar FROM quotes q JOIN movies m ON m.id=q.movie_id
-                             WHERE {_quiz_pool_sql()} ORDER BY {plex_first} RANDOM() LIMIT 1""").fetchone()
-        return (r, _mask_names(r["qtext"], r), r["qchar"]) if r else (None, None, None)
-    if kind == "tagline":
-        r = conn.execute(f"""SELECT m.* FROM movies m WHERE {_quiz_pool_sql()} AND LENGTH(COALESCE(m.tagline,'')) >= 15
-                             ORDER BY {plex_first} RANDOM() LIMIT 1""").fetchone()
-        return (r, _mask_names(r["tagline"], r), None) if r else (None, None, None)
-    r = conn.execute(f"""SELECT m.* FROM movies m WHERE {_quiz_pool_sql()} AND LENGTH(COALESCE(m.overview,'')) >= 80
-                         ORDER BY {plex_first} RANDOM() LIMIT 1""").fetchone()
+    quotes.ensure()
+    plex = {r[0] for r in conn.execute("SELECT DISTINCT tmdb_id FROM plex_items WHERE tmdb_id IS NOT NULL")}
+    qids = {r[0] for r in conn.execute("SELECT DISTINCT movie_id FROM quotes")}
+    meta, tag, plot, quote = {}, [], [], []
+    for r in conn.execute(f"""SELECT m.id, m.year, m.genres, LENGTH(COALESCE(m.tagline,'')) tl, LENGTH(COALESCE(m.overview,'')) ol
+                              FROM movies m WHERE {_quiz_pool_sql()}"""):
+        meta[r["id"]] = (r["year"] or 2000, set((db.jl(r["genres"]) or [])[:3]))
+        if r["tl"] >= 15:
+            tag.append(r["id"])
+        if r["ol"] >= 80:
+            plot.append(r["id"])
+        if r["id"] in qids:
+            quote.append(r["id"])
+    _QPOOL.update(t=time.time(), all=list(meta), meta=meta, plex=plex, tagline=tag, plot=plot, quote=quote)
+    return _QPOOL
+
+
+def _quiz_draw(ids, plex):
+    if not ids:
+        return None
+    if random.random() < 0.5:
+        inp = [i for i in random.sample(ids, min(len(ids), 400)) if i in plex]
+        if inp:
+            return random.choice(inp)
+    return random.choice(ids)
+
+
+def _quiz_pick(kind):
+    pool = _quiz_pool()
+    mid = _quiz_draw(pool.get(kind) or [], pool["plex"])
+    if not mid:
+        return None, None, None
+    conn = db.connect()
+    r = conn.execute("SELECT * FROM movies WHERE id=?", (mid,)).fetchone()
     if not r:
         return None, None, None
+    if kind == "quote":
+        q = conn.execute("SELECT text, character FROM quotes WHERE movie_id=? ORDER BY RANDOM() LIMIT 1", (mid,)).fetchone()
+        return (r, _mask_names(q["text"], r), q["character"]) if q else (None, None, None)
+    if kind == "tagline":
+        return r, _mask_names(r["tagline"], r), None
     sents = re.split(r"(?<=[.!?])\s+", r["overview"].strip())
     text = " ".join(sents[:2])
     if len(text) > 280:
@@ -1876,18 +1947,22 @@ def _quiz_pick(kind):
 
 
 def _quiz_choices(row):
-    genres = db.jl(row["genres"])
+    pool = _quiz_pool()
+    genres = set((db.jl(row["genres"]) or [])[:3])
     year = row["year"] or 2000
+    sample = random.sample(pool["all"], min(len(pool["all"]), 3000))
+    good = [i for i in sample if i != row["id"] and abs(pool["meta"][i][0] - year) <= 15 and pool["meta"][i][1] & genres]
+    pick = good[:3]
+    for i in sample:
+        if len(pick) >= 3:
+            break
+        if i != row["id"] and i not in pick:
+            pick.append(i)
     conn = db.connect()
-    like = " OR ".join("m.genres LIKE ?" for _ in genres[:3]) or "1"
-    rows = conn.execute(f"""SELECT m.* FROM movies m WHERE {_quiz_pool_sql()} AND m.id != ? AND ({like})
-                            AND ABS(COALESCE(m.year, 2000) - ?) <= 15 ORDER BY RANDOM() LIMIT 3""",
-                        [row["id"]] + [f'%"{g}"%' for g in genres[:3]] + [year]).fetchall()
-    if len(rows) < 3:
-        rows += conn.execute(f"SELECT m.* FROM movies m WHERE {_quiz_pool_sql()} AND m.id != ? ORDER BY RANDOM() LIMIT ?",
-                             (row["id"], 3 - len(rows))).fetchall()
+    q = ",".join("?" * len(pick))
+    rows = list(conn.execute(f"SELECT id, title, year, poster_path FROM movies WHERE id IN ({q})", pick).fetchall()) if pick else []
     ch = [{"movie_id": r["id"], "title": r["title"], "year": r["year"], "poster_path": r["poster_path"]}
-          for r in list(rows)[:3] + [row]]
+          for r in rows[:3] + [row]]
     random.shuffle(ch)
     return ch
 
@@ -1905,37 +1980,37 @@ async def quote_quiz_status(request):
     return ok({"enabled": n >= 20 or st["movies"] >= 20, "quotes": st["quotes"], "quote_movies": st["movies"]})
 
 
-@route("/api/v1/games/quote-quiz/question", methods=("GET",))
-async def quote_quiz_question(request):
+def _quiz_question_sync():
     now = time.time()
-    for k in [k for k, v in _QUIZ.items() if now - v["t"] > 7200]:
+    for k in [k for k, t in _QUIZ.items() if now - t > 86400]:
         _QUIZ.pop(k, None)
-    quotes.ensure()
-    has_quotes = quotes.stats()["movies"] >= 20
+    has_quotes = len(_quiz_pool()["quote"]) >= 20
     kinds = ["quote"] * 6 + ["tagline"] * 3 + ["plot"] * 2 if has_quotes else ["tagline"] * 3 + ["plot"] * 2
-    row = None
     for _ in range(4):
         kind = random.choice(kinds)
         row, text, char = _quiz_pick(kind)
         if row:
-            break
-    if not row:
-        return err("Inga frågor finns än.", 404)
-    token = _b64u(os.urandom(18))
-    _QUIZ[token] = {"movie_id": row["id"], "key": os.urandom(32), "uid": uid(request), "t": now, "answered": False}
-    return ok({"question_token": token, "quote_text": text, "character": char, "kind": kind,
-               "label": _QUIZ_LABEL[kind], "choices": _quiz_choices(row)})
+            return {"question_token": _quiz_token(row["id"]), "quote_text": text, "character": char, "kind": kind,
+                    "label": _QUIZ_LABEL[kind], "choices": _quiz_choices(row)}
+    return None
+
+
+@route("/api/v1/games/quote-quiz/question", methods=("GET",))
+async def quote_quiz_question(request):
+    # Körs i en egen tråd så att resten av sidan inte väntar medan urvalet byggs
+    q = await asyncio.to_thread(_quiz_question_sync)
+    return ok(q) if q else err("Inga frågor finns än.", 404)
 
 
 @route("/api/v1/games/quote-quiz/reveal-pack", methods=("GET",))
 async def quote_quiz_reveal(request):
-    q = _QUIZ.get(request.query_params.get("question_token") or "")
+    q = _quiz_open(request.query_params.get("question_token") or "")
     if not q:
         return err("Frågan har gått ut.", 410)
-    row = _movie_row(q["movie_id"])
+    row = _movie_row(q[0])
     detail = movie_detail(row, UserState(uid(request)))
     data = json.dumps(detail, ensure_ascii=False).encode()
-    key = q["key"]
+    key = q[1]
     enc = bytes(b ^ key[i % len(key)] for i, b in enumerate(data))
     return ok({"encrypted_reveal": "v1." + _b64u(enc)})
 
@@ -1943,18 +2018,19 @@ async def quote_quiz_reveal(request):
 @route("/api/v1/games/quote-quiz/answer", methods=("POST",))
 async def quote_quiz_answer(request):
     b = await body_json(request)
-    q = _QUIZ.get(str(b.get("question_token") or ""))
+    token = str(b.get("question_token") or "")
+    q = _quiz_open(token)
     if not q:
         return err("Frågan har gått ut.", 410)
     try:
         picked = int(b.get("picked_movie_id"))
     except (TypeError, ValueError):
         return err("Ogiltigt svar.", 400)
-    correct = picked == q["movie_id"]
-    first = not q["answered"]
-    q["answered"] = True
+    correct = picked == q[0]
+    first = token not in _QUIZ
+    _QUIZ[token] = time.time()
     return ok({"correct": correct, "points_earned": 1 if correct and first else 0,
-               "picked_movie_id": picked, "reveal_key": _b64u(q["key"])})
+               "picked_movie_id": picked, "reveal_key": _b64u(q[1])})
 
 
 @route("/api/v1/games/quote-quiz/best", methods=("GET", "POST"))
@@ -4356,6 +4432,76 @@ async def local_plex_sync(request):
     return ok({"started": True})
 
 
+# ------------------------------------------------------------------ The Fixer (filmchatt via OpenAI)
+
+@route("/api/v1/chat/status", methods=("GET",))
+async def chat_status(request):
+    u = current_user(request)
+    rem = fixer.remaining(u["id"]) if u else None
+    return ok({"enabled": fixer.enabled(), "authenticated": bool(u), "daily_limit": fixer.DAILY_LIMIT or None,
+               "remaining_today": rem, "quick_remaining_today": rem, "deep_remaining_today": rem,
+               "deep_available": False, "engines": []})
+
+
+@route("/api/v1/chat/config", methods=("GET",))
+async def chat_config(request):
+    return ok({"enabled": fixer.enabled()})
+
+
+@route("/api/v1/chat/quota-status", methods=("GET",))
+async def chat_quota(request):
+    u = current_user(request)
+    return ok({"global": {"messages_today": fixer.total_today(), "daily_limit": None},
+               "user": {"messages_today": fixer.used_today(u["id"]) if u else 0, "daily_limit": fixer.DAILY_LIMIT or None}})
+
+
+@route("/api/v1/chat/history", methods=("GET",))
+async def chat_history(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    return ok({"messages": fixer.history(u["id"], request.query_params.get("limit") or 40)})
+
+
+@route("/api/v1/chat/report", methods=("POST",))
+async def chat_report(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    b = await body_json(request)
+    fixer.report(u["id"], b.get("prompt"), b.get("reply"), b.get("reason"), b.get("note"))
+    return ok({"ok": True})
+
+
+def _fixer_err(msg, status, code, retry=None):
+    d = {"detail": msg, "message": msg, "code": code}
+    if retry:
+        d["retry_after_s"] = retry
+    return JSONResponse(d, status_code=status)
+
+
+@route("/api/v1/chat", methods=("POST",))
+@route("/api/v1/chat/", methods=("POST",))
+async def chat_send(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    if not fixer.enabled():
+        return _fixer_err("The Fixer är inte påslagen. Lägg in OPENAI_API_KEY på containern.", 503, "disabled")
+    b = await body_json(request)
+    msg = str(b.get("message") or "").strip()
+    if not msg:
+        return _fixer_err("Skriv något först.", 400, "empty")
+    if fixer.remaining(u["id"]) == 0:
+        return _fixer_err("Du har använt dagens meddelanden till The Fixer. Försök igen i morgon.", 429, "daily_cap")
+    st = UserState(u["id"])
+    try:
+        res = await fixer.ask(u["id"], msg, b.get("history") or [], lambda r: movie_card(r, st))
+    except fixer.FixerError as ex:
+        return _fixer_err(str(ex), ex.status, ex.code, ex.retry_after)
+    return ok(res)
+
+
 # ------------------------------------------------------------------ allt annat
 
 async def api_fallback(request):
@@ -4423,6 +4569,7 @@ async def lifespan(app):
         tasks.append(asyncio.create_task(_safe(pfsense.loop())))
     tasks.append(asyncio.create_task(_safe(notices.loop())))
     tasks.append(asyncio.create_task(_safe(quotes.loop())))
+    tasks.append(asyncio.create_task(_safe(asyncio.to_thread(_quiz_pool))))  # bygg quiz-urvalet i förväg
     yield
     for t in tasks:
         t.cancel()
@@ -4516,7 +4663,7 @@ class SecurityMiddleware:
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
                 headers = message.setdefault("headers", [])
-                extra = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"same-origin"),
+                extra = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"strict-origin-when-cross-origin"),
                          (b"x-frame-options", b"SAMEORIGIN"), (b"x-robots-tag", b"noindex, nofollow"),
                          (b"permissions-policy", b"camera=(), microphone=(), geolocation=()")]
                 csp = content_security_policy()
