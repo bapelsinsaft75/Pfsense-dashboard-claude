@@ -35,7 +35,7 @@ from . import calendar_view
 from . import swipe
 from . import newsletter
 from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv
-from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
+from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -2997,6 +2997,7 @@ async def local_movie_status(request):
         "request_backend": config.request_backend(),
         "request_mode": config.request_mode(),
         "request_detail": public_detail(req["status"], req["detail"]) if req else None,
+        "wanted": wanted.summary(u, mid) if u else None,
         "logged_in": bool(u),
         "plex_configured": plex.configured(),
     })
@@ -3140,6 +3141,29 @@ async def local_requests_view(request):
     if e:
         return e
     return ok(await requests_view.build(u, request.query_params.get("scope", "mine")))
+
+
+@route("/api/local/wanted", methods=("GET",))
+async def local_wanted(request):
+    """Mest önskat: öppna önskningar sorterade på antal röster."""
+    u, e = require_user(request)
+    if e:
+        return e
+    return ok(wanted.listing(u))
+
+
+@route("/api/local/wanted/{mid:int}/vote", methods=("POST", "DELETE"))
+async def local_wanted_vote(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    if rate_limited(request, "wanted-vote", 60, 300):
+        return err("För många röster på kort tid. Vänta en stund.", 429)
+    mid = request.path_params["mid"]
+    good, msg = wanted.vote(u, mid, request.method == "POST")
+    if not good:
+        return err(msg, 409)
+    return ok(wanted.summary(u, mid) or {"votes": 0, "voted": False, "requested": False})
 
 
 @route("/api/local/requests/summary", methods=("GET",))

@@ -530,7 +530,26 @@
       }[st.request_status] || "Önskad";
       linkBadges(st, children);
       children.push(el("span", { class: "fd-plex-badge fd-plex-wish", text: "★ " + label }));
-      children.push(el("a", { class: "fd-plex-link", href: "/requests", text: "Mina önskemål" }));
+      var wt = st.wanted;
+      if (wt && !wt.requested) {
+        // Någon annan har redan önskat titeln: rösta i stället för att önska (kostar inget av veckogränsen)
+        var vb = el("button", { class: "fd-plex-btn" + (wt.voted ? "" : " fd-plex-primary"), type: "button" },
+          [el("span", { class: "fd-plex-icon", text: wt.voted ? "✓" : "+1" }),
+           el("span", { text: wt.voted ? "Du vill också se · " + wt.votes : "Jag vill också se · " + wt.votes })]);
+        vb.title = wt.voted ? "Ta tillbaka din röst" : "Rösta upp önskan. Det kostar inget av dina önskningar.";
+        vb.addEventListener("click", async function () {
+          vb.disabled = true;
+          var r = await api("/api/local/wanted/" + mid + "/vote", { method: wt.voted ? "DELETE" : "POST" });
+          delete statusCache[mid];
+          if (!r.ok) { vb.disabled = false; alert((r.data && r.data.detail) || "Det gick inte att rösta."); }
+          refreshBox(true);
+        });
+        children.push(vb);
+      } else if (wt && wt.votes > 1) {
+        children.push(el("span", { class: "fd-plex-note", text: (wt.votes - 1) + " till vill också se den" }));
+      }
+      children.push(el("a", { class: "fd-plex-link", href: wt && !wt.requested ? "/requests?scope=wanted" : "/requests",
+                              text: wt && !wt.requested ? "Mest önskat" : "Mina önskemål" }));
     } else if (st.request_quota && st.request_quota.limit && st.request_quota.left === 0) {
       linkBadges(st, children);
       var nf = st.request_quota.next_free ? new Date(st.request_quota.next_free * 1000) : null;
