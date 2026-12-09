@@ -2,6 +2,8 @@
 (function () {
   "use strict";
   var hlsLoading = null;
+  // Samma version (?v=) som player.js själv laddades med, så att hls.min.js också kan cachas länge
+  var ver = (function () { try { var m = /[?&]v=([\w-]+)/.exec(document.currentScript.src); return m ? "?v=" + m[1] : ""; } catch (e) { return ""; } })();
 
   function token() { try { return localStorage.getItem("access_token"); } catch (e) { return null; } }
   function authHeaders(json) {
@@ -15,7 +17,7 @@
     if (!hlsLoading) {
       hlsLoading = new Promise(function (resolve, reject) {
         var s = document.createElement("script");
-        s.src = "/local/hls.min.js";
+        s.src = "/local/hls.min.js" + ver;
         s.onload = function () { resolve(window.Hls); };
         s.onerror = function (e) { hlsLoading = null; reject(e); };
         document.head.appendChild(s);
