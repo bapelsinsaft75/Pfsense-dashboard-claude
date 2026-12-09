@@ -683,6 +683,7 @@
 
     var qs = new URLSearchParams(location.search);
     var scope = qs.get("scope");
+    if (scope === "wanted") { root.innerHTML = ""; return wantedView(root); }
     var visa = qs.get("visa");                         // pagar | klara | problem
     if (visa === "pagaende") visa = "pagar";
     var DATA = null, selected = qs.get("id"), openStep = {};
@@ -1223,15 +1224,16 @@
       if (!keepNote) { note.className = "msg"; note.textContent = DATA ? "" : "Hämtar status …"; }
       var data = await api("/api/local/requests/view?scope=" + encodeURIComponent(scope || "all"));
       DATA = data;
+      scopeNav.hidden = false;
+      scopeNav.innerHTML = "";
+      (data.is_admin ? [["all", "Alla användare"], ["mine", "Mina"], ["wanted", "Mest önskat"]]
+                     : [["mine", "Mina"], ["wanted", "Mest önskat"]]).forEach(function (o) {
+        var t = el("a", "tab" + (o[0] === data.scope ? " active" : ""), o[1]);
+        t.href = "/requests?scope=" + o[0] + (visa && o[0] !== "wanted" ? "&visa=" + visa : "");
+        if (o[0] === data.scope) t.setAttribute("aria-current", "page");
+        scopeNav.appendChild(t);
+      });
       if (data.is_admin) {
-        scopeNav.hidden = false;
-        scopeNav.innerHTML = "";
-        [["all", "Alla användare"], ["mine", "Mina"]].forEach(function (o) {
-          var t = el("a", "tab" + (o[0] === data.scope ? " active" : ""), o[1]);
-          t.href = "/requests?scope=" + o[0] + (visa ? "&visa=" + visa : "");
-          if (o[0] === data.scope) t.setAttribute("aria-current", "page");
-          scopeNav.appendChild(t);
-        });
         lead.textContent = data.scope === "all" ? "Alla användares önskningar steg för steg." : "Dina önskningar steg för steg.";
         var th = el("a", "rq-theme-link", "Tema " + data.theme + " · ändra"); th.href = "/teman#requests-tema";
         lead.appendChild(document.createTextNode(" ")); lead.appendChild(th);
@@ -1250,6 +1252,85 @@
       if (linkOpen) return;
       load(true).catch(function () {});
     }, 20000);
+  }
+
+
+  /* Mest önskat: öppna önskningar sorterade på röster. Röster kostar inte av veckogränsen. */
+  async function wantedView(root) {
+    root.classList.add("fd-narrow", "rq-root");
+    document.title = "Mest önskat | Filmkväll";
+    var head = el("div", "req-head");
+    head.appendChild(el("h1", null, "Önskemål"));
+    var lead = el("p", "lead", "Titlar som någon har önskat men som inte finns i Plex än. Rösta på det du också vill se – det kostar inget av dina önskningar.");
+    var nav = el("nav", "libtabs"); nav.setAttribute("aria-label", "Visa");
+    var note = el("p", "msg"); note.setAttribute("role", "status");
+    var list = el("ol", "wt-list");
+    var empty = el("p", "msg", "Inga öppna önskningar just nu. När någon önskar en titel som inte finns i Plex dyker den upp här.");
+    empty.hidden = true;
+    [head, lead, nav, note, list, empty].forEach(function (n) { root.appendChild(n); });
+
+    function since(ts) {
+      if (!ts) return "";
+      var d = Math.floor((Date.now() / 1000 - ts) / 86400);
+      return d < 1 ? "önskad i dag" : d === 1 ? "önskad i går" : "önskad för " + d + " dagar sedan";
+    }
+    var STATUS = { pending: "Väntar på godkännande", watchlist: "Väntar", approved: "Godkänd – söker", sent: "Godkänd – söker", failed: "Kunde inte skickas" };
+
+    function row(it, i) {
+      var li = el("li", "wt-item");
+      li.appendChild(el("span", "wt-rank", String(i + 1)));
+      var a = el("a", "wt-poster"); a.href = "/movies/" + it.movie_id;
+      if (it.poster_url) { var img = el("img"); img.src = it.poster_url; img.alt = ""; img.loading = "lazy"; a.appendChild(img); }
+      li.appendChild(a);
+      var info = el("div", "wt-info");
+      var t = el("a", "wt-title", it.title + (it.year ? " (" + it.year + ")" : "")); t.href = "/movies/" + it.movie_id;
+      info.appendChild(t);
+      info.appendChild(el("span", "wt-meta", (it.media_type === "tv" ? "Serie" : "Film") + " · " + (STATUS[it.status] || "Önskad") + " · " + since(it.since)));
+      if (it.supporters) {
+        info.appendChild(el("span", "wt-who", it.supporters.map(function (s) { return s.username + (s.kind === "request" ? " (önskade)" : ""); }).join(", ")));
+      }
+      li.appendChild(info);
+      var btn = el("button", "wt-vote" + (it.voted || it.requested ? " on" : ""));
+      btn.type = "button";
+      btn.appendChild(el("span", "wt-arrow", "▲"));
+      btn.appendChild(el("span", "wt-count", String(it.votes)));
+      if (it.requested) {
+        btn.disabled = true; btn.title = "Du önskade den här – din röst räknas redan";
+      } else {
+        btn.title = it.voted ? "Ta tillbaka din röst" : "Jag vill också se";
+        btn.setAttribute("aria-pressed", it.voted ? "true" : "false");
+        btn.addEventListener("click", async function () {
+          btn.disabled = true;
+          try {
+            var r = await api("/api/local/wanted/" + it.movie_id + "/vote", { method: it.voted ? "DELETE" : "POST" });
+            it.votes = r.votes; it.voted = r.voted; note.textContent = "";
+            render();
+          } catch (e) { note.className = "msg err"; note.textContent = e.message; btn.disabled = false; }
+        });
+      }
+      btn.setAttribute("aria-label", it.votes + " röster. " + btn.title);
+      li.appendChild(btn);
+      return li;
+    }
+    var DATA = null;
+    function render() {
+      var items = DATA.items.slice().sort(function (a, b) { return b.votes - a.votes || (a.since || 0) - (b.since || 0); });
+      list.innerHTML = "";
+      items.forEach(function (it, i) { list.appendChild(row(it, i)); });
+      empty.hidden = items.length > 0;
+    }
+    note.textContent = "Hämtar …";
+    try { DATA = await api("/api/local/wanted"); note.textContent = ""; }
+    catch (e) { note.className = "msg err"; note.textContent = e.message; return; }
+    (DATA.is_admin ? [["all", "Alla användare"], ["mine", "Mina"], ["wanted", "Mest önskat"]]
+                   : [["mine", "Mina"], ["wanted", "Mest önskat"]]).forEach(function (o) {
+      var t = el("a", "tab" + (o[0] === "wanted" ? " active" : ""), o[1]);
+      t.href = "/requests?scope=" + o[0];
+      if (o[0] === "wanted") t.setAttribute("aria-current", "page");
+      nav.appendChild(t);
+    });
+    if (DATA.is_admin) lead.textContent = "Alla öppna önskningar sorterade på antal röster. Du ser vilka som önskat och röstat.";
+    render();
   }
 
 
@@ -3569,6 +3650,14 @@
   }
 
   /* ---------- Gemensamt filmval: swipa tillsammans ---------- */
+  var SW_RSVP = { yes: "Kommer", maybe: "Kanske", no: "Kan inte" };
+  function swHm(ts) { return new Date(ts * 1000).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" }); }
+  function swPlayBtn(rk, title, cls) {
+    if (!rk || !window.fdPlay) return null;
+    var b = el("button", cls || "btn primary", "▶ Watch"); b.type = "button";
+    b.addEventListener("click", function () { window.fdPlay(rk, { title: title }); });
+    return b;
+  }
   async function swipeView(root, code) {
     root.classList.add("fd-narrow");
     document.title = "Filmval tillsammans | Filmkväll";
@@ -3586,8 +3675,9 @@
     var link = location.origin + "/swipe/" + d.code;
     var head = el("div", "sw-head");
     var h = el("div");
-    h.appendChild(el("h1", "sw-h1", "Filmval tillsammans"));
-    h.appendChild(el("p", "small", d.media_label + (d.source === "plex" ? " i Plex" : " – alla") + " · " + d.total + " kort · gäller till " + fmtTs(d.expires_at)));
+    h.appendChild(el("h1", "sw-h1", d.night ? "🍿 " + (d.night.title || "Filmkväll") : "Filmval tillsammans"));
+    if (d.night) document.title = (d.night.title || "Filmkväll") + " | Filmkväll";
+    h.appendChild(el("p", "small", d.night ? d.night.when.charAt(0).toUpperCase() + d.night.when.slice(1) + " · " + d.media_label + (d.source === "plex" ? " i Plex" : "") + " · " + d.total + " kort" : d.media_label + (d.source === "plex" ? " i Plex" : " – alla") + " · " + d.total + " kort · gäller till " + fmtTs(d.expires_at)));
     head.appendChild(h);
     var share = el("div", "sw-share");
     share.appendChild(el("span", "sw-code", d.code));
@@ -3598,6 +3688,7 @@
     });
     share.appendChild(cp); head.appendChild(share);
     root.appendChild(head);
+    var nightBox = el("section", "sw-night"); root.appendChild(nightBox);
     var who = el("div", "sw-members"); root.appendChild(who);
     var stage = el("div", "sw-stage"); root.appendChild(stage);
     var ctrls = el("div", "sw-ctrls");
@@ -3623,7 +3714,69 @@
       });
       if (state.members.length < 2) who.appendChild(el("span", "sw-alone", "Bjud in någon – matchningar syns när ni är minst två."));
     }
-    function next() { for (var i = 0; i < cards.length; i++) if (mine[cards[i].id] === undefined) return cards[i]; return null; }
+    function paintNight() {
+      var n = state.night; nightBox.innerHTML = "";
+      if (!n) { nightBox.hidden = true; return; }
+      nightBox.hidden = false;
+      var closed = !n.voting_open;
+      if (n.status === "cancelled") { nightBox.appendChild(el("p", "msg error", "Kvällen är inställd.")); }
+      else if (closed) {
+        var w = n.winner && byId[n.winner];
+        var box = el("div", "sw-winner");
+        if (w && w.poster) { var im = el("img"); im.src = "https://image.tmdb.org/t/p/w342" + w.poster; im.alt = ""; box.appendChild(im); }
+        var t = el("div");
+        t.appendChild(el("span", "sw-q", "Kvällens film"));
+        t.appendChild(el("h2", null, w ? w.title : "Ingen vinnare"));
+        t.appendChild(el("p", "small", w ? (w.year ? w.year + " · " : "") + (n.winner_rating_key ? "Finns i Plex" : "Finns inte i Plex") : "Ingen titel fick något ja. Starta en ny omgång eller välj tillsammans."));
+        var pb = w && swPlayBtn(n.winner_rating_key, w.title, "btn primary sw-play");
+        if (pb) { t.appendChild(pb); if (/[?&]play=1/.test(location.search)) pb.classList.add("is-pulse"); }
+        box.appendChild(t); nightBox.appendChild(box);
+      } else {
+        nightBox.appendChild(el("p", "sw-closes", "Röstningen stänger " + (new Date(n.closes_at * 1000).toDateString() === new Date().toDateString() ? "kl " + swHm(n.closes_at) : fmtTs(n.closes_at)) + " – sedan utses vinnaren."));
+      }
+      if (n.status !== "cancelled") {
+        var rs = el("div", "sw-rsvp");
+        rs.appendChild(el("span", "sw-q", "Kommer du?"));
+        ["yes", "maybe", "no"].forEach(function (k) {
+          var b = el("button", "btn small-btn" + (n.my_rsvp === k ? " is-on" : ""), SW_RSVP[k]); b.type = "button";
+          b.addEventListener("click", async function () {
+            try { var r = await api("/api/local/swipe/" + d.code + "/rsvp", { method: "POST", body: JSON.stringify({ rsvp: k }) }); state.night = r.night; paintNight(); }
+            catch (e) { alert(e.message); }
+          });
+          rs.appendChild(b);
+        });
+        nightBox.appendChild(rs);
+      }
+      if (n.invites && n.invites.length > 1) {
+        var il = el("div", "sw-invites");
+        n.invites.forEach(function (i) {
+          il.appendChild(el("span", "sw-inv sw-inv-" + (i.rsvp || "none"), (i.me ? "Du" : i.name) + " · " + (i.rsvp ? SW_RSVP[i.rsvp] : "inte svarat")));
+        });
+        nightBox.appendChild(il);
+      }
+      if (state.is_owner && n.status === "open") {
+        var ob = el("div", "sw-owner");
+        if (!closed) {
+          var dc = el("button", "btn small-btn", "Stäng röstningen nu"); dc.type = "button";
+          dc.addEventListener("click", async function () {
+            if (!confirm("Stänga röstningen och utse vinnaren nu?")) return;
+            try { var r = await api("/api/local/swipe/" + d.code + "/decide", { method: "POST" }); Object.assign(state, r); paintNight(); render(); }
+            catch (e) { alert(e.message); }
+          });
+          ob.appendChild(dc);
+        }
+        var cc = el("button", "btn small-btn danger", "Ställ in kvällen"); cc.type = "button";
+        cc.addEventListener("click", async function () {
+          if (!confirm("Ställa in kvällen? De inbjudna får en notis.")) return;
+          try { await api("/api/local/swipe/" + d.code + "/cancel", { method: "POST" }); go("/swipe"); }
+          catch (e) { alert(e.message); }
+        });
+        ob.appendChild(cc);
+        nightBox.appendChild(ob);
+      }
+    }
+    function votingClosed() { return state.night && (!state.night.voting_open || state.night.status === "cancelled"); }
+    function next() { if (votingClosed()) return null; for (var i = 0; i < cards.length; i++) if (mine[cards[i].id] === undefined) return cards[i]; return null; }
     function cardEl(c) {
       var k = el("div", "sw-card");
       var p = el("div", "sw-poster");
@@ -3650,16 +3803,20 @@
       stage.innerHTML = "";
       cur = next();
       var left = cards.filter(function (c) { return mine[c.id] === undefined; }).length;
+      if (!cur && votingClosed()) { ctrls.hidden = true; hint.hidden = true; return; }
       if (!cur) {
         ctrls.hidden = true; hint.hidden = true;
         var done = el("div", "sw-done");
         done.appendChild(el("div", "sw-done-i", "🍿"));
         done.appendChild(el("h2", null, "Du har swipat klart!"));
         var waiting = state.members.filter(function (m) { return !m.me && m.done < state.total; }).length;
-        done.appendChild(el("p", null, state.matches.length ? "Här under ser ni vad alla vill se." : waiting ? "Väntar på att de andra ska bli klara …" : "Ingen titel fick ja från alla. Prova en ny omgång!"));
-        var again = el("button", "btn", "Ny omgång"); again.type = "button";
-        again.addEventListener("click", function () { go("/swipe"); });
-        done.appendChild(again);
+        if (state.night) done.appendChild(el("p", null, "Vinnaren utses när röstningen stänger" + " – du får en notis."));
+        else done.appendChild(el("p", null, state.matches.length ? "Här under ser ni vad alla vill se." : waiting ? "Väntar på att de andra ska bli klara …" : "Ingen titel fick ja från alla. Prova en ny omgång!"));
+        if (!state.night) {
+          var again = el("button", "btn", "Ny omgång"); again.type = "button";
+          again.addEventListener("click", function () { go("/swipe"); });
+          done.appendChild(again);
+        }
         stage.appendChild(done); return;
       }
       ctrls.hidden = false; hint.hidden = false;
@@ -3745,15 +3902,17 @@
         });
       }
     }
-    paintMembers(); paintMatches(false); render();
+    paintNight(); paintMembers(); paintMatches(false); render();
     var timer = setInterval(async function () {
       if (!root.isConnected) { clearInterval(timer); return; }
       if (document.hidden) return;
       try {
         var s = await api("/api/local/swipe/" + d.code);
-        Object.assign(state, { members: s.members, matches: s.matches, almost: s.almost });
+        var wasOpen = state.night && state.night.voting_open;
+        Object.assign(state, { members: s.members, matches: s.matches, almost: s.almost, night: s.night });
         paintMembers(); paintMatches(true);
-        if (!cur) render();
+        if (state.night && (wasOpen !== state.night.voting_open || !state.night.voting_open)) paintNight();
+        if (!cur || votingClosed()) render();
       } catch (e) {}
     }, 5000);
   }
@@ -3780,14 +3939,53 @@
     var skipL = el("label", "adm-check"); var skip = el("input"); skip.type = "checkbox"; skip.checked = true;
     skipL.appendChild(skip); skipL.appendChild(el("span", null, "Hoppa över det jag redan sett"));
     card.appendChild(skipL);
+    /* Boka in en filmkväll: datum, tid, inbjudna och när röstningen stänger */
+    var bookL = el("label", "adm-check"); var book = el("input"); book.type = "checkbox";
+    bookL.appendChild(book); bookL.appendChild(el("span", null, "Boka in en kväll (med datum, inbjudan och vinnare)"));
+    card.appendChild(bookL);
+    var nb = el("div", "sw-night-form"); nb.hidden = true;
+    var tIn = el("input"); tIn.maxLength = 60; tIn.placeholder = "Filmkväll"; tIn.value = "Filmkväll";
+    var dIn = el("input"); dIn.type = "datetime-local";
+    (function () {
+      var t = new Date(); t.setHours(20, 0, 0, 0); if (t - Date.now() < 3600000) t.setDate(t.getDate() + 1);
+      var pad = function (n) { return String(n).padStart(2, "0"); };
+      dIn.value = t.getFullYear() + "-" + pad(t.getMonth() + 1) + "-" + pad(t.getDate()) + "T20:00";
+    })();
+    var cSel = el("select");
+    [["3600", "1 timme före start"], ["10800", "3 timmar före start"], ["86400", "Dagen före"], ["0", "När kvällen börjar"]].forEach(function (o) {
+      var op = el("option", null, o[1]); op.value = o[0]; cSel.appendChild(op);
+    });
+    function lbl(txt, inp) { var l = el("label", "sw-field"); l.appendChild(el("span", "sw-q", txt)); l.appendChild(inp); return l; }
+    nb.appendChild(lbl("Namn", tIn)); nb.appendChild(lbl("När?", dIn)); nb.appendChild(lbl("Röstningen stänger", cSel));
+    var picks = {};
+    if (d.people && d.people.length) {
+      nb.appendChild(el("p", "sw-q", "Bjud in (de får en push-notis)"));
+      var pl = el("div", "sw-chips sw-people");
+      d.people.forEach(function (pp) {
+        var l = el("label", "sw-chip"); var c = el("input"); c.type = "checkbox"; c.value = pp.id;
+        c.addEventListener("change", function () { picks[pp.id] = c.checked; });
+        l.appendChild(c); l.appendChild(el("span", null, pp.name)); pl.appendChild(l);
+      });
+      nb.appendChild(pl);
+    }
+    nb.appendChild(el("p", "small", "Du kan också dela länken som vanligt. Vinnaren visas i Kalendern och kan startas därifrån."));
+    card.appendChild(nb);
     var msg = el("p", "msg"); var go1 = el("button", "btn primary", "Skapa och bjud in"); go1.type = "submit";
+    book.addEventListener("change", function () { nb.hidden = !book.checked; go1.textContent = book.checked ? "Boka kvällen" : "Skapa och bjud in"; });
     var f = el("div", "adm-foot"); f.appendChild(msg); f.appendChild(go1); card.appendChild(f);
     card.addEventListener("submit", async function (e) {
-      e.preventDefault(); go1.disabled = true; msg.className = "msg"; msg.textContent = "Blandar korten …";
+      e.preventDefault(); msg.className = "msg";
+      var payload = { media: card.querySelector("input[name=sw-media]:checked").value,
+                      source: card.querySelector("input[name=sw-src]:checked").value, skip_seen: skip.checked };
+      if (book.checked) {
+        var st = Math.floor(new Date(dIn.value).getTime() / 1000);
+        if (!st) { msg.className = "msg error"; msg.textContent = "Välj datum och tid."; return; }
+        payload.night = { title: tIn.value.trim(), starts_at: st, closes_at: st - (+cSel.value),
+                          invite: Object.keys(picks).filter(function (k) { return picks[k]; }).map(Number) };
+      }
+      go1.disabled = true; msg.textContent = "Blandar korten …";
       try {
-        var r = await api("/api/local/swipe", { method: "POST", body: JSON.stringify({
-          media: card.querySelector("input[name=sw-media]:checked").value,
-          source: card.querySelector("input[name=sw-src]:checked").value, skip_seen: skip.checked }) });
+        var r = await api("/api/local/swipe", { method: "POST", body: JSON.stringify(payload) });
         go("/swipe/" + r.code);
       } catch (err) { msg.className = "msg error"; msg.textContent = err.message; go1.disabled = false; }
     });
@@ -3806,12 +4004,19 @@
     });
     root.appendChild(jc);
     if (d.sessions.length) {
-      root.appendChild(el("h2", "adm-h2", "Dina omgångar idag"));
+      root.appendChild(el("h2", "adm-h2", "Dina omgångar och kvällar"));
       var ul = el("ul", "inv-list");
       d.sessions.forEach(function (s) {
-        var li = el("li", "inv-item");
-        var t = el("div", "inv-txt"); t.appendChild(el("b", null, s.code + " · " + s.media_label));
-        t.appendChild(el("small", null, s.members + (s.members === 1 ? " person" : " personer") + " · startad " + fmtTs(s.created_at)));
+        var li = el("li", "inv-item" + (s.starts_at ? " sw-is-night" : ""));
+        var t = el("div", "inv-txt");
+        if (s.starts_at) {
+          t.appendChild(el("b", null, "🍿 " + (s.title || "Filmkväll") + " · " + s.when));
+          t.appendChild(el("small", null, s.members + (s.members === 1 ? " har swipat" : " har swipat") + " · " +
+            (s.status === "decided" ? "vinnaren är klar" : "röstning pågår") + (s.rsvp ? " · du: " + SW_RSVP[s.rsvp] : " · inte svarat")));
+        } else {
+          t.appendChild(el("b", null, s.code + " · " + s.media_label));
+          t.appendChild(el("small", null, s.members + (s.members === 1 ? " person" : " personer") + " · startad " + fmtTs(s.created_at)));
+        }
         li.appendChild(t);
         var o = el("a", "btn small-btn", "Öppna"); o.href = "/swipe/" + s.code;
         o.addEventListener("click", function (e) { e.preventDefault(); go("/swipe/" + s.code); });
@@ -4084,7 +4289,30 @@
       });
       return wb;
     }
+    function nightRow(ev) {
+      var li = el("li", "cal-ev cal-night");
+      li.appendChild(calPoster(ev.poster));
+      var txt = el("div", "cal-txt");
+      var a = el("a", "cal-title", "🍿 " + ev.title + " · " + ev.time); a.href = "/swipe/" + ev.code;
+      a.addEventListener("click", function (e) { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go("/swipe/" + ev.code); });
+      txt.appendChild(a);
+      txt.appendChild(el("span", "cal-lab", ev.status === "decided" ? (ev.winner_title ? "Det blir " + ev.winner_title : "Ingen vinnare") : "Röstning pågår – stänger " + fmtTs(ev.closes_at)));
+      var tags = el("span", "cal-tags");
+      tags.appendChild(el("span", "cal-tag", ev.rsvp ? SW_RSVP[ev.rsvp] : "Inte svarat"));
+      if (ev.is_owner) tags.appendChild(el("span", "cal-tag", "Du bokade"));
+      txt.appendChild(tags);
+      li.appendChild(txt);
+      var pb = ev.status === "decided" && swPlayBtn(ev.rating_key, ev.winner_title, "cal-auto on");
+      if (pb) li.appendChild(pb);
+      else if (ev.voting_open) {
+        var sb = el("a", "cal-auto", "Swipa"); sb.href = "/swipe/" + ev.code;
+        sb.addEventListener("click", function (e) { e.preventDefault(); go("/swipe/" + ev.code); });
+        li.appendChild(sb);
+      }
+      return li;
+    }
     function eventRow(ev) {
+      if (ev.kind === "night") return nightRow(ev);
       var li = el("li", "cal-ev cal-" + ev.kind);
       li.appendChild(calPoster(ev.poster));
       var txt = el("div", "cal-txt");
@@ -4140,6 +4368,7 @@
       var types = {}; items.forEach(function (it) { types[typeOf(it)] = 1; });
       if (types.film) { var l1 = el("span"); l1.appendChild(el("i", "calm-dot is-film")); l1.appendChild(document.createTextNode("Film")); legend.appendChild(l1); }
       if (types.tv) { var l2 = el("span"); l2.appendChild(el("i", "calm-dot is-tv")); l2.appendChild(document.createTextNode("Serie")); legend.appendChild(l2); }
+      if (types.night) { var l3 = el("span"); l3.appendChild(el("i", "calm-dot is-night")); l3.appendChild(document.createTextNode("Filmkväll")); legend.appendChild(l3); }
       legend.appendChild(el("span", "calm-hint", "Tryck på en dag för att se vad som släpps"));
       wrap.appendChild(legend);
       pane.appendChild(wrap);
@@ -4162,6 +4391,7 @@
           var hasF = its.some(function (x) { return typeOf(x) === "film"; }), hasT = its.some(function (x) { return typeOf(x) === "tv"; });
           if (hasF) dots.appendChild(el("i", "calm-dot is-film"));
           if (hasT) dots.appendChild(el("i", "calm-dot is-tv"));
+          if (its.some(function (x) { return typeOf(x) === "night"; })) dots.appendChild(el("i", "calm-dot is-night"));
           c.appendChild(dots);
           c.setAttribute("aria-label", dd + " " + MONTHS[m] + (its.length ? ": " + its.length + (its.length === 1 ? " släpp" : " släpp") : ""));
           (function (key) { c.addEventListener("click", function () { sel = key; paint(); showDay(); }); })(k);
@@ -4186,9 +4416,10 @@
       paint(); showDay();
     }
 
-    // Mina
+    // Mina (inklusive inbokade filmkvällar)
     var P = panes.mina;
-    monthCal(P, d.events, function (ev) { return ev.kind === "episode" ? "tv" : "film"; }, eventRow,
+    var mineEvents = (d.nights || []).concat(d.events).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.kind === "night" ? -1 : b.kind === "night" ? 1 : 0); });
+    monthCal(P, mineEvents, function (ev) { return ev.kind === "night" ? "night" : ev.kind === "episode" ? "tv" : "film"; }, eventRow,
       "Inget i kalendern än. Lägg serier och filmer på din bevakningslista – eller titta på en serie – så dyker nya avsnitt och releaser upp här.");
     if (d.waiting.length) {
       var ws = el("section", "cal-wait");

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import sqlite3
 import time
 
 from . import blocklist, config, db
@@ -76,9 +77,17 @@ def session_alive(user_id, sid, touch=True):
                           FROM refresh_tokens WHERE sid=? AND user_id=?""", (sid, user_id)).fetchone()
     if not row or not row["exp"] or row["exp"] < now or (row["last"] or 0) < now - idle_for(row["rem"]):
         return False
-    if touch and (row["last"] or 0) < now - TOUCH_EVERY:
-        conn.execute("UPDATE refresh_tokens SET last_used=? WHERE sid=?", (now, sid))
-        conn.commit()
+    if touch and (row["last"] or 0) < now - TOUCH_EVERY and not conn.in_transaction:
+        # Bara ett "senast använd"-värde: om databasen är låst (t.ex. av Plex-synken) hoppas det över i stället
+        # för att låta besökaren vänta – det uppdateras vid ett senare anrop
+        conn.execute("PRAGMA busy_timeout=200")
+        try:
+            conn.execute("UPDATE refresh_tokens SET last_used=? WHERE sid=?", (now, sid))
+            conn.commit()
+        except sqlite3.OperationalError:
+            conn.rollback()
+        finally:
+            conn.execute("PRAGMA busy_timeout=30000")
     return True
 
 

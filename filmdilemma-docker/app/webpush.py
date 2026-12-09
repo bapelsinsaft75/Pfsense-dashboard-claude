@@ -169,12 +169,9 @@ async def notify_admins(title, body, url="/anvandare#varningar", tag=None, error
 
 
 def notify_admins_bg(title, body, url="/anvandare#varningar", tag=None):
-    """Startar notify_admins i bakgrunden (från vanlig kod som körs i appens event loop)."""
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    loop.create_task(notify_admins(title, body, url, tag))
+    """Startar notify_admins i bakgrunden (fungerar både i appens event loop och i en arbetstråd)."""
+    from . import bg
+    bg.spawn(notify_admins(title, body, url, tag))
 
 
 async def notify_users(user_ids, title, body, url="/", tag=None):
@@ -207,8 +204,5 @@ async def notify_users(user_ids, title, body, url="/", tag=None):
 
 
 def notify_users_bg(user_ids, title, body, url="/", tag=None):
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    loop.create_task(notify_users(user_ids, title, body, url, tag))
+    from . import bg
+    bg.spawn(notify_users(user_ids, title, body, url, tag))
