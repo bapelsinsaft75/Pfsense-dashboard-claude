@@ -447,7 +447,7 @@ async def download(item_id, user_row):
         return False, "Inlägget finns inte längre i flödet."
     conn = db.connect()
     prev = conn.execute("SELECT status FROM torrent_grabs WHERE item_id=?", (item_id,)).fetchone()
-    if prev and prev["status"] == "sent":
+    if prev and prev["status"] in ("sent", "done"):
         return False, "Den här har redan skickats för nedladdning."
     media = it["kind"]
     category = config.TORRENT_CATEGORY_TV if media == "tv" else config.TORRENT_CATEGORY_MOVIES
@@ -477,3 +477,154 @@ async def download(item_id, user_row):
     conn.commit()
     log.info("%s laddade ner %s (%s) via menyn Nytt", user_row["username"], it["raw"], category)
     return True, detail
+
+
+# ---------- Status för nedladdningar (visas under Önskemål) ----------
+
+STEPS = [("sent", "Skickad"), ("download", "Laddas ner"), ("unpack", "Packas upp"), ("plex", "I Plex")]
+_arr_cache = {}      # item_id -> (tid, (imported, queue_state, meddelanden))
+
+
+async def _arr_check(g, p, h):
+    """Radarr/Sonarr: (inlagd i biblioteket, läge i kön, varningar). Cachas 30 s per nedladdning."""
+    hit = _arr_cache.get(g["item_id"])
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
+    kind = g["arr_kind"]
+    res = (False, None, [])
+    if kind and g["arr_id"] and arr.configured(kind):
+        try:
+            async with plex._lan_client() as c:
+                if kind == "radarr":
+                    item = await arr._get(c, kind, f"/api/v3/movie/{int(g['arr_id'])}")
+                    imported = bool(item.get("hasFile"))
+                    queue = await arr._get(c, kind, "/api/v3/queue/details", movieId=int(g["arr_id"]))
+                else:
+                    eps = await arr._get(c, kind, "/api/v3/episode", seriesId=int(g["arr_id"]))
+                    season = p.get("season")
+                    if season is not None:
+                        eps = [e for e in eps if e.get("seasonNumber") == season]
+                    if p.get("episode") is not None:
+                        eps = [e for e in eps if e.get("episodeNumber") == p["episode"]]
+                    else:                              # hel säsong: avsnitt som har sänts
+                        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                        eps = [e for e in eps if (e.get("airDateUtc") or "9") <= now] or eps
+                    imported = bool(eps) and all(e.get("hasFile") for e in eps)
+                    queue = await arr._get(c, kind, "/api/v3/queue/details", seriesId=int(g["arr_id"]))
+            state, msgs = None, []
+            for d in queue or []:
+                if h and str(d.get("downloadId") or "").lower() == h:
+                    state = d.get("trackedDownloadState") or "downloading"
+                    if (d.get("trackedDownloadStatus") or "").lower() in ("warning", "error"):
+                        state = "warning"
+                        for sm in d.get("statusMessages") or []:
+                            msgs += [m for m in (sm.get("messages") or []) if m][:2]
+                    break
+            res = (imported, state, msgs[:3])
+        except (httpx.HTTPError, ValueError, TypeError, arr.ArrError) as ex:
+            log.info("Status från %s: %s", arr.NAMES.get(kind, kind), ex)
+            res = (False, "unreachable", [])
+    _arr_cache[g["item_id"]] = (time.time(), res)
+    return res
+
+
+def _norm(t):
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", str(t or "").lower()).split())
+
+
+async def grab_status(user_row):
+    """Nedladdningar från Nytt de senaste 30 dagarna med steg och förlopp. Admin ser alla, andra sina egna."""
+    from . import requests_view
+    from .serializers import poster_url
+    conn = db.connect()
+    since = int(time.time()) - 30 * 86400
+    sql = ("SELECT g.*, u.username FROM torrent_grabs g LEFT JOIN users u ON u.id=g.user_id "
+           "WHERE g.created_at>=?" + ("" if user_row["is_admin"] else " AND g.user_id=?") +
+           " ORDER BY g.created_at DESC LIMIT 60")
+    grabs = conn.execute(sql, (since,) if user_row["is_admin"] else (since, user_row["id"])).fetchall()
+    tors = await requests_view._qbit_torrents() if grabs else {}
+    by_name = {_norm(t.get("name")): t for t in tors.values()}
+    rows = []
+    for g in grabs:
+        p = parse_name(g["title"] or "")
+        rows.append({"id": g["item_id"], "name": p["name"] or g["title"], "year": p.get("year"),
+                     "kind": g["kind"] or "movie", "imdb": None})
+    match, in_plex = _matches(rows) if rows else ({}, set())
+    out = []
+    for g, r in zip(grabs, rows):
+        p = parse_name(g["title"] or "")
+        m = match.get(g["item_id"])
+        own = g["user_id"] == user_row["id"]
+        S = {k: {"key": k, "label": lab, "state": "todo"} for k, lab in STEPS}
+        S["sent"]["state"] = "done"
+        dl, text, status, msgs = None, "", "active", []
+        name = arr.NAMES.get(g["arr_kind"] or arr.kind_for(r["kind"]), "Radarr")
+        if g["status"] == "failed":
+            S["sent"]["state"] = "failed"
+            status, text = "problem", "Kunde inte skickas till qBittorrent"
+        elif g["status"] == "done":
+            for k in S:
+                S[k]["state"] = "done"
+            status, text = "done", "Finns i Plex"
+        else:
+            h = (g["qbit_hash"] or "").lower()
+            t = tors.get(h) if h else None
+            if not t:
+                t = by_name.get(_norm(g["title"]))
+                if t:
+                    h = (t.get("hash") or "").lower()
+            if t:
+                prog = t.get("progress") or 0
+                dl = {"pct": min(100, int(prog * 100)), "speed": t.get("dlspeed") or 0,
+                      "eta": t.get("eta") if prog < 1 and (t.get("eta") or 0) < 8640000 else None,
+                      "seeds": t.get("num_seeds"), "state": t.get("state"),
+                      "client": t.get("_client") if user_row["is_admin"] else None}
+            if t and (t.get("progress") or 0) < 1:
+                S["download"]["state"] = "current"
+                text = requests_view.QBIT_STATES.get(t.get("state"), "Laddar ner")
+                if t.get("state") in ("error", "missingFiles"):
+                    S["download"]["state"], status = "failed", "problem"
+            else:
+                imported, qstate, msgs = await _arr_check(g, p, h)
+                S["download"]["state"] = "done" if (t or imported or qstate) else "todo"
+                if imported:
+                    S["unpack"]["state"] = "done"
+                    if m and m["id"] in in_plex:
+                        for k in S:
+                            S[k]["state"] = "done"
+                        status, text = "done", "Finns i Plex"
+                        conn.execute("UPDATE torrent_grabs SET status='done' WHERE item_id=?", (g["item_id"],))
+                        conn.commit()
+                    else:
+                        S["plex"]["state"] = "current"
+                        text = f"Klar i {name} – väntar på att Plex hittar den"
+                elif qstate == "warning":
+                    S["unpack"]["state"], status = "failed", "problem"
+                    text = f"{name} kan inte packa upp den av sig själv"
+                elif qstate in ("importPending", "importing"):
+                    S["unpack"]["state"] = "current"
+                    text = f"{name} packar upp och flyttar in den"
+                elif qstate == "unreachable":
+                    S["unpack"]["state"] = "current"
+                    text = f"Nedladdad – {name} svarar inte just nu"
+                elif not g["arr_id"]:
+                    S["unpack"]["state"], status = "failed", "problem"
+                    text = f"Nedladdad men finns inte i {name} – lägg till den där för hand"
+                elif t:
+                    S["unpack"]["state"] = "current"
+                    text = f"Nedladdad – väntar på att {name} hämtar den"
+                else:
+                    S["download"]["state"], status = "failed", "problem"
+                    text = "Finns inte längre i qBittorrent"
+        out.append({
+            "id": g["item_id"], "name": (m["title"] if m else r["name"]), "year": r["year"], "kind": r["kind"],
+            "season": p.get("season"), "episode": p.get("episode"), "quality": p.get("quality"),
+            "raw": g["title"] if user_row["is_admin"] else None,
+            "at": g["created_at"], "by": g["username"] if user_row["is_admin"] else ("du" if own else None),
+            "url": f"/{'tv' if (m['media_type'] or 'movie') == 'tv' else 'movies'}/{m['id']}" if m else None,
+            "poster_url": poster_url(m["poster_path"], "w185") if m and m["poster_path"] else None,
+            "steps": list(S.values()), "status": status, "text": text, "download": dl,
+            "detail": (g["detail"] if g["status"] == "failed" else None) if (user_row["is_admin"] or own) else None,
+            "messages": msgs if user_row["is_admin"] else [],
+        })
+    return out

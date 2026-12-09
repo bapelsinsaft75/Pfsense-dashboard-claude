@@ -910,3 +910,16 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .wt-vote.on{border-color:var(--accent);color:var(--accent)}
 .fd-local-root .wt-vote:disabled{cursor:default}
 .fd-local-root .wt-arrow{font-size:12px;line-height:1}
+/* Önskemål → Nedladdningar (från Nytt) */
+.fd-local-root .tg-list{display:flex;flex-direction:column;gap:12px;list-style:none;padding:0;margin:12px 0 0}
+.fd-local-root .tg-top{display:flex;gap:14px;align-items:flex-start}
+.fd-local-root .tg-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.fd-local-root .tg-text{font-size:14px;color:var(--text-2,#ccc)}
+.fd-local-root .tg-text.done{color:var(--rq-green,#3ecf8e)}
+.fd-local-root .tg-text.problem{color:#ff8a7a}
+.fd-local-root .tg-steps{grid-template-columns:repeat(4,1fr)}
+.fd-local-root .tg-steps .rq-st-btn{cursor:default}
+.fd-local-root .tg-card .rq-pbar{margin-top:10px}
+.fd-local-root .tg-detail{margin:8px 0 0;color:var(--text-3,#999)}
+.fd-local-root .tg-detail.error{color:#ff8a7a}
+.fd-local-root .tr-status-link{display:block;margin-top:2px;color:var(--accent,#f5c518)}

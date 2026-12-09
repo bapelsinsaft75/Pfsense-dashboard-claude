@@ -684,6 +684,7 @@
     var qs = new URLSearchParams(location.search);
     var scope = qs.get("scope");
     if (scope === "wanted") { root.innerHTML = ""; return wantedView(root); }
+    if (scope === "torrents") { root.innerHTML = ""; return torrentStatusView(root); }
     var visa = qs.get("visa");                         // pagar | klara | problem
     if (visa === "pagaende") visa = "pagar";
     var DATA = null, selected = qs.get("id"), openStep = {};
@@ -1226,10 +1227,9 @@
       DATA = data;
       scopeNav.hidden = false;
       scopeNav.innerHTML = "";
-      (data.is_admin ? [["all", "Alla användare"], ["mine", "Mina"], ["wanted", "Mest önskat"]]
-                     : [["mine", "Mina"], ["wanted", "Mest önskat"]]).forEach(function (o) {
+      rqScopes(data.is_admin).forEach(function (o) {
         var t = el("a", "tab" + (o[0] === data.scope ? " active" : ""), o[1]);
-        t.href = "/requests?scope=" + o[0] + (visa && o[0] !== "wanted" ? "&visa=" + visa : "");
+        t.href = "/requests?scope=" + o[0] + (visa && o[0] !== "wanted" && o[0] !== "torrents" ? "&visa=" + visa : "");
         if (o[0] === data.scope) t.setAttribute("aria-current", "page");
         scopeNav.appendChild(t);
       });
@@ -1252,6 +1252,119 @@
       if (linkOpen) return;
       load(true).catch(function () {});
     }, 20000);
+  }
+
+
+  /* Flikarna på Önskemål. Nedladdningar (från Nytt) syns för admin och konton med behörigheten torrent. */
+  function canTorrent() {
+    try { var u = JSON.parse(localStorage.getItem("user") || "null") || {}; return !!(u.is_admin || u.can_torrent); }
+    catch (e) { return false; }
+  }
+  function rqScopes(isAdmin) {
+    var t = isAdmin ? [["all", "Alla användare"], ["mine", "Mina"], ["wanted", "Mest önskat"]]
+                    : [["mine", "Mina"], ["wanted", "Mest önskat"]];
+    if (isAdmin || canTorrent()) t.push(["torrents", "Nedladdningar"]);
+    return t;
+  }
+
+  /* Önskemål → Nedladdningar: det som skickats från Nytt, steg för steg till Plex. */
+  async function torrentStatusView(root) {
+    root.classList.add("fd-narrow", "rq-root");
+    document.title = "Nedladdningar | Filmkväll";
+    var head = el("div", "req-head");
+    head.appendChild(el("h1", null, "Önskemål"));
+    var reload = el("button", "btn small-btn", "Uppdatera"); reload.type = "button";
+    head.appendChild(reload);
+    var lead = el("p", "lead", "Det du har laddat ner från Nytt: skickad, laddas ner, packas upp och i Plex.");
+    var nav = el("nav", "libtabs"); nav.setAttribute("aria-label", "Visa");
+    var note = el("p", "msg"); note.setAttribute("role", "status");
+    var list = el("ul", "rq-list rq-a tg-list");
+    var empty = el("p", "msg", "Inget har laddats ner de senaste 30 dagarna.");
+    empty.hidden = true;
+    [head, lead, nav, note, list, empty].forEach(function (n) { root.appendChild(n); });
+    var DATA = null, navDone = false;
+
+    function speed(b) {
+      if (!b) return null;
+      var mb = b / 1e6;
+      return mb >= 1 ? mb.toFixed(1).replace(".", ",") + " MB/s" : Math.round(b / 1000) + " kB/s";
+    }
+    function card(it) {
+      var li = el("li", "rq-card tg-card " + it.status);
+      var top = el("div", "tg-top");
+      var pos = el(it.url ? "a" : "span", "tr-pic");
+      if (it.url) pos.href = it.url;
+      if (it.poster_url) { var img = el("img"); img.src = it.poster_url; img.alt = ""; img.loading = "lazy"; pos.appendChild(img); }
+      else pos.appendChild(el("span", "tr-ph", it.kind === "tv" ? "📺" : "🎬"));
+      top.appendChild(pos);
+      var info = el("div", "tg-info");
+      var h = el("div", "tr-title");
+      var t = el(it.url ? "a" : "span", "tr-name", it.name); if (it.url) t.href = it.url; h.appendChild(t);
+      if (it.season != null) h.appendChild(el("span", "tr-ep", "S" + String(it.season).padStart(2, "0") + (it.episode != null ? "E" + String(it.episode).padStart(2, "0") : "")));
+      else if (it.year) h.appendChild(el("span", "tr-year", "(" + it.year + ")"));
+      info.appendChild(h);
+      if (it.raw) info.appendChild(el("div", "tr-raw", it.raw));
+      var meta = [it.kind === "tv" ? "Serie" : "Film"];
+      if (it.quality) meta.push(it.quality);
+      meta.push("skickad " + ago(it.at));
+      if (it.by) meta.push(it.by === "du" ? "av dig" : "av " + it.by);
+      info.appendChild(el("div", "tr-meta", meta.join(" · ")));
+      var txt = it.text;
+      var d = it.download;
+      if (d && d.pct != null && it.steps[1].state === "current") {
+        var bits = [d.pct + " %"];
+        if (speed(d.speed)) bits.push(speed(d.speed));
+        if (d.eta) bits.push("ca " + rqIn(d.eta) + " kvar");
+        if (d.seeds != null) bits.push(d.seeds + " " + (d.seeds === 1 ? "källa" : "källor"));
+        txt = (txt ? txt + " · " : "") + bits.join(" · ");
+      }
+      info.appendChild(el("div", "tg-text " + it.status, txt));
+      top.appendChild(info);
+      li.appendChild(top);
+      var row = el("ol", "rq-stepper tg-steps");
+      it.steps.forEach(function (s, i) {
+        var st = el("li", "rq-st " + s.state);
+        var b = el("div", "rq-st-btn");
+        b.appendChild(el("span", "rq-st-dot", s.state === "done" ? "✓" : s.state === "failed" ? "!" : s.state === "current" && s.key === "download" ? "↓" : String(i + 1)));
+        b.appendChild(el("span", "rq-st-label", s.label));
+        b.appendChild(el("span", "rq-st-time", s.key === "download" && s.state === "current" && d && d.pct != null ? d.pct + " %" : ""));
+        st.appendChild(b); row.appendChild(st);
+      });
+      li.appendChild(row);
+      if (d && d.pct != null && it.steps[1].state === "current") li.appendChild(rqBar(d.pct));
+      if (it.detail) li.appendChild(el("p", "small error tg-detail", it.detail));
+      (it.messages || []).forEach(function (m) { li.appendChild(el("p", "small tg-detail", m)); });
+      if (d && d.client) li.appendChild(el("p", "small tg-detail", d.client));
+      return li;
+    }
+    function render() {
+      list.innerHTML = "";
+      DATA.items.forEach(function (it) { list.appendChild(card(it)); });
+      empty.hidden = DATA.items.length > 0;
+    }
+    async function load(quiet) {
+      if (!quiet) { note.className = "msg"; note.textContent = DATA ? "" : "Hämtar status …"; }
+      try { DATA = await api("/api/local/torrents/downloads"); note.textContent = ""; }
+      catch (e) { note.className = "msg error"; note.textContent = e.message; return; }
+      if (!navDone) {
+        navDone = true;
+        rqScopes(DATA.is_admin).forEach(function (o) {
+          var a = el("a", "tab" + (o[0] === "torrents" ? " active" : ""), o[1]);
+          a.href = "/requests?scope=" + o[0];
+          if (o[0] === "torrents") a.setAttribute("aria-current", "page");
+          nav.appendChild(a);
+        });
+        if (DATA.is_admin) lead.textContent = "Allt som laddats ner från Nytt de senaste 30 dagarna, steg för steg till Plex.";
+      }
+      render();
+    }
+    reload.addEventListener("click", function () { load(); });
+    await load();
+    var timer = setInterval(function () {
+      if (!document.body.contains(root)) { clearInterval(timer); return; }
+      if (document.hidden || !DATA || !DATA.items.some(function (i) { return i.status === "active"; })) return;
+      load(true);
+    }, 10000);
   }
 
 
@@ -1322,8 +1435,7 @@
     note.textContent = "Hämtar …";
     try { DATA = await api("/api/local/wanted"); note.textContent = ""; }
     catch (e) { note.className = "msg err"; note.textContent = e.message; return; }
-    (DATA.is_admin ? [["all", "Alla användare"], ["mine", "Mina"], ["wanted", "Mest önskat"]]
-                   : [["mine", "Mina"], ["wanted", "Mest önskat"]]).forEach(function (o) {
+    rqScopes(DATA.is_admin).forEach(function (o) {
       var t = el("a", "tab" + (o[0] === "wanted" ? " active" : ""), o[1]);
       t.href = "/requests?scope=" + o[0];
       if (o[0] === "wanted") t.setAttribute("aria-current", "page");
@@ -4515,9 +4627,11 @@
     function grabBox(it, box) {
       box.innerHTML = "";
       var g = it.grab;
-      if (g && g.status === "sent") {
+      if (g && (g.status === "sent" || g.status === "done")) {
         box.appendChild(el("span", "tr-done", "✓ Skickad" + (g.by ? (g.by === "du" ? " av dig" : " av " + g.by) : "")));
         if (g.detail) box.appendChild(el("span", "small tr-detail", g.detail));
+        var sl = el("a", "small tr-status-link", "Följ status under Önskemål →"); sl.href = "/requests?scope=torrents";
+        box.appendChild(sl);
         return true;
       }
       if (g && g.status === "failed" && g.detail) box.appendChild(el("span", "small error tr-detail", g.detail));

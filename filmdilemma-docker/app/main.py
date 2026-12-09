@@ -3684,6 +3684,15 @@ async def local_torrent_download(request):
     return ok({"detail": text})
 
 
+@route("/api/local/torrents/downloads", methods=("GET",))
+async def local_torrent_downloads(request):
+    """Önskemål → Nedladdningar: status för det som laddats ner från Nytt (admin ser alla, andra sina egna)."""
+    u, e = _require_torrent(request)
+    if e:
+        return e
+    return ok({"items": await torrents.grab_status(u), "is_admin": bool(u["is_admin"])})
+
+
 TOUR_STEPS = ("welcome", "dilemma", "movies", "tv", "lists", "requests", "plex", "foryou", "random", "search", "profile",
               "filmar", "notify", "report", "admin", "done")
 
