@@ -101,6 +101,11 @@ def _size(v):
         return None
 
 
+def _desc_seeders(desc):
+    m = re.search(r"Seed(?:ers|s)?:\s*(\d+)", desc or "", re.I)
+    return int(m.group(1)) if m else None
+
+
 def _size_text(desc):
     m = _SIZE.search(desc or "")
     if not m:
@@ -187,7 +192,7 @@ def _parse_feed(data, feed):
         if not imdb:
             m = _IMDB.search(" ".join([desc, comments, link or "", title]))
             imdb = m.group(1) if m else None
-        m = re.search(r"Kategori:\s*(.*?)\s*(?:Storlek:|$)", desc or "", re.I)
+        m = re.search(r"(?:Kategori|Category):\s*(.*?)\s*(?:Storlek:|Size:|Seeders:|$)", desc or "", re.I)
         if m and m.group(1):
             cats.append(m.group(1))
         parsed = parse_name(title)
@@ -195,7 +200,7 @@ def _parse_feed(data, feed):
             "id": hashlib.sha1(f"{feed['id']}|{guid}".encode()).hexdigest()[:16],
             "feed": feed["id"], "source": feed["name"], "raw": title, "at": ts,
             "size": _size(attrs.get("size")) or _size(enc_len) or _size_text(desc),
-            "seeders": _size(attrs.get("seeders")), "imdb": imdb, "kind": _kind(attrs, cats, parsed),
+            "seeders": _size(attrs.get("seeders")) or _desc_seeders(desc), "imdb": imdb, "kind": _kind(attrs, cats, parsed),
             "infohash": (attrs.get("infohash") or "").lower() or None,
             "_dl": dl, **parsed,
         })
