@@ -994,6 +994,7 @@
   var LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></svg>';
   var CONN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7H6a5 5 0 0 0 0 10h3"/><path d="M15 7h3a5 5 0 0 1 0 10h-3"/><path d="M8 12h8"/></svg>';
   var GUIDE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17.5h.01"/></svg>';
+  var ADMIN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/></svg>';
   var USERS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg>';
 
   // Byt etikett men behåll ikonen: texten ligger direkt i länken (dator) eller i en <span> (mobil)
@@ -1035,6 +1036,7 @@
     });
     var av = document.querySelector("header button.rounded-card");
     if (av) av.classList.toggle("fd-has-msg", !!(msgCounts.replies || msgCounts.inbox));
+    paintAdminGroup();
   }
   window.fdMsgBadges = async function () {
     if (!token()) return;
@@ -1542,6 +1544,24 @@
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   }
 
+  var adminOpen = false;
+  try { adminOpen = sessionStorage.getItem("fd-admin-open") === "1"; } catch (e) {}
+  var ADMIN_SUBS = ["fd-menu-users", "fd-menu-conn", "fd-menu-themes", "fd-menu-import", "fd-menu-inbox"];
+  function paintAdminGroup() {
+    var a = document.getElementById("fd-menu-admin");
+    if (!a) return;
+    var ex = adminOpen ? "true" : "false";
+    if (a.getAttribute("aria-expanded") !== ex) a.setAttribute("aria-expanded", ex);
+    if (a.classList.contains("fd-open") !== adminOpen) a.classList.toggle("fd-open", adminOpen);
+    if (!a.querySelector(".fd-menu-caret")) a.appendChild(el("span", { class: "fd-menu-caret", "aria-hidden": "true", text: "▾" }));
+    ADMIN_SUBS.forEach(function (id) { var it = document.getElementById(id); if (it && it.hidden !== !adminOpen) it.hidden = !adminOpen; });
+    // Olästa meddelanden syns på Admins när gruppen är hopfälld
+    var b = a.querySelector(".fd-msg-badge");
+    var n = !adminOpen && msgCounts.inbox ? msgCounts.inbox : 0;
+    if (!n) { if (b) b.remove(); }
+    else { if (!b) { b = el("span", { class: "fd-msg-badge" }); a.appendChild(b); } if (b.textContent !== String(n)) b.textContent = String(n); }
+  }
+
   function addMenuItem(profile, after, id, href, label, iconSvg) {
     var item = document.getElementById(id);
     if (item) return item;
@@ -1559,6 +1579,7 @@
     setLabel(item, label);
     item.addEventListener("click", function (e) {
       e.preventDefault(); e.stopPropagation();
+      if (href === "#admin") { adminOpen = !adminOpen; try { sessionStorage.setItem("fd-admin-open", adminOpen ? "1" : ""); } catch (er) {} paintAdminGroup(); return; }
       document.body.click();   // stäng användarmenyn
       if (href === "#guide") { if (window.fdTour) window.fdTour(); return; }
       inAppGo(href);
@@ -1568,7 +1589,7 @@
   }
 
   // Originalets adminmeny och annat som inte används här (vissa val kraschar sidan) – tas bort helt
-  var USER_MENU_HIDE = /^(about|contact|play & community|admin|tips:\s*(on|off)|sounds:\s*(on|off)|video tour|enable superuser stuff|disable superuser stuff|import movie|db diagnostics|users|widget stats|app downloads|feedback inbox|server cheatsheet|.+'s notes)$/i;
+  var USER_MENU_HIDE = /^(about|contact|my library|mitt bibliotek|franchises?|filmserier|play & community|admin|tips:\s*(on|off)|sounds:\s*(on|off)|video tour|enable superuser stuff|disable superuser stuff|import movie|db diagnostics|users|widget stats|app downloads|feedback inbox|server cheatsheet|.+'s notes)$/i;
   function patchUserMenu() {
     var profile = null;
     document.querySelectorAll('a[href="/profile"]').forEach(function (a) {
@@ -1577,13 +1598,8 @@
     if (!profile) return;
     var menu = profile.parentElement && profile.parentElement.parentElement;
     var u = me(), last = profile;
-    // Franchises före Profile (Reviews kraschar här – den bygger på originalets recensionsdatabas) (bara mobil – på datorn finns de i toppmenyn)
-    if (!document.getElementById("fd-menu-franchises")) {
-      [["fd-menu-franchises", "/franchises", "Franchises"]].forEach(function (d) {
-        var it = addMenuItem(profile, profile, d[0], d[1], d[2], PLAY_ICON);
-        it.classList.add("fd-mob-only"); profile.insertAdjacentElement("beforebegin", it);
-      });
-    }
+    // Franchises och My library visas inte i profilmenyn
+    var oldFr = document.getElementById("fd-menu-franchises"); if (oldFr) oldFr.remove();
     // "För dig" finns redan i toppmenyn (dator) och flikraden (mobil) – inte en gång till här
     var oldFy = document.getElementById("fd-menu-foryou"); if (oldFy) oldFy.remove();
     last = addMenuItem(profile, last, "fd-menu-swipe", "/swipe", "Filmval tillsammans", SWIPE_ICON);
@@ -1598,12 +1614,17 @@
     last = addMenuItem(profile, last, "fd-menu-guide", "#guide", "Guide – så funkar sidan", GUIDE_ICON);
     last = addMenuItem(profile, last, "fd-menu-kontakt", "/kontakt", "Kontakt", MAIL_ICON);
     // Adminsidorna går bara att använda hemifrån (ADMIN_NETWORKS) – visa dem bara där
+    // Allt som bara admins ser samlas under "Admins" (fälls ut i menyn)
     if (u.is_admin && u.admin_here !== false) {
-      last = addMenuItem(profile, last, "fd-menu-users", "/anvandare", "Användare", USERS_ICON);
-      last = addMenuItem(profile, last, "fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON);
-      last = addMenuItem(profile, last, "fd-menu-themes", "/teman", "Teman", THEME_ICON);
-      last = addMenuItem(profile, last, "fd-menu-import", "/importera", "Importera titel", IMPORT_ICON);
-      last = addMenuItem(profile, last, "fd-menu-inbox", "/meddelanden", "Meddelanden", MAIL_ICON);
+      var adm = addMenuItem(profile, last, "fd-menu-admin", "#admin", "Admins", ADMIN_ICON);
+      last = adm;
+      [["fd-menu-users", "/anvandare", "Användare", USERS_ICON], ["fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON],
+       ["fd-menu-themes", "/teman", "Teman", THEME_ICON], ["fd-menu-import", "/importera", "Importera titel", IMPORT_ICON],
+       ["fd-menu-inbox", "/meddelanden", "Meddelanden", MAIL_ICON]].forEach(function (d) {
+        last = addMenuItem(profile, last, d[0], d[1], d[2], d[3]);
+        last.classList.add("fd-menu-sub");
+      });
+      paintAdminGroup();
     }
     [["fd-menu-app", "/app", "Get the app"]].forEach(function (d) {
       if (document.getElementById(d[0])) { last = document.getElementById(d[0]); return; }

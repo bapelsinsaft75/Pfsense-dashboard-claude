@@ -566,3 +566,8 @@ body.fd-searching #fd-top10{display:none}
   [data-fd-home-phone-row]{display:flex!important;justify-content:center}
   [data-fd-home-phone-row] > span:first-child,[data-fd-home-phone-row] > span:last-child{display:none!important}
 }
+/* Profilmenyn: gruppen Admins */
+#fd-menu-admin .fd-menu-caret{margin-left:auto;font-size:11px;opacity:.7;transition:transform .15s}
+#fd-menu-admin.fd-open .fd-menu-caret{transform:rotate(180deg)}
+.fd-menu-sub{padding-left:28px!important}
+.fd-menu-sub[hidden]{display:none!important}
