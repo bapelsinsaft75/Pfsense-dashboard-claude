@@ -397,3 +397,81 @@ async def search(kind, arr_id):
             raise ArrError(f"search-failed {r.status_code}")
     _dcache.pop((kind, arr_id), None)
     _cache.pop((kind, arr_id), None)
+
+
+# ---------- Menyn Nytt: titel som redan laddas ner i qBittorrent ----------
+
+def _pick(results, year, imdb=None):
+    """Bästa träffen i en sökning i Radarr/Sonarr: samma IMDb-id, annars samma år (±1), annars den första."""
+    results = [x for x in (results or []) if isinstance(x, dict)]
+    if imdb:
+        hit = next((x for x in results if (x.get("imdbId") or "").lower() == imdb.lower()), None)
+        if hit:
+            return hit
+    if year:
+        hit = next((x for x in results if x.get("year") and abs(int(x["year"]) - int(year)) <= 1), None)
+        if hit:
+            return hit
+    return results[0] if results else None
+
+
+async def ensure_for_download(media, title, year=None, imdb=None):
+    """Ser till att filmen finns i Radarr / serien i Sonarr så att de tar hand om nedladdningen som qBittorrent
+    redan har startat (kategorin radarr/sonarr) och lägger in den i Plex. Ingen egen sökning startas, och för
+    serier bevakas inga avsnitt – annars kunde Radarr/Sonarr hämta samma sak en gång till.
+    Returnerar (kind, arr_id, detalj). Kastar ArrError vid fel."""
+    kind = kind_for(media)
+    name = NAMES[kind]
+    if not configured(kind):
+        raise ArrError(f"{name} är inte inställt.")
+    base = cfg(kind)["url"]
+    async with plex._lan_client() as c:
+        if kind == "radarr":
+            look = None
+            if imdb:
+                try:
+                    look = await _get(c, kind, "/api/v3/movie/lookup/imdb", imdbId=imdb)
+                except httpx.HTTPStatusError:
+                    look = None
+                if isinstance(look, list):
+                    look = look[0] if look else None
+            if not look:
+                look = _pick(await _get(c, kind, "/api/v3/movie/lookup", term=f"{title} {year or ''}".strip()), year, imdb)
+            if not look or not look.get("tmdbId"):
+                raise ArrError(f"{name} hittade inte filmen \"{title}\".")
+            existing = await _get(c, kind, "/api/v3/movie", tmdbId=look["tmdbId"])
+            if existing:
+                return kind, existing[0]["id"], f"Fanns redan i {name}"
+            prof, root = await profile_and_root(c, kind)
+            body = {**look, "qualityProfileId": prof["id"], "rootFolderPath": root["path"], "monitored": True,
+                    "minimumAvailability": "released", "addOptions": {"searchForMovie": False}}
+            r = await c.post(f"{base}/api/v3/movie", json=body, headers=_h(kind))
+            label = f"{look.get('title')} ({look.get('year')})" if look.get("year") else look.get("title")
+        else:
+            res = []
+            if imdb:
+                try:
+                    res = await _get(c, kind, "/api/v3/series/lookup", term=f"imdb:{imdb}")
+                except httpx.HTTPStatusError:
+                    res = []
+            look = _pick(res, year, imdb) if res else None
+            if not look:
+                look = _pick(await _get(c, kind, "/api/v3/series/lookup", term=title), year, imdb)
+            if not look or not look.get("tvdbId"):
+                raise ArrError(f"{name} hittade inte serien \"{title}\".")
+            existing = [x for x in await _get(c, kind, "/api/v3/series", tvdbId=look["tvdbId"])
+                        if x.get("tvdbId") == look["tvdbId"]]
+            if existing:
+                return kind, existing[0]["id"], f"Fanns redan i {name}"
+            prof, root = await profile_and_root(c, kind)
+            body = {**look, "qualityProfileId": prof["id"], "rootFolderPath": root["path"], "monitored": True,
+                    "seasonFolder": True,
+                    "addOptions": {"monitor": "none", "searchForMissingEpisodes": False,
+                                   "searchForCutoffUnmetEpisodes": False}}
+            r = await c.post(f"{base}/api/v3/series", json=body, headers=_h(kind))
+            label = look.get("title")
+        if r.status_code in (200, 201):
+            return kind, r.json().get("id"), f"Tillagd i {name}: {label}"
+        if r.status_code == 400 and "already" in r.text.lower():
+            return kind, None, f"Fanns redan i {name}"
+        raise ArrError(f"{name} svarade {r.status_code}: {r.text[:200]}")

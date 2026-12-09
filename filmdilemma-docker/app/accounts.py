@@ -331,6 +331,7 @@ def list_users():
                     "tour_pending": not r["tour_seen"],
                     "news_email": bool(r["news_email"]) if "news_email" in r.keys() else False,
                     "news_push": bool(r["news_push"]) if "news_push" in r.keys() else False,
+                    "torrent": bool(r["torrent"]) if "torrent" in r.keys() else False,
                     "requests": {"movies": bool(r["req_movies"]), "tv": bool(r["req_tv"]),
                                  "per_week": r["req_week_limit"] if r["req_week_limit"] is not None else 3,
                                  **quota(r)}})
@@ -406,6 +407,19 @@ def overlay(user_id, meta):
 # ---------- Önskningar för e-postkonton (via Radarr/Sonarr) ----------
 
 WEEK = 7 * 24 * 3600
+
+
+def can_torrent(user_row):
+    """Får kontot se menyn Nytt (torrentflödet)? Administratörer får alltid."""
+    if not user_row:
+        return False
+    return bool(user_row["is_admin"] or ("torrent" in user_row.keys() and user_row["torrent"]))
+
+
+def set_torrent(user_id, on):
+    conn = db.connect()
+    conn.execute("UPDATE users SET torrent=? WHERE id=?", (1 if on else 0, user_id))
+    conn.commit()
 
 
 def can_request(user_row, media):

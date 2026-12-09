@@ -235,6 +235,18 @@ CREATE TABLE IF NOT EXISTS user_plex_watched (
     total INTEGER,              -- antal avsnitt (serier) eller 1 (film)
     PRIMARY KEY (user_id, rating_key)
 );
+CREATE TABLE IF NOT EXISTS torrent_grabs (    -- nedladdningar från menyn Nytt
+    item_id TEXT PRIMARY KEY,
+    user_id INTEGER,
+    title TEXT,
+    kind TEXT,                     -- movie / tv
+    qbit_hash TEXT,
+    arr_kind TEXT,
+    arr_id INTEGER,
+    status TEXT,                   -- sent / failed
+    detail TEXT,
+    created_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -442,6 +454,7 @@ MIGRATIONS = [("users", "server_token2", "TEXT"), ("plex_items", "art", "TEXT"),
               ("refresh_tokens", "sid", "TEXT"), ("refresh_tokens", "created_at", "INTEGER"),
               ("refresh_tokens", "last_used", "INTEGER"), ("refresh_tokens", "ip", "TEXT"),
               ("refresh_tokens", "user_agent", "TEXT"),
+              ("users", "torrent", "INTEGER DEFAULT 0"),
               ("users", "req_movies", "INTEGER DEFAULT 0"), ("users", "req_tv", "INTEGER DEFAULT 0"),
               ("users", "req_week_limit", "INTEGER DEFAULT 3"), ("users", "tour_seen", "INTEGER DEFAULT 0"),
               ("requests", "notified_at", "INTEGER"), ("users", "notify_ready", "INTEGER DEFAULT 1"),

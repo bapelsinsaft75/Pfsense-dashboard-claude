@@ -1998,6 +1998,14 @@
       mv.addEventListener("change", sync); tv.addEventListener("change", sync); sync();
       return { node: box, value: function () { return { movies: mv.checked, tv: tv.checked, per_week: parseInt(n.value, 10) || 0 }; } };
     }
+    function torrentPicker(u) {
+      var box = el("fieldset", "adm-secs adm-torrent");
+      box.appendChild(el("legend", null, "Torrent"));
+      var l = el("label", "adm-check"); var c = el("input"); c.type = "checkbox"; c.checked = !!u.torrent;
+      l.appendChild(c); l.appendChild(el("span", null, "Ser Nytt i profilmenyn och kan ladda ner därifrån (administratörer ser det alltid)"));
+      box.appendChild(l);
+      return { node: box, value: function () { return c.checked; } };
+    }
     function requestText(u) {
       if (u.type !== "local" && !u.site_perms) return u.is_admin ? "Får önska allt" : "Önskar enligt Plex/Seerr";
       if (u.is_admin) return "Får önska allt";
@@ -2184,7 +2192,7 @@
           : (u.sections == null ? "Alla bibliotek" : secNames(u.sections));
         who.appendChild(el("div", "small", (u.email || "") + " · " + secTxt + " · Senast inloggad " + (u.last_login ? fmtDate(u.last_login) : "aldrig")
           + " · " + (u.sessions || 0) + (u.sessions === 1 ? " inloggad enhet" : " inloggade enheter")));
-        who.appendChild(el("div", "small adm-reqtxt", requestText(u)));
+        who.appendChild(el("div", "small adm-reqtxt", requestText(u) + (u.torrent && !u.is_admin ? " · Torrent" : "")));
         li.appendChild(who);
         var common = el("div", "adm-acts");
         // Blockera/avblockera (alla konton utom ditt eget och Plex-serverns ägare)
@@ -2274,6 +2282,7 @@
             var secPk = sectionPicker(data.sections, u.sections);
             var reqPk = requestPicker(u.requests);
             box.appendChild(secPk.node); box.appendChild(reqPk.node);
+            var trPk = torrentPicker(u); box.appendChild(trPk.node);
             var adminNote = el("p", "small adm-note", "Administratörer ser alla bibliotek och kan önska utan gräns. Valen nedan sparas och gäller om kontot inte längre är administratör.");
             box.insertBefore(adminNote, secPk.node);
             function adminState() {
@@ -2295,7 +2304,7 @@
                 if (adminChk.checked && !u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
                 body.is_admin = adminChk.checked;
               }
-              body.sections = secPk.value(); body.requests = reqPk.value();
+              body.sections = secPk.value(); body.requests = reqPk.value(); body.torrent = trPk.value();
               save.disabled = true; emsg.className = "msg"; emsg.textContent = "Sparar …";
               try {
                 var d = await api("/api/local/admin/users/" + u.id, json("PATCH", body));
@@ -2359,6 +2368,7 @@
         siteBox.appendChild(secPk.node); siteBox.appendChild(reqPk.node);
         siteBox.appendChild(el("p", "small adm-note", "Bibliotek som inte delats i Plex spelas med serverns behörighet, och tittarhistoriken för dem sparas här på sidan i stället för i personens Plex."));
         box.appendChild(siteBox);
+        var trPk = torrentPicker(u); box.appendChild(trPk.node);
         var adminNote = el("p", "small adm-note", "Administratörer ser alla bibliotek och kan önska utan gräns.");
         box.appendChild(adminNote);
         function state() {
@@ -2375,7 +2385,7 @@
         foot.appendChild(emsg); foot.appendChild(btnRow); box.appendChild(foot);
         cancel.addEventListener("click", function () { box.remove(); editBtn.textContent = "Redigera"; });
         save.addEventListener("click", async function () {
-          var body = { site_perms: rSite.checked };
+          var body = { site_perms: rSite.checked, torrent: trPk.value() };
           if (!adminChk.disabled) {
             if (adminChk.checked && !u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
             body.is_admin = adminChk.checked;
@@ -2518,7 +2528,7 @@
     var playBox = el("div", "on-playing"); pI.appendChild(playBox);
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
-      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"],
+      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Nytt"],
       [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
@@ -4229,10 +4239,141 @@
     container.insertBefore(sec, container.firstChild);
   }
 
+
+  /* ---------- Nytt (torrentflödet, behörigheten torrent) ---------- */
+  async function torrentView(root) {
+    document.title = "Nytt | Filmkväll";
+    root.appendChild(el("h1", null, "Nytt"));
+    root.appendChild(el("p", "lead", "Det senaste från flödena. Ladda ner skickar till qBittorrent – sedan lägger Radarr (filmer) eller Sonarr (serier) in det i Plex när det är klart."));
+    var bar = el("div", "tr-bar");
+    var q = el("input", "tr-q"); q.type = "search"; q.placeholder = "Sök i flödet"; q.setAttribute("aria-label", "Sök i flödet");
+    bar.appendChild(q);
+    var kinds = el("div", "tr-kinds"); var kind = "all";
+    [["all", "Alla"], ["movie", "Filmer"], ["tv", "Serier"]].forEach(function (k) {
+      var b = el("button", "btn small-btn tr-kind" + (k[0] === kind ? " on" : ""), k[1]); b.type = "button";
+      b.addEventListener("click", function () { kind = k[0]; kinds.querySelectorAll(".tr-kind").forEach(function (x) { x.classList.toggle("on", x === b); }); render(); });
+      kinds.appendChild(b);
+    });
+    bar.appendChild(kinds);
+    var upd = el("button", "btn small-btn", "Uppdatera"); upd.type = "button"; bar.appendChild(upd);
+    root.appendChild(bar);
+    var note = el("div", "tr-note"); root.appendChild(note);
+    var list = el("ul", "tr-list"); root.appendChild(list);
+    var DATA = null;
+
+    function size(n) {
+      if (!n) return null;
+      var u = ["B", "kB", "MB", "GB", "TB"], i = 0;
+      while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+      return (n >= 10 || i < 2 ? Math.round(n) : n.toFixed(1).replace(".", ",")) + " " + u[i];
+    }
+    function ago(ts) {
+      if (!ts) return null;
+      var s = Math.max(0, Date.now() / 1000 - ts);
+      if (s < 3600) return "för " + Math.max(1, Math.round(s / 60)) + " min sedan";
+      if (s < 86400) return "för " + Math.round(s / 3600) + " tim sedan";
+      if (s < 86400 * 14) return "för " + Math.round(s / 86400) + (Math.round(s / 86400) === 1 ? " dag" : " dagar") + " sedan";
+      return fmtTime(ts);
+    }
+    function epText(it) {
+      if (it.kind !== "tv") return null;
+      if (it.season != null && it.episode != null) return "S" + String(it.season).padStart(2, "0") + "E" + String(it.episode).padStart(2, "0");
+      if (it.season != null) return "Säsong " + it.season;
+      return null;
+    }
+    function grabBox(it, box) {
+      box.innerHTML = "";
+      var g = it.grab;
+      if (g && g.status === "sent") {
+        box.appendChild(el("span", "tr-done", "✓ Skickad" + (g.by ? (g.by === "du" ? " av dig" : " av " + g.by) : "")));
+        if (g.detail) box.appendChild(el("span", "small tr-detail", g.detail));
+        return true;
+      }
+      if (g && g.status === "failed" && g.detail) box.appendChild(el("span", "small error tr-detail", g.detail));
+      return false;
+    }
+    function row(it) {
+      var li = el("li", "tr-item");
+      var pic = el("div", "tr-pic");
+      if (it.poster_url) { var img = el("img"); img.alt = ""; img.loading = "lazy"; img.src = it.poster_url; pic.appendChild(img); }
+      else pic.appendChild(el("span", "tr-ph", it.kind === "tv" ? "📺" : "🎬"));
+      li.appendChild(pic);
+      var body = el("div", "tr-body");
+      var h = el("div", "tr-title");
+      if (it.url) { var a = el("a", null, it.name); a.href = it.url; h.appendChild(a); } else h.appendChild(el("strong", null, it.name));
+      if (it.year) h.appendChild(el("span", "tr-year", " (" + it.year + ")"));
+      var ep = epText(it); if (ep) h.appendChild(el("span", "tr-ep", ep));
+      if (it.in_plex) h.appendChild(el("span", "tr-plex", "Finns i Plex"));
+      body.appendChild(h);
+      body.appendChild(el("div", "tr-raw", it.raw));
+      body.appendChild(el("div", "tr-meta", [it.kind === "tv" ? "Serie" : "Film", it.quality, size(it.size),
+        it.seeders != null ? "▲ " + it.seeders : null, ago(it.at), it.source].filter(Boolean).join(" · ")));
+      var st = el("div", "tr-state"); body.appendChild(st);
+      li.appendChild(body);
+      var acts = el("div", "tr-acts");
+      var dl = el("button", "btn small-btn primary tr-dl", "⬇ Ladda ner"); dl.type = "button";
+      var im = el("a", "btn small-btn tr-imdb", "IMDb ↗"); im.href = it.imdb_url; im.target = "_blank"; im.rel = "noopener noreferrer";
+      im.title = it.imdb_exact ? "Visa på IMDb" : "Sök på IMDb";
+      acts.appendChild(dl); acts.appendChild(im);
+      li.appendChild(acts);
+      function paint() { var done = grabBox(it, st); dl.hidden = done; dl.textContent = it.grab && it.grab.status === "failed" ? "⬇ Försök igen" : "⬇ Ladda ner"; }
+      paint();
+      dl.addEventListener("click", async function () {
+        if (it.in_plex && !confirm(it.name + " finns redan i Plex. Ladda ner ändå?")) return;
+        dl.disabled = true; dl.textContent = "Skickar …";
+        st.innerHTML = ""; st.appendChild(el("span", "small", "Skickar till qBittorrent och " + (it.kind === "tv" ? "Sonarr" : "Radarr") + " …"));
+        try {
+          var r = await api("/api/local/torrents/" + it.id + "/download", { method: "POST", body: "{}" });
+          it.grab = { status: "sent", by: "du", detail: r.detail };
+        } catch (er) {
+          if (er.message === "401") return;
+          it.grab = { status: "failed", detail: er.message };
+        }
+        dl.disabled = false; paint();
+      });
+      return li;
+    }
+    function render() {
+      list.innerHTML = "";
+      if (!DATA) return;
+      var words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      var shown = DATA.items.filter(function (it) {
+        if (kind !== "all" && it.kind !== kind) return false;
+        var hay = (it.name + " " + it.raw).toLowerCase();
+        return words.every(function (w) { return hay.indexOf(w) >= 0; });
+      });
+      if (!shown.length) list.appendChild(el("li", "tr-empty", DATA.items.length ? "Inget i flödet matchar." : "Flödet är tomt just nu."));
+      shown.slice(0, 300).forEach(function (it) { list.appendChild(row(it)); });
+    }
+    async function load(force) {
+      upd.disabled = true; note.innerHTML = "";
+      if (!DATA) list.appendChild(el("li", "tr-empty", "Hämtar flödet …"));
+      try {
+        DATA = await api("/api/local/torrents" + (force ? "?refresh=1" : ""));
+      } catch (er) {
+        upd.disabled = false;
+        if (er.message === "401") return;
+        list.innerHTML = ""; note.appendChild(el("p", "msg error", er.message)); return;
+      }
+      upd.disabled = false;
+      if (!DATA.configured) {
+        list.innerHTML = "";
+        note.appendChild(el("p", "msg", "Inga flöden är inställda än. Administratören lägger till TORRENT_RSS_URL och TORRENT_RSS2_URL i containerns inställningar."));
+        return;
+      }
+      if (!DATA.qbittorrent) note.appendChild(el("p", "msg error", "qBittorrent är inte inställt – Ladda ner fungerar inte förrän det är gjort."));
+      (DATA.errors || []).forEach(function (t) { note.appendChild(el("p", "msg error", t)); });
+      render();
+    }
+    q.addEventListener("input", render);
+    upd.addEventListener("click", function () { load(true); });
+    await load(false);
+  }
+
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -4299,6 +4440,7 @@
     else if (p === "/ditt-filmar") job = statsView(root);
         else if (p === "/kalender") job = calendarView(root);
     else if (p === "/nytt-i-plex") job = newsView(root);
+    else if (p === "/nytt") job = torrentView(root);
     else if (p === "/swipe") job = swipeView(root, null);
     else if ((m = /^\/swipe\/([A-Za-z0-9]{4,8})$/.exec(p))) job = swipeView(root, m[1].toUpperCase());
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);

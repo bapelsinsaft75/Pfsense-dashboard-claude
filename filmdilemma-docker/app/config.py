@@ -80,6 +80,23 @@ def _qbit_instances():
 
 QBITTORRENTS = _qbit_instances()
 
+
+def _torrent_feeds():
+    """RSS-flöden för menyn Nytt: TORRENT_RSS_URL, TORRENT_RSS2_URL, TORRENT_RSS3_URL ... (adresserna innehåller
+    ofta en personlig nyckel och visas därför aldrig i webbläsaren)."""
+    out = []
+    for n in ["", "2", "3", "4", "5"]:
+        url = env(f"TORRENT_RSS{n}_URL")
+        if url:
+            out.append({"id": f"rss{n or 1}", "url": url, "name": env(f"TORRENT_RSS{n}_NAME") or f"Flöde {n or 1}"})
+    return out
+
+
+TORRENT_FEEDS = _torrent_feeds()
+TORRENT_QBITTORRENT = env("TORRENT_QBITTORRENT")              # vilken qBittorrent (t.ex. qbittorrent2); standard: den första
+TORRENT_CATEGORY_MOVIES = env("TORRENT_CATEGORY_MOVIES", "radarr") or "radarr"
+TORRENT_CATEGORY_TV = env("TORRENT_CATEGORY_TV", "sonarr") or "sonarr"
+
 # Betrodda proxyer (t.ex. pfSense med HAProxy): IP-adresser/nät, kommaseparerade. Bara härifrån räknas
 # X-Forwarded-For och X-Forwarded-Proto. Tomt = sidan nås direkt, inga proxyuppgifter godtas.
 TRUSTED_PROXIES = ",".join(x.strip() for x in env("TRUSTED_PROXIES").split(",") if x.strip())

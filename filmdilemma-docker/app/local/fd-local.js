@@ -1534,6 +1534,10 @@
     var oldFy = document.getElementById("fd-menu-foryou"); if (oldFy) oldFy.remove();
     last = addMenuItem(profile, last, "fd-menu-swipe", "/swipe", "Filmval tillsammans", SWIPE_ICON);
     last = addMenuItem(profile, last, "fd-menu-cal", "/kalender", "Kalender", CAL_ICON);
+    // Nytt (torrentflödet): bara administratörer och konton med behörigheten torrent
+    var trItem = document.getElementById("fd-menu-torrent");
+    if (u.is_admin || u.can_torrent) last = addMenuItem(profile, last, "fd-menu-torrent", "/nytt", "Nytt", REQ_ICON);
+    else if (trItem) trItem.remove();
     last = addMenuItem(profile, last, "fd-menu-news", "/nytt-i-plex", "Nytt i Plex", NEWS_ICON);
     last = addMenuItem(profile, last, "fd-menu-stats", "/ditt-filmar", "Ditt filmår", STATS_ICON);
     last = addMenuItem(profile, last, "fd-menu-account", "/konto", "Konto och säkerhet", LOCK_ICON);

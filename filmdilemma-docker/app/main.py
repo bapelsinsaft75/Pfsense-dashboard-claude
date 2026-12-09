@@ -30,6 +30,7 @@ from . import pfsense
 from . import calendar_view
 from . import swipe
 from . import newsletter
+from . import torrents
 from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, subtitles, tmdb_import
 from .search import search
@@ -1132,6 +1133,8 @@ async def admin_user(request):
                                     bool(b["is_admin"]) if "is_admin" in b else None, u["id"],
                                     b["requests"] if isinstance(b.get("requests"), dict) else None,
                                     bool(b["site_perms"]) if "site_perms" in b else None)
+            if "torrent" in b:
+                accounts.set_torrent(uid, bool(b["torrent"]))
     except accounts.AccountError as ex:
         return err(str(ex), 400)
     return ok({"users": accounts.list_users()})
@@ -3412,6 +3415,52 @@ async def local_request_plex_link(request):
     log.info("%s kopplade önskan %s till Plex-titel %s", u["username"], it["id"], rk)
     requests_view.invalidate()
     return ok({"detail": f"Kopplad till {res['title']}" + (f" ({res['year']})" if res.get("year") else "") + " i Plex."})
+
+
+def _require_torrent(request):
+    """Menyn Nytt: administratörer och konton med behörigheten torrent."""
+    u, e = require_user(request)
+    if e:
+        return None, e
+    if not accounts.can_torrent(u):
+        return None, err("Du har inte behörighet till Nytt.", 403)
+    return u, None
+
+
+@route("/api/local/torrents", methods=("GET",))
+async def local_torrents(request):
+    """Nytt: inläggen från RSS-flödena, ihopslagna och nyast först."""
+    u, e = _require_torrent(request)
+    if e:
+        return e
+    if not torrents.configured():
+        return ok({"configured": False, "items": [], "errors": [],
+                   "qbittorrent": bool(config.QBITTORRENTS and any(q["url"] for q in config.QBITTORRENTS))})
+    force = request.query_params.get("refresh") == "1"
+    rows, errors = await torrents.items(force=force)
+    return ok({"configured": True, "items": torrents.public(rows, u), "errors": errors if u["is_admin"] else
+               (["Ett av flödena kunde inte hämtas just nu."] if errors else []),
+               "feeds": len(config.TORRENT_FEEDS),
+               "qbittorrent": bool(config.QBITTORRENTS and any(q["url"] for q in config.QBITTORRENTS)),
+               "radarr": arr.configured("radarr"), "sonarr": arr.configured("sonarr"),
+               "categories": {"movie": config.TORRENT_CATEGORY_MOVIES, "tv": config.TORRENT_CATEGORY_TV}})
+
+
+@route("/api/local/torrents/{item_id}/download", methods=("POST",))
+async def local_torrent_download(request):
+    """Nytt: Ladda ner – qBittorrent (kategori radarr/sonarr) och sedan Radarr/Sonarr."""
+    u, e = _require_torrent(request)
+    if e:
+        return e
+    item_id = request.path_params["item_id"]
+    if not re.fullmatch(r"[0-9a-f]{16}", item_id or ""):
+        return err("Okänt inlägg.", 400)
+    if rate_limited(request, "torrent-dl", 20, 600):
+        return err("För många nedladdningar på kort tid. Vänta en stund.", 429)
+    okk, text = await torrents.download(item_id, u)
+    if not okk:
+        return err(text, 409 if "redan" in text else 502)
+    return ok({"detail": text})
 
 
 TOUR_STEPS = ("welcome", "dilemma", "movies", "tv", "lists", "requests", "plex", "foryou", "random", "search", "profile",

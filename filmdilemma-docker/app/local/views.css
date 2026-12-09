@@ -839,3 +839,37 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .upd-card .upd-code p{flex:1 1 100%;margin:0}
 .fd-local-root .upd-card .upd-code input{width:9.5em;font:600 22px/1 Menlo,Consolas,monospace;letter-spacing:.25em;text-align:center;padding:10px 12px}
 .fd-local-root .upd-card .btn{width:auto;flex:0 0 auto;padding-left:22px;padding-right:22px}
+
+/* Nytt (torrentflödet) */
+.fd-local-root .tr-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:16px 0 12px}
+.fd-local-root .tr-q{flex:1 1 220px;min-width:0;height:40px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:inherit;font:inherit;outline:none}
+.fd-local-root .tr-q:focus{border-color:#f5c518}
+.fd-local-root .tr-kinds{display:flex;gap:6px}
+.fd-local-root .tr-kind.on{background:var(--accent,#f5c400);color:var(--accent-ink,#141000);border-color:transparent}
+.fd-local-root .tr-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.fd-local-root .tr-item{display:grid;grid-template-columns:56px 1fr auto;gap:14px;align-items:center;padding:12px;border:1px solid var(--hairline,#2a2a2e);border-radius:12px;background:var(--card,#141417)}
+.fd-local-root .tr-pic{width:56px;height:84px;border-radius:6px;overflow:hidden;background:#1d1d22;display:flex;align-items:center;justify-content:center}
+.fd-local-root .tr-pic img{width:100%;height:100%;object-fit:cover}
+.fd-local-root .tr-ph{font-size:24px}
+.fd-local-root .tr-body{min-width:0}
+.fd-local-root .tr-title{font-weight:700;font-size:16px;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
+.fd-local-root .tr-title a{color:inherit}
+.fd-local-root .tr-year{font-weight:400;opacity:.7}
+.fd-local-root .tr-ep{font-size:12px;font-weight:700;padding:1px 6px;border-radius:5px;background:#2a2a30}
+.fd-local-root .tr-plex{font-size:12px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid #3fb950;color:#3fb950}
+.fd-local-root .tr-raw{font-size:12px;opacity:.6;overflow-wrap:anywhere;margin-top:2px}
+.fd-local-root .tr-meta{font-size:13px;opacity:.8;margin-top:4px}
+.fd-local-root .tr-state{display:flex;flex-direction:column;gap:2px;margin-top:4px}
+.fd-local-root .tr-state:empty{display:none}
+.fd-local-root .tr-done{color:#3fb950;font-weight:600;font-size:14px}
+.fd-local-root .tr-detail{overflow-wrap:anywhere}
+.fd-local-root .tr-acts{display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.fd-local-root .tr-acts .btn{white-space:nowrap;text-align:center}
+.fd-local-root .tr-empty{padding:24px;text-align:center;opacity:.7}
+.fd-local-root .tr-note .msg{margin:6px 0}
+@media (max-width:640px){
+  .fd-local-root .tr-item{grid-template-columns:44px 1fr;gap:10px}
+  .fd-local-root .tr-pic{width:44px;height:66px}
+  .fd-local-root .tr-acts{grid-column:1/-1;flex-direction:row}
+  .fd-local-root .tr-acts .btn{flex:1}
+}
