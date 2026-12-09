@@ -947,3 +947,12 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .sl-ic{font-size:30px;line-height:1}
 .fd-local-root .sl-txt{display:flex;flex-direction:column;gap:2px}
 .fd-local-root .sl-txt strong{font-size:17px}
+
+/* Gräns för önskningar */
+.fd-local-root .adm-limrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.fd-local-root .adm-limrow .adm-check{display:flex;align-items:center;gap:8px}
+.fd-local-root .adm-limrow .msg{flex:1 1 180px}
+.fd-local-root .adm-limrow .btn.primary{flex:0 0 auto;width:auto;margin-left:auto}
+.fd-local-root .adm-deflimit input[type=number],.fd-local-root .adm-limit input.adm-limit-n{width:72px;min-width:72px;flex:0 0 72px;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:inherit;font:inherit}
+.fd-local-root .adm-limit .adm-check{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fd-local-root .adm-limit input.adm-limit-n:disabled{opacity:.45}

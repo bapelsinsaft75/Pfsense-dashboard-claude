@@ -770,7 +770,8 @@ async def admin_users(request):
         return ok({"users": accounts.list_users(), "sections": secs, "min_password": accounts.MIN_PASSWORD,
                    "plex_import_at": int(db.get_meta("plex_users_import_at") or 0) or None,
                    "plex_nightly_at": int(db.get_meta("plex_nightly_at") or 0) or None, "nightly_hour": config.NIGHTLY_HOUR,
-                   "me": u["id"], "radarr": arr.configured("radarr"), "sonarr": arr.configured("sonarr")})
+                   "me": u["id"], "radarr": arr.configured("radarr"), "sonarr": arr.configured("sonarr"),
+                   "req_default_limit": accounts.default_limit()})
     b = await body_json(request)
     if blocklist.check_email(b.get("email")):
         return err("E-postadressen är blockerad. Ta bort blockeringen under Blockerat först.", 400)
@@ -778,7 +779,7 @@ async def admin_users(request):
         rq = b.get("requests") or {}
         uid = await asyncio.to_thread(accounts.create, u["id"], b.get("name"), b.get("email"), b.get("password"),
                                       b.get("sections"), bool(b.get("is_admin")), bool(rq.get("movies")),
-                                      bool(rq.get("tv")), rq.get("per_week", 3))
+                                      bool(rq.get("tv")), b.get("req_limit", rq.get("per_week")))
     except accounts.AccountError as ex:
         return err(str(ex), 400)
     log.info("E-postkonto %s skapat av %s", uid, u["username"])
@@ -1100,7 +1101,7 @@ async def admin_invites(request):
     rq = b.get("requests") if isinstance(b.get("requests"), dict) else {}
     try:
         iid, token = invites.create(u["id"], b.get("name"), send_to, b.get("days") or 7, b.get("sections"),
-                                    bool(rq.get("movies")), bool(rq.get("tv")), rq.get("per_week", 3))
+                                    bool(rq.get("movies")), bool(rq.get("tv")), rq.get("per_week"))
     except invites.InviteError as ex:
         return err(str(ex), 400)
     sent, mail_err = False, None
@@ -1311,6 +1312,18 @@ async def admin_connection_test(request):
                    "message": f"Oväntat fel: {ex}", "details": [], "hint": None})
 
 
+@route("/api/local/admin/settings/request-limit", methods=("PUT",))
+async def admin_request_limit(request):
+    """Standardgränsen för önskningar per 7 dagar (alla utom admins som inte har en egen gräns)."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    b = await body_json(request)
+    accounts.set_default_limit(b.get("limit"))
+    log.info("Standardgräns för önskningar: %s (av %s)", accounts.default_limit(), u["username"])
+    return ok({"limit": accounts.default_limit(), "users": accounts.list_users()})
+
+
 @route("/api/local/admin/users/{uid:int}", methods=("PATCH", "DELETE"))
 async def admin_user(request):
     u, e = _require_admin(request)
@@ -1332,6 +1345,8 @@ async def admin_user(request):
                                     bool(b["site_perms"]) if "site_perms" in b else None)
             if "torrent" in b:
                 accounts.set_torrent(uid, bool(b["torrent"]))
+            if "req_limit" in b:            # None = standardgränsen, annars 0–100 (0 = obegränsat)
+                accounts.set_req_limit(uid, b["req_limit"])
     except accounts.AccountError as ex:
         return err(str(ex), 400)
     return ok({"users": accounts.list_users()})
@@ -3044,7 +3059,7 @@ async def local_movie_status(request):
                                                          ("tv" if mid > db.TV_OFFSET else "movie"))
         and (not accounts.is_local(u) or arr.configured(arr.kind_for((mrow["media_type"] if mrow else None) or
                                                                     ("tv" if mid > db.TV_OFFSET else "movie")))),
-        "request_quota": accounts.quota(u) if u and accounts.site_perms(u) and not u["is_admin"] else None,
+        "request_quota": accounts.quota(u) if u and not u["is_admin"] else None,
         "request_via": None,      # tjänsterna bakom visas inte för användarna
         "watched": mid in st.watched,
         "request_status": req["status"] if req else None,
@@ -3099,8 +3114,9 @@ async def do_request(u, mid):
         return err("Filmen finns redan i Plex.", 409)
     if accounts.is_local(u):
         return await _local_arr_request(u, row)
-    if accounts.site_perms(u) and not u["is_admin"]:
-        # Plex-konto med egna behörigheter på sidan: sidans rättigheter och veckogräns gäller
+    if not u["is_admin"]:
+        # Plex-konton: egna behörigheter på sidan om sådana finns. Gränsen gäller alla (även de som önskar
+        # via den gemensamma Seerr-användaren, där Seerrs egen gräns inte kan skilja på personerna)
         media = row["media_type"] or "movie"
         if not accounts.can_request(u, media):
             return err(f"Ditt konto får inte önska {'serier' if media == 'tv' else 'filmer'} här. Be administratören.", 403)
@@ -3289,8 +3305,7 @@ async def _delete_request(u, key):
                         notes.append("borttagen från din Plex-watchlist")
                 except Exception as ex:  # noqa: BLE001
                     log.info("Watchlist: %s", ex)
-        if r["backend"] in ("radarr", "sonarr") and r["status"] != "failed" and owner and accounts.is_local(owner) \
-                and not owner["is_admin"]:
+        if r["status"] != "failed" and owner and not owner["is_admin"]:
             # Veckogränsen: en borttagen önskan räknas ändå (annars kan man önska, ta bort och önska igen)
             conn.execute("INSERT INTO removed_requests(user_id, created_at) VALUES(?,?)", (r["user_id"], r["created_at"]))
         conn.execute("DELETE FROM requests WHERE id=?", (r["id"],))
@@ -5101,6 +5116,7 @@ async def import_if_empty():
 async def lifespan(app):
     bg.set_main_loop()
     db.init()
+    accounts.migrate_limits()
     try:
         plex.seal_stored_tokens()
     except Exception as ex:  # noqa: BLE001

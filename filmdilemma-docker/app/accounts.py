@@ -126,8 +126,57 @@ def _limit(v):
         return 3
 
 
+def _limit_or_default(v):
+    """Egen gräns (0–100) eller None = standardgränsen gäller."""
+    if v is None or v == "" or v == "default":
+        return None
+    return _limit(v)
+
+
+# ---------- Gräns för önskningar (per 7 dagar) ----------
+
+DEFAULT_LIMIT = 3
+
+
+def default_limit():
+    """Standardgränsen för alla som inte är admin och inte har en egen gräns."""
+    v = db.get_meta("req_default_week_limit")
+    try:
+        return max(0, min(100, int(v))) if v not in (None, "") else DEFAULT_LIMIT
+    except ValueError:
+        return DEFAULT_LIMIT
+
+
+def set_default_limit(v):
+    db.set_meta("req_default_week_limit", str(_limit(v)))
+
+
+def set_req_limit(user_id, v):
+    """Egen gräns för ett konto (None = standardgränsen)."""
+    conn = db.connect()
+    conn.execute("UPDATE users SET req_week_limit=? WHERE id=?", (_limit_or_default(v), user_id))
+    conn.commit()
+
+
+def migrate_limits():
+    """En gång: konton som hade den gamla standarden 3 sparad följer nu standardgränsen i stället."""
+    if db.get_meta("req_limit_default_migrated"):
+        return
+    conn = db.connect()
+    conn.execute("UPDATE users SET req_week_limit=NULL WHERE req_week_limit=3")
+    conn.commit()
+    db.set_meta("req_limit_default_migrated", "1")
+
+
+def effective_limit(user_row):
+    if user_row["is_admin"]:
+        return 0
+    v = user_row["req_week_limit"]
+    return v if v is not None else default_limit()
+
+
 def create(admin_id, name, email, password, sections=None, is_admin=False, req_movies=False, req_tv=False,
-           req_week_limit=3):
+           req_week_limit=None):
     name, email = _validate(name, email, password)
     conn = db.connect()
     # Lösenordet som administratören sätter är tillfälligt: personen väljer ett eget vid första inloggningen
@@ -136,7 +185,7 @@ def create(admin_id, name, email, password, sections=None, is_admin=False, req_m
                        (name, email, 1 if is_admin else 0, hash_password(password), _sections_value(sections),
                         admin_id, int(time.time())))
     conn.execute("UPDATE users SET req_movies=?, req_tv=?, req_week_limit=? WHERE id=?",
-                 (1 if req_movies else 0, 1 if req_tv else 0, _limit(req_week_limit), cur.lastrowid))
+                 (1 if req_movies else 0, 1 if req_tv else 0, _limit_or_default(req_week_limit), cur.lastrowid))
     conn.commit()
     return cur.lastrowid
 
@@ -177,10 +226,11 @@ def _update(conn, user_id, name, email, password, sections, disabled, is_admin, 
         conn.execute("UPDATE users SET local_sections=? WHERE id=?", (_sections_value(sections), user_id))
     if is_admin is not None:
         conn.execute("UPDATE users SET is_admin=? WHERE id=?", (1 if is_admin else 0, user_id))
-    if requests is not None:      # {"movies": bool, "tv": bool, "per_week": int}
-        conn.execute("UPDATE users SET req_movies=?, req_tv=?, req_week_limit=? WHERE id=?",
-                     (1 if requests.get("movies") else 0, 1 if requests.get("tv") else 0,
-                      _limit(requests.get("per_week")), user_id))
+    if requests is not None:      # {"movies": bool, "tv": bool} (+ ev. "per_week": int, äldre klienter)
+        conn.execute("UPDATE users SET req_movies=?, req_tv=? WHERE id=?",
+                     (1 if requests.get("movies") else 0, 1 if requests.get("tv") else 0, user_id))
+        if "per_week" in requests:
+            conn.execute("UPDATE users SET req_week_limit=? WHERE id=?", (_limit_or_default(requests.get("per_week")), user_id))
     if disabled is not None:
         conn.execute("UPDATE users SET disabled=? WHERE id=?", (1 if disabled else 0, user_id))
         if disabled:
@@ -204,9 +254,10 @@ def _update_plex(conn, row, is_admin, acting_id, sections="keep", requests=None,
     if sections != "keep":
         conn.execute("UPDATE users SET local_sections=? WHERE id=?", (_sections_value(sections), uid))
     if requests is not None:
-        conn.execute("UPDATE users SET req_movies=?, req_tv=?, req_week_limit=? WHERE id=?",
-                     (1 if requests.get("movies") else 0, 1 if requests.get("tv") else 0,
-                      _limit(requests.get("per_week")), uid))
+        conn.execute("UPDATE users SET req_movies=?, req_tv=? WHERE id=?",
+                     (1 if requests.get("movies") else 0, 1 if requests.get("tv") else 0, uid))
+        if "per_week" in requests:
+            conn.execute("UPDATE users SET req_week_limit=? WHERE id=?", (_limit_or_default(requests.get("per_week")), uid))
 
 
 def site_perms(row):
@@ -333,7 +384,7 @@ def list_users():
                     "news_push": bool(r["news_push"]) if "news_push" in r.keys() else False,
                     "torrent": bool(r["torrent"]) if "torrent" in r.keys() else False,
                     "requests": {"movies": bool(r["req_movies"]), "tv": bool(r["req_tv"]),
-                                 "per_week": r["req_week_limit"] if r["req_week_limit"] is not None else 3,
+                                 "per_week": effective_limit(r), "own_limit": r["req_week_limit"],
                                  **quota(r)}})
     return out
 
@@ -430,10 +481,9 @@ def can_request(user_row, media):
 
 
 def quota(user_row):
-    """Veckokvot: {limit, used, left, next_free} (limit 0 = obegränsat, administratörer har ingen gräns)."""
-    limit = user_row["req_week_limit"] if user_row["req_week_limit"] is not None else 3
-    if user_row["is_admin"]:
-        limit = 0
+    """Gräns per 7 dagar: {limit, used, left, next_free} (limit 0 = obegränsat, administratörer har ingen gräns).
+    Egen gräns för kontot, annars standardgränsen. Gäller alla konton, även Plex-konton som önskar via Seerr."""
+    limit = effective_limit(user_row)
     rows = db.connect().execute(
         "SELECT t FROM (SELECT CAST(strftime('%s', created_at) AS INTEGER) t, created_at FROM requests WHERE user_id=? "
         "AND status != 'failed' UNION ALL SELECT CAST(strftime('%s', created_at) AS INTEGER) t, created_at "

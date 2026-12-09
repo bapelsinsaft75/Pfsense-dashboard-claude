@@ -20,7 +20,7 @@ def link(token):
     return f"{config.PUBLIC_URL}/inbjudan/{token}"
 
 
-def create(admin_id, name="", email="", days=7, sections=None, movies=False, tv=False, per_week=3):
+def create(admin_id, name="", email="", days=7, sections=None, movies=False, tv=False, per_week=None):
     email = (email or "").strip().lower()
     name = " ".join((name or "").split())[:60]
     if email:
@@ -31,7 +31,7 @@ def create(admin_id, name="", email="", days=7, sections=None, movies=False, tv=
     days = max(1, min(60, int(days or 7)))
     token = secrets.token_urlsafe(24)
     perms = {"sections": [str(k) for k in sections] if sections is not None else None,
-             "movies": 1 if movies else 0, "tv": 1 if tv else 0, "per_week": accounts._limit(per_week)}
+             "movies": 1 if movies else 0, "tv": 1 if tv else 0, "per_week": accounts._limit_or_default(per_week)}
     now = int(time.time())
     conn = db.connect()
     cur = conn.execute("""INSERT INTO invites(token_hash, created_by, created_at, expires_at, name, email, perms)
@@ -95,7 +95,7 @@ def accept(token, name, email, password):
         raise InviteError("Inbjudan är inte giltig längre. Be om en ny länk.")
     try:
         uid = accounts.create(r["created_by"], name, email, password, p.get("sections"), False,
-                              bool(p.get("movies")), bool(p.get("tv")), p.get("per_week", 3))
+                              bool(p.get("movies")), bool(p.get("tv")), p.get("per_week"))
     except BaseException as ex:
         conn.rollback()
         conn.execute("UPDATE invites SET used_at=NULL WHERE id=?", (r["id"],))   # lämna tillbaka inbjudan

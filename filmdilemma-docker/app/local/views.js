@@ -2207,15 +2207,35 @@
       }
       var mv = plexAcc ? chk("Filmer", rq.movies) : chk("Filmer (via Radarr)", rq.movies, data.radarr ? null : "Radarr är inte inställt");
       var tv = plexAcc ? chk("Serier", rq.tv) : chk("Serier (via Sonarr)", rq.tv, data.sonarr ? null : "Sonarr är inte inställt");
-      var nl = el("label", "adm-check adm-num");
-      var n = el("input"); n.type = "number"; n.min = "0"; n.max = "100"; n.value = rq.per_week != null ? rq.per_week : 3;
-      nl.appendChild(n); nl.appendChild(el("span", null, "per vecka (0 = obegränsat)"));
-      row.appendChild(nl);
       box.appendChild(row);
-      function sync() { n.disabled = !mv.checked && !tv.checked; }
-      mv.addEventListener("change", sync); tv.addEventListener("change", sync); sync();
-      return { node: box, value: function () { return { movies: mv.checked, tv: tv.checked, per_week: parseInt(n.value, 10) || 0 }; } };
+      return { node: box, value: function () { return { movies: mv.checked, tv: tv.checked }; } };
     }
+    // Gräns för önskningar per 7 dagar: standardgränsen eller en egen för kontot
+    function limitPicker(u) {
+      var own = u && u.requests ? u.requests.own_limit : null;
+      var box = el("fieldset", "adm-secs adm-limit");
+      box.appendChild(el("legend", null, "Gräns för önskningar"));
+      var row = el("div", "adm-seclist");
+      var name = "lim-" + (u ? u.id : "new");
+      function radio(label) {
+        var l = el("label", "adm-check"), r = el("input"); r.type = "radio"; r.name = name;
+        l.appendChild(r); l.appendChild(el("span", null, label)); row.appendChild(l); return [l, r];
+      }
+      var std = radio("Standard (" + limText(data.req_default_limit) + ")")[1];
+      var ownL = radio("Egen gräns:"), ownR = ownL[1];
+      var n = el("input"); n.type = "number"; n.min = "0"; n.max = "100"; n.className = "adm-limit-n";
+      n.value = own != null ? own : data.req_default_limit;
+      ownL[0].appendChild(n); ownL[0].appendChild(el("span", "small", "per 7 dagar (0 = obegränsat)"));
+      std.checked = own == null; ownR.checked = own != null;
+      function sync() { n.disabled = !ownR.checked; }
+      std.addEventListener("change", sync); ownR.addEventListener("change", sync);
+      n.addEventListener("focus", function () { if (!ownR.checked) { ownR.checked = true; sync(); } });
+      sync();
+      box.appendChild(row);
+      box.appendChild(el("p", "small adm-note", "Gäller inte administratörer. Borttagna önskningar räknas också, så att man inte kan ta bort och önska igen."));
+      return { node: box, value: function () { return ownR.checked ? Math.max(0, Math.min(100, parseInt(n.value, 10) || 0)) : null; } };
+    }
+    function limText(n) { return n ? n + " per 7 dagar" : "obegränsat"; }
     function torrentPicker(u) {
       var box = el("fieldset", "adm-secs adm-torrent");
       box.appendChild(el("legend", null, "Torrent"));
@@ -2225,12 +2245,14 @@
       return { node: box, value: function () { return c.checked; } };
     }
     function requestText(u) {
-      if (u.type !== "local" && !u.site_perms) return u.is_admin ? "Får önska allt" : "Önskar enligt Plex/Seerr";
       if (u.is_admin) return "Får önska allt";
       var r = u.requests || {};
+      var lim = (r.per_week ? (r.used || 0) + " av " + r.per_week + " senaste 7 dagarna" : "obegränsat") +
+                (r.own_limit != null ? " (egen gräns)" : "");
+      if (u.type !== "local" && !u.site_perms) return "Önskar enligt Plex/Seerr · " + lim;
       var what = [r.movies ? "filmer" : null, r.tv ? "serier" : null].filter(Boolean);
       if (!what.length) return "Får inte önska";
-      return "Får önska " + what.join(" och ") + " · " + (r.per_week ? (r.used || 0) + " av " + r.per_week + " denna vecka" : "obegränsat");
+      return "Får önska " + what.join(" och ") + " · " + lim;
     }
 
     var data = await api("/api/local/admin/users");
@@ -2238,6 +2260,29 @@
       return data.sections.filter(function (x) { return keys.indexOf(String(x.key)) >= 0; })
         .map(function (x) { return x.title; }).join(", ") || "Inga bibliotek";
     }
+
+    // Standardgräns för önskningar
+    var lim = el("div", "adm-card adm-deflimit");
+    var limFold = collapsible(lim, "Gräns för önskningar", "reqlimit", "Standard: " + limText(data.req_default_limit));
+    lim.appendChild(el("p", "small", "Hur många önskningar en användare får göra på 7 dagar. Gäller alla Plex- och e-postkonton som inte har en egen gräns (sätts under Redigera på kontot). Administratörer har ingen gräns. 0 = obegränsat."));
+    var limRow = el("div", "adm-limrow");
+    var limL = el("label", "adm-check adm-num"), limN = el("input");
+    limN.type = "number"; limN.min = "0"; limN.max = "100"; limN.value = data.req_default_limit;
+    limL.appendChild(el("span", null, "Standard:")); limL.appendChild(limN); limL.appendChild(el("span", null, "per 7 dagar"));
+    var limMsg = el("span", "msg"); limMsg.setAttribute("role", "status");
+    var limBtn = el("button", "btn primary", "Spara"); limBtn.type = "button";
+    limRow.appendChild(limL); limRow.appendChild(limMsg); limRow.appendChild(limBtn); lim.appendChild(limRow);
+    limBtn.addEventListener("click", async function () {
+      limBtn.disabled = true; limMsg.className = "msg"; limMsg.textContent = "Sparar …";
+      try {
+        var d = await api("/api/local/admin/settings/request-limit", json("PUT", { limit: parseInt(limN.value, 10) || 0 }));
+        data.req_default_limit = d.limit; limN.value = d.limit; limFold.setSub("Standard: " + limText(d.limit));
+        limMsg.textContent = "Sparat – standard är nu " + limText(d.limit) + ".";
+        renderList(d.users);
+      } catch (er) { limMsg.className = "msg error"; limMsg.textContent = er.message; }
+      limBtn.disabled = false;
+    });
+    root.appendChild(lim);
 
     // Importera Plex-konton
     var imp = el("div", "adm-card adm-import");
@@ -2500,6 +2545,7 @@
             var secPk = sectionPicker(data.sections, u.sections);
             var reqPk = requestPicker(u.requests);
             box.appendChild(secPk.node); box.appendChild(reqPk.node);
+            var lmPk = limitPicker(u); box.appendChild(lmPk.node);
             var trPk = torrentPicker(u); box.appendChild(trPk.node);
             var adminNote = el("p", "small adm-note", "Administratörer ser alla bibliotek och kan önska utan gräns. Valen nedan sparas och gäller om kontot inte längre är administratör.");
             box.insertBefore(adminNote, secPk.node);
@@ -2522,7 +2568,7 @@
                 if (adminChk.checked && !u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
                 body.is_admin = adminChk.checked;
               }
-              body.sections = secPk.value(); body.requests = reqPk.value(); body.torrent = trPk.value();
+              body.sections = secPk.value(); body.requests = reqPk.value(); body.torrent = trPk.value(); body.req_limit = lmPk.value();
               save.disabled = true; emsg.className = "msg"; emsg.textContent = "Sparar …";
               try {
                 var d = await api("/api/local/admin/users/" + u.id, json("PATCH", body));
@@ -2582,10 +2628,11 @@
         box.appendChild(plexInfo);
         var siteBox = el("div");
         var secPk = sectionPicker(data.sections, u.site_perms ? u.sections : (u.plex_sections && u.plex_sections.length ? u.plex_sections : null));
-        var reqPk = requestPicker(u.site_perms ? u.requests : { movies: true, tv: true, per_week: (u.requests || {}).per_week || 3 }, true);
+        var reqPk = requestPicker(u.site_perms ? u.requests : { movies: true, tv: true }, true);
         siteBox.appendChild(secPk.node); siteBox.appendChild(reqPk.node);
         siteBox.appendChild(el("p", "small adm-note", "Bibliotek som inte delats i Plex spelas med serverns behörighet, och tittarhistoriken för dem sparas här på sidan i stället för i personens Plex."));
         box.appendChild(siteBox);
+        var lmPk = limitPicker(u); box.appendChild(lmPk.node);
         var trPk = torrentPicker(u); box.appendChild(trPk.node);
         var adminNote = el("p", "small adm-note", "Administratörer ser alla bibliotek och kan önska utan gräns.");
         box.appendChild(adminNote);
@@ -2603,7 +2650,7 @@
         foot.appendChild(emsg); foot.appendChild(btnRow); box.appendChild(foot);
         cancel.addEventListener("click", function () { box.remove(); editBtn.textContent = "Redigera"; });
         save.addEventListener("click", async function () {
-          var body = { site_perms: rSite.checked, torrent: trPk.value() };
+          var body = { site_perms: rSite.checked, torrent: trPk.value(), req_limit: lmPk.value() };
           if (!adminChk.disabled) {
             if (adminChk.checked && !u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
             body.is_admin = adminChk.checked;
