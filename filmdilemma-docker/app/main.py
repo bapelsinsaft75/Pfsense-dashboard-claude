@@ -666,7 +666,8 @@ async def swipe_root(request):
     if e:
         return e
     if request.method == "GET":
-        return ok({"sessions": swipe.my_sessions(u["id"]), "has_plex": bool(_plex_lids(u))})
+        return ok({"sessions": swipe.my_sessions(u["id"]), "has_plex": bool(_plex_lids(u)),
+                   "people": swipe.people(u["id"])})
     if rate_limited(request, "swipe-new", 20, 3600):
         return err("Du har skapat många sessioner. Vänta en stund.", 429)
     b = await body_json(request)
@@ -675,9 +676,12 @@ async def swipe_root(request):
         if b.get("skip_seen") else []
     try:
         code = swipe.create(u["id"], _plex_lids(u) if b.get("source") == "plex" else set(), b.get("source"),
-                            b.get("media"), b.get("genres"), exclude)
+                            b.get("media"), b.get("genres"), exclude,
+                            night=b.get("night") if isinstance(b.get("night"), dict) else None)
     except ValueError as ex:
         return err(str(ex), 400)
+    if b.get("night"):
+        asyncio.get_running_loop().create_task(_safe(swipe.push_invite(code, u["username"])))
     return ok({"code": code})
 
 
@@ -715,6 +719,51 @@ async def swipe_vote(request):
         return err("Kunde inte spara.", 400)
     st = swipe.state(request.path_params["code"], u["id"], lambda deck: [])
     return ok({k: st[k] for k in ("matches", "almost", "members", "yes_count")})
+
+
+@route("/api/local/swipe/{code}/rsvp", methods=("POST",))
+async def swipe_rsvp(request):
+    """Svar på en inbjudan till en inbokad kväll: yes / maybe / no."""
+    u, e = require_user(request)
+    if e:
+        return e
+    b = await body_json(request)
+    if not swipe.set_rsvp(request.path_params["code"], u["id"], str(b.get("rsvp") or "")):
+        return err("Kunde inte spara svaret.", 400)
+    return ok(swipe.state(request.path_params["code"], u["id"], lambda deck: []))
+
+
+@route("/api/local/swipe/{code}/decide", methods=("POST",))
+async def swipe_decide(request):
+    """Den som bokat stänger röstningen i förtid – vinnaren utses direkt."""
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        s = swipe.decide(request.path_params["code"], u["id"])
+    except PermissionError as ex:
+        return err(str(ex), 403)
+    if not s:
+        return err("Röstningen är redan stängd.", 400)
+    await _safe(swipe.push_decided(s))
+    return ok(swipe.state(s["code"], u["id"], _swipe_cards))
+
+
+@route("/api/local/swipe/{code}/cancel", methods=("POST",))
+async def swipe_cancel(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        s = swipe.cancel(request.path_params["code"], u["id"])
+    except PermissionError as ex:
+        return err(str(ex), 403)
+    if not s:
+        return err("Kvällen finns inte.", 404)
+    webpush.notify_users_bg(swipe.audience(s["code"], exclude=[u["id"]]), f"❌ {s['title']} är inställd",
+                            f"{u['username']} har ställt in kvällen {swipe.when_text(s['starts_at'])}.", "/swipe",
+                            f"night-{s['code']}")
+    return ok({"cancelled": True})
 
 
 # ------------------------------------------------------------------ kalender
@@ -845,7 +894,9 @@ async def calendar_get(request):
         it["linkable"] = it["id"] in have
         it["watchlist"] = it["id"] in st.watchlist
     can_auto = accounts.can_request(u, "movie") and (not accounts.is_local(u) or arr.configured("radarr"))
-    return ok({**mine, "upcoming": {"movies": up.get("movies", []), "tv": up.get("tv", [])}, "can_auto": bool(can_auto)})
+    nights = swipe.nights_for_user(u["id"], int(time.time()) - 7 * 86400)
+    return ok({**mine, "nights": nights, "upcoming": {"movies": up.get("movies", []), "tv": up.get("tv", [])},
+               "can_auto": bool(can_auto)})
 
 
 @route("/api/local/kalender/auto", methods=("PUT",))
@@ -4786,6 +4837,7 @@ async def lifespan(app):
     tasks.append(asyncio.create_task(_safe(curated.loop())))
     calendar_view.REQUEST_FN = do_request
     tasks.append(asyncio.create_task(_safe(calendar_view.loop())))
+    tasks.append(asyncio.create_task(_safe(swipe.loop())))
     newsletter.KEYS_FN = _visible_section_keys
     tasks.append(asyncio.create_task(_safe(newsletter.loop())))
     if plex.configured():
