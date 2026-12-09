@@ -934,3 +934,7 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .tr-frow{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
 .fd-local-root .tr-flab{display:flex;flex-direction:column;gap:4px;font-size:13px}
 .fd-local-root .tr-fsel{height:36px;min-width:110px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:#1b1b20;color:inherit;font:inherit}
+.fd-local-root .rq-sync{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:10px}
+.fd-local-root .rq-actions .rq-sync{margin-top:0}
+.fd-local-root .rq-sync-msg{color:var(--text-3,#999)}
+.fd-local-root .rq-sync-msg.error{color:#ff8a7a}

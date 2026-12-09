@@ -4808,6 +4808,52 @@ def local_plex_sync_status(request):
                "can_sync_library": bool(u["is_admin"])})
 
 
+@route("/api/local/plex/sync-movie", methods=("POST",))
+async def local_plex_sync_movie(request):
+    """Admin: knappen Synka nu på en film som är nedladdad men inte syns i Plex än. Plex söker igenom
+    filmbiblioteken och sidan hämtar in det senast tillagda. Hittas filmen inte direkt bevakas den en timme."""
+    u, e = require_user(request)
+    if e:
+        return e
+    if not u["is_admin"]:
+        return err("Bara administratörer kan synka biblioteket.", 403)
+    if rate_limited(request, "sync-movie", 10, 300):
+        return err("Vänta en stund innan du synkar igen.", 429)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    try:
+        mid = int(body.get("movie_id") or 0) or None
+    except (TypeError, ValueError):
+        mid = None
+    if not plex.configured():
+        return err("Plex är inte inställt.", 400)
+
+    async def run():
+        await plex._scan_sections({"movie"})
+        await asyncio.sleep(8)                     # ge Plex en stund att läsa in nya filer
+        return await plex.sync_recent(limit=60, types={"movie"})
+    try:
+        added = await asyncio.wait_for(run(), timeout=90)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Synka filmer: %s", ex)
+        return err("Kunde inte synka med Plex just nu.", 502)
+    found = bool(mid and db.connect().execute("SELECT 1 FROM plex_library WHERE tmdb_id=?", (mid,)).fetchone())
+    if mid and not found:
+        plex.watch_for(mid, "movie")
+    requests_view.invalidate()
+    log.info("%s synkade filmbiblioteket (%d nya)", u["username"], added)
+    if found:
+        detail = "Klart – filmen finns nu i Plex."
+    elif mid:
+        detail = ("Plex söker igenom filmbiblioteket. Filmen hittades inte än – sidan fortsätter leta "
+                  "en stund och uppdaterar statusen när den dyker upp.")
+    else:
+        detail = f"Synkat – {added} nya titlar."
+    return ok({"found": found, "added": added, "detail": detail})
+
+
 @route("/api/local/plex/sync", methods=("POST",))
 async def local_plex_sync(request):
     u, e = require_user(request)

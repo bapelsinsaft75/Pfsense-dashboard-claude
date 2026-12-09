@@ -671,8 +671,6 @@
     document.title = "Önskemål | Filmkväll";
     var head = el("div", "req-head");
     head.appendChild(el("h1", null, "Önskemål"));
-    var reload = el("button", "btn small-btn", "Uppdatera"); reload.type = "button";
-    head.appendChild(reload);
     var lead = el("p", "lead", "Dina önskningar steg för steg: begärd, godkänd, hittad, laddas ner, klar och i Plex.");
     var scopeNav = el("nav", "libtabs"); scopeNav.hidden = true; scopeNav.setAttribute("aria-label", "Visa");
     var filterNav = el("nav", "libtabs rq-filter"); filterNav.setAttribute("aria-label", "Filtrera");
@@ -732,6 +730,10 @@
       if (it.deletable && !opts.noDelete) {
         var d = el("button", "btn small-btn rq-btn-del", "Ta bort"); d.type = "button";
         d.addEventListener("click", function (e) { e.stopPropagation(); remove(it, d); }); row.appendChild(d);
+      }
+      if (DATA && DATA.is_admin && !opts.noDelete && it.media_type !== "tv" && it.movie_id && it.steps
+          && it.steps[4].state === "done" && it.steps[5].state !== "done") {
+        row.appendChild(syncNowBtn(it.movie_id, function () { load(true).catch(function () {}); }));
       }
       var findBtn = null;
       if (DATA && DATA.is_admin && !opts.noDelete && it.steps && it.steps[5].state !== "done") {
@@ -1241,7 +1243,6 @@
       render();
       note.textContent = kept || data.note || "";
     }
-    reload.addEventListener("click", function () { load().catch(function () {}); });
     document.addEventListener("click", function (e) { if (tipEl && !e.target.closest(".rq-bars")) hideTip(); });
     await load();
     // Medan något pågår: uppdatera var 20:e sekund så länge sidan är öppen
@@ -1254,6 +1255,31 @@
     }, 20000);
   }
 
+
+  /* Admin: Synka nu – Plex söker igenom filmbiblioteken och sidan hämtar in det nya (film som väntar på Plex). */
+  function syncNowBtn(movieId, done) {
+    var wrap = el("div", "rq-sync");
+    var b = el("button", "btn small-btn rq-btn-sync", "⟳ Synka nu"); b.type = "button";
+    b.title = "Be Plex söka igenom filmbiblioteket och uppdatera statusen";
+    var msg = el("span", "small rq-sync-msg"); msg.setAttribute("role", "status");
+    b.addEventListener("click", async function (e) {
+      e.stopPropagation();
+      b.disabled = true; b.textContent = "Synkar …";
+      msg.className = "small rq-sync-msg"; msg.textContent = "Plex söker igenom filmbiblioteket – det tar några sekunder.";
+      try {
+        var r = await api("/api/local/plex/sync-movie", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                         body: JSON.stringify({ movie_id: movieId || null }) });
+        msg.textContent = r.detail;
+        b.textContent = "⟳ Synka nu"; b.disabled = false;
+        if (r.found && done) setTimeout(done, 1200);
+      } catch (er) {
+        msg.className = "small rq-sync-msg error"; msg.textContent = er.message;
+        b.textContent = "⟳ Synka nu"; b.disabled = false;
+      }
+    });
+    wrap.appendChild(b); wrap.appendChild(msg);
+    return wrap;
+  }
 
   /* Flikarna på Önskemål. Nedladdningar (från Nytt) syns för admin och konton med behörigheten torrent. */
   function canTorrent() {
@@ -1273,8 +1299,6 @@
     document.title = "Nedladdningar | Filmkväll";
     var head = el("div", "req-head");
     head.appendChild(el("h1", null, "Önskemål"));
-    var reload = el("button", "btn small-btn", "Uppdatera"); reload.type = "button";
-    head.appendChild(reload);
     var lead = el("p", "lead", "Det du har laddat ner från Nytt: skickad, laddas ner, packas upp och i Plex.");
     var nav = el("nav", "libtabs"); nav.setAttribute("aria-label", "Visa");
     var note = el("p", "msg"); note.setAttribute("role", "status");
@@ -1335,6 +1359,8 @@
       if (it.detail) li.appendChild(el("p", "small error tg-detail", it.detail));
       (it.messages || []).forEach(function (m) { li.appendChild(el("p", "small tg-detail", m)); });
       if (d && d.client) li.appendChild(el("p", "small tg-detail", d.client));
+      if (DATA.is_admin && it.kind === "movie" && it.steps[2].state === "done" && it.steps[3].state === "current")
+        li.appendChild(syncNowBtn(it.movie_id, function () { load(true); }));
       return li;
     }
     function render() {
@@ -1358,7 +1384,6 @@
       }
       render();
     }
-    reload.addEventListener("click", function () { load(); });
     await load();
     var timer = setInterval(function () {
       if (!document.body.contains(root)) { clearInterval(timer); return; }

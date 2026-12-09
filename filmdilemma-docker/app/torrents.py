@@ -624,6 +624,7 @@ async def grab_status(user_row):
             "url": f"/{'tv' if (m['media_type'] or 'movie') == 'tv' else 'movies'}/{m['id']}" if m else None,
             "poster_url": poster_url(m["poster_path"], "w185") if m and m["poster_path"] else None,
             "steps": list(S.values()), "status": status, "text": text, "download": dl,
+            "movie_id": m["id"] if m and r["kind"] == "movie" else None,
             "detail": (g["detail"] if g["status"] == "failed" else None) if (user_row["is_admin"] or own) else None,
             "messages": msgs if user_row["is_admin"] else [],
         })
