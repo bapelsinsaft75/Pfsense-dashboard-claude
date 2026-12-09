@@ -923,3 +923,14 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .tg-detail{margin:8px 0 0;color:var(--text-3,#999)}
 .fd-local-root .tg-detail.error{color:#ff8a7a}
 .fd-local-root .tr-status-link{display:block;margin-top:2px;color:var(--accent,#f5c518)}
+/* Nytt: filterknapp (tratt) och årtalsfilter */
+.fd-local-root .tr-fbtn{position:relative;width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);color:#cfcfd4;cursor:pointer;padding:0}
+.fd-local-root .tr-fbtn:hover,.fd-local-root .tr-fbtn[aria-expanded="true"]{background:rgba(255,255,255,.12);color:#fff}
+.fd-local-root .tr-fbtn:focus-visible{outline:2px solid var(--accent,#f5c518);outline-offset:2px}
+.fd-local-root .tr-fbtn.on{color:var(--accent,#f5c518);border-color:var(--accent,#f5c518)}
+.fd-local-root .tr-fbtn.on::after{content:"";position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--accent,#f5c518)}
+.fd-local-root .tr-fpanel{margin:0 0 12px;padding:12px 14px;border:1px solid var(--hairline,#2a2a2e);border-radius:12px;background:var(--card,#141417)}
+.fd-local-root .tr-fhead{font-size:13px;color:var(--text-3,#999);margin-bottom:8px}
+.fd-local-root .tr-frow{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.fd-local-root .tr-flab{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.fd-local-root .tr-fsel{height:36px;min-width:110px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:#1b1b20;color:inherit;font:inherit}

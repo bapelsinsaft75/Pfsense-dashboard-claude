@@ -4598,8 +4598,52 @@
       kinds.appendChild(b);
     });
     bar.appendChild(kinds);
+    // Filter (tratt): årtal då filmen eller serien släpptes. Sparas i webbläsaren.
+    var yf = { from: "", to: "" };
+    try { var sv = JSON.parse(localStorage.getItem("tr-years") || "{}"); yf.from = sv.from || ""; yf.to = sv.to || ""; } catch (e) {}
+    var fbtn = el("button", "tr-fbtn"); fbtn.type = "button"; fbtn.title = "Filter"; fbtn.setAttribute("aria-label", "Filter");
+    fbtn.setAttribute("aria-expanded", "false");
+    fbtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 5h16l-6.2 7.4V18l-3.6 1.8v-7.4z"/></svg>';
+    bar.appendChild(fbtn);
     var upd = el("button", "btn small-btn", "Uppdatera"); upd.type = "button"; bar.appendChild(upd);
     root.appendChild(bar);
+    var fpanel = el("div", "tr-fpanel"); fpanel.hidden = true;
+    var fFrom = el("select", "tr-fsel"), fTo = el("select", "tr-fsel");
+    fFrom.setAttribute("aria-label", "Från år"); fTo.setAttribute("aria-label", "Till år");
+    var fl1 = el("label", "tr-flab"); fl1.appendChild(el("span", null, "Från år")); fl1.appendChild(fFrom);
+    var fl2 = el("label", "tr-flab"); fl2.appendChild(el("span", null, "Till år")); fl2.appendChild(fTo);
+    var fclear = el("button", "btn small-btn", "Rensa"); fclear.type = "button";
+    var fhead = el("div", "tr-fhead", "Årtal (när filmen eller serien släpptes)");
+    var frow = el("div", "tr-frow"); [fl1, fl2, fclear].forEach(function (n) { frow.appendChild(n); });
+    fpanel.appendChild(fhead); fpanel.appendChild(frow);
+    root.appendChild(fpanel);
+    function fillYears() {
+      var now = new Date().getFullYear(), ys = {};
+      (DATA && DATA.items || []).forEach(function (it) { if (it.year) ys[it.year] = 1; });
+      var lo = Math.min.apply(null, [now - 30].concat(Object.keys(ys).map(Number)));
+      for (var y = now; y >= lo; y--) ys[y] = 1;
+      var list2 = Object.keys(ys).map(Number).sort(function (a, b) { return b - a; });
+      [[fFrom, yf.from], [fTo, yf.to]].forEach(function (p) {
+        p[0].innerHTML = "";
+        p[0].appendChild(el("option", null, "Alla")).value = "";
+        list2.forEach(function (y) { var o = el("option", null, String(y)); o.value = String(y); p[0].appendChild(o); });
+        p[0].value = p[1] ? String(p[1]) : "";
+      });
+    }
+    function yearsChanged() {
+      yf.from = fFrom.value; yf.to = fTo.value;
+      if (yf.from && yf.to && +yf.from > +yf.to) { var t = yf.from; yf.from = yf.to; yf.to = t; fFrom.value = yf.from; fTo.value = yf.to; }
+      try { localStorage.setItem("tr-years", JSON.stringify(yf)); } catch (e) {}
+      fbtn.classList.toggle("on", !!(yf.from || yf.to));
+      render();
+    }
+    fFrom.addEventListener("change", yearsChanged); fTo.addEventListener("change", yearsChanged);
+    fclear.addEventListener("click", function () { fFrom.value = ""; fTo.value = ""; yearsChanged(); });
+    fbtn.addEventListener("click", function () {
+      fpanel.hidden = !fpanel.hidden; fbtn.setAttribute("aria-expanded", fpanel.hidden ? "false" : "true");
+      if (!fpanel.hidden) fillYears();
+    });
+    fbtn.classList.toggle("on", !!(yf.from || yf.to));
     var note = el("div", "tr-note"); root.appendChild(note);
     var list = el("ul", "tr-list"); root.appendChild(list);
     var DATA = null;
@@ -4684,10 +4728,11 @@
       var words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       var shown = DATA.items.filter(function (it) {
         if (kind !== "all" && it.kind !== kind) return false;
+        if ((yf.from || yf.to) && (!it.year || (yf.from && it.year < +yf.from) || (yf.to && it.year > +yf.to))) return false;
         var hay = (it.name + " " + it.raw).toLowerCase();
         return words.every(function (w) { return hay.indexOf(w) >= 0; });
       });
-      if (!shown.length) list.appendChild(el("li", "tr-empty", DATA.items.length ? "Inget i flödet matchar." : "Flödet är tomt just nu."));
+      if (!shown.length) list.appendChild(el("li", "tr-empty", DATA.items.length ? "Inget i flödet matchar." + (yf.from || yf.to ? " Inlägg utan känt årtal visas inte när årtalsfiltret är på." : "") : "Flödet är tomt just nu."));
       shown.slice(0, 300).forEach(function (it) { list.appendChild(row(it)); });
     }
     async function load(force) {
