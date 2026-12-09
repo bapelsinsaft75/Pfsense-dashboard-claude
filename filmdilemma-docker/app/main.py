@@ -21,6 +21,7 @@ from starlette.requests import Request
 from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
                                  StreamingResponse)
 from starlette.middleware import Middleware
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
 from . import webpush
@@ -40,6 +41,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_SRC = os.environ.get("WEB_DIR", os.path.join(os.path.dirname(HERE), "web"))
 WEB = os.environ.get("WEB_RUNTIME_DIR", "/tmp/fd-web")
 LOCAL = os.path.join(HERE, "local")
+CZ = WEB.rstrip("/") + "-cz"     # förkomprimerade kopior (.br/.gz) av sidans filer
 
 ROUTES = []
 
@@ -208,6 +210,8 @@ def prepare_web():
     if os.path.isdir(WEB):
         shutil.rmtree(WEB)
     shutil.copytree(WEB_SRC, WEB)
+    _drop_unused_fonts()
+    _version_local()
     pub = config.PUBLIC_URL
     for root, _, files in os.walk(WEB):
         for f in files:
@@ -225,13 +229,14 @@ def prepare_web():
             if f == "index.html" and root == WEB:
                 # Inte inloggad? Gå direkt till "Logga in via Plex" innan något annat visas
                 n = n.replace("<head>", "<head>" + LOGIN_GATE, 1)
-                n = n.replace("</head>", '<link rel="stylesheet" href="/local/fd-local.css">'
-                                         '<link rel="stylesheet" href="/local/views.css">'
-                                         '<link rel="stylesheet" href="/local/tour.css">'
-                                         '<script defer src="/local/views.js"></script>'
-                                         '<script defer src="/local/player.js"></script>'
-                                         '<script defer src="/local/fd-local.js"></script>'
-                                         '<script defer src="/local/tour.js"></script></head>')
+                n = _FONT_FACE_UNUSED.sub("", n)
+                n = n.replace("</head>", local_url_html('<link rel="stylesheet" href="/local/fd-local.css">'
+                                                        '<link rel="stylesheet" href="/local/views.css">'
+                                                        '<link rel="stylesheet" href="/local/tour.css">'
+                                                        '<script defer src="/local/views.js"></script>'
+                                                        '<script defer src="/local/player.js"></script>'
+                                                        '<script defer src="/local/fd-local.js"></script>'
+                                                        '<script defer src="/local/tour.js"></script>') + '</head>')
             if n != s:
                 with open(p, "w", encoding="utf-8", errors="surrogateescape") as fh:
                     fh.write(n)
@@ -240,6 +245,139 @@ def prepare_web():
     for f in os.listdir(brand):
         shutil.copyfile(os.path.join(brand, f), os.path.join(WEB, f))
     _version_assets()
+    _start_precompress()
+
+
+# Typsnitt för georgisk och kyrillisk skrift: sidan är på svenska, så de behövs inte. Webbläsaren hämtar
+# dem visserligen bara när sådana tecken visas, men reglerna gör index.html större och filerna tar plats.
+_UNUSED_FONTS = ("fonts/ka", "fonts/literata-cyrillic-normal.woff2", "fonts/literata-cyrillic-italic.woff2",
+                 "fonts/literata-cyrillic-ext-normal.woff2", "fonts/literata-cyrillic-ext-italic.woff2")
+# Regler för typsnitten, och originalets lilla skript som förladdar de georgiska typsnitten på /ka-adresser
+_FONT_FACE_UNUSED = re.compile(r"@font-face\s*\{[^}]*/fonts/(?:ka/|literata-cyrillic)[^}]*\}"
+                               r"|<script>(?:(?!</script>).)*?/fonts/ka/(?:(?!</script>).)*</script>", re.S)
+
+
+def _drop_unused_fonts():
+    for rel in _UNUSED_FONTS:
+        p = os.path.join(WEB, rel)
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        elif os.path.isfile(p):
+            os.remove(p)
+
+
+# Version för filerna i app/local (innehållsbaserad, så att den bara byts när filerna faktiskt ändras).
+# Adresser med ?v=<version> får cachas i ett år; en ny version ger en ny adress.
+LOCAL_VERSION = None
+_LOCAL_REF = re.compile(r'((?:href|src)=")(/local/[\w./-]+\.(?:js|css))(")')
+
+
+def _version_local():
+    import hashlib
+    global LOCAL_VERSION
+    h = hashlib.sha1((config.APP_BUILD or "").encode())
+    for root, dirs, files in os.walk(LOCAL):
+        dirs.sort()
+        for f in sorted(files):
+            with open(os.path.join(root, f), "rb") as fh:
+                h.update(f.encode())
+                h.update(fh.read())
+    LOCAL_VERSION = h.hexdigest()[:10]
+
+
+def local_url_html(html):
+    """Lägger till ?v=<version> på /local/-filer i HTML, så att de kan cachas länge."""
+    if not LOCAL_VERSION:
+        _version_local()
+    return _LOCAL_REF.sub(lambda m: f"{m.group(1)}{m.group(2)}?v={LOCAL_VERSION}{m.group(3)}", html)
+
+
+# --- Komprimering -------------------------------------------------------------------------------------
+# Sidans filer komprimeras en gång vid start (brotli och gzip, högsta nivå) och skickas sedan färdiga.
+# Svar från API:t komprimeras i farten av GZipMiddleware längre ned.
+_CZ_EXT = (".js", ".css", ".html", ".json", ".svg", ".xml", ".txt", ".map", ".ico")
+try:
+    import brotli
+except ImportError:  # pragma: no cover - utan brotli används bara gzip
+    brotli = None
+
+
+def _cz_base(f):
+    """Var de förkomprimerade kopiorna av filen f ligger (utan .br/.gz), eller None."""
+    for base, tag in ((WEB, "web"), (LOCAL, "local")):
+        if _inside(f, base):
+            return os.path.join(CZ, tag, os.path.relpath(f, base))
+    return None
+
+
+def _precompress():
+    import gzip
+    t0 = time.time()
+    done = 0
+    for src in (WEB, LOCAL):
+        for root, _, files in os.walk(src):
+            for f in files:
+                if not f.endswith(_CZ_EXT):
+                    continue
+                p = os.path.join(root, f)
+                with open(p, "rb") as fh:
+                    raw = fh.read()
+                if len(raw) < 1024:
+                    continue
+                out = _cz_base(p)
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                variants = [(".gz", gzip.compress(raw, 9, mtime=0))]
+                if brotli:
+                    variants.append((".br", brotli.compress(raw, quality=11)))
+                for ext, data in variants:
+                    if len(data) < len(raw) * 0.9:
+                        tmp = out + ext + ".tmp"
+                        with open(tmp, "wb") as fh:
+                            fh.write(data)
+                        os.replace(tmp, out + ext)    # aldrig en halvskriven fil
+                done += 1
+    log.info("Förkomprimerade %d filer på %.1f s", done, time.time() - t0)
+
+
+def _start_precompress():
+    """Komprimerar i en egen tråd så att starten inte blir långsammare (GZip i farten används så länge)."""
+    import threading
+    if os.path.isdir(CZ):
+        shutil.rmtree(CZ)
+
+    def run():
+        try:
+            _precompress()
+        except Exception as ex:  # noqa: BLE001
+            log.warning("Förkomprimering misslyckades: %s", ex)
+    threading.Thread(target=run, name="forkomprimering", daemon=True).start()
+
+
+def _accepts(request):
+    enc = set()
+    for part in request.headers.get("accept-encoding", "").lower().split(","):
+        name, _, q = part.strip().partition(";")
+        if q.strip().replace(" ", "") in ("q=0", "q=0.0", "q=0.00", "q=0.000"):
+            continue
+        enc.add(name.strip())
+    return enc
+
+
+def send_file(request, f, headers=None, media_type=None):
+    """FileResponse som skickar en förkomprimerad kopia (.br/.gz) när webbläsaren klarar det."""
+    import mimetypes
+    headers = dict(headers or {})
+    if f.endswith(_CZ_EXT):
+        headers["Vary"] = "Accept-Encoding"
+        base = _cz_base(f)
+        if base:
+            accepted = _accepts(request)
+            for enc, ext in (("br", ".br"), ("gzip", ".gz")):
+                if enc in accepted and os.path.isfile(base + ext):
+                    headers["Content-Encoding"] = enc
+                    mt = media_type or mimetypes.guess_type(f)[0] or "text/plain"
+                    return FileResponse(base + ext, headers=headers, media_type=mt)
+    return FileResponse(f, headers=headers, media_type=media_type)
 
 
 def _version_assets():
@@ -299,10 +437,10 @@ async def spa(request: Request):
         # Versionerade filer (och typsnitt) får cachas länge; allt annat valideras om varje gång
         headers = {"Cache-Control": "public, max-age=31536000, immutable"} if versioned or "/fonts/" in path \
             else {"Cache-Control": "no-cache"}
-        return FileResponse(f, headers=headers)
+        return send_file(request, f, headers)
     if re.search(r"\.(js|css|png|jpg|svg|ico|woff2?|map|json)$", path):
         return Response(status_code=404)
-    return FileResponse(os.path.join(WEB, "index.html"), headers={"Cache-Control": "no-cache"})
+    return send_file(request, os.path.join(WEB, "index.html"), {"Cache-Control": "no-cache"})
 
 
 @route("/local/{name:path}")
@@ -310,7 +448,9 @@ async def local_static(request):
     name = request.path_params["name"]
     f = os.path.normpath(os.path.join(LOCAL, name))
     if _inside(f, LOCAL) and os.path.isfile(f):
-        return FileResponse(f, headers={"Cache-Control": "no-cache"})
+        # Med rätt ?v= får filen cachas länge; utan (eller med en gammal version) valideras den om varje gång
+        cache_long = LOCAL_VERSION and request.query_params.get("v") == LOCAL_VERSION
+        return send_file(request, f, {"Cache-Control": "public, max-age=31536000, immutable" if cache_long else "no-cache"})
     return Response(status_code=404)
 
 
@@ -931,7 +1071,7 @@ async def admin_invite_revoke(request):
 @route("/inbjudan/{token}")
 async def invite_page(request):
     with open(os.path.join(LOCAL, "invite.html"), encoding="utf-8") as fh:
-        return HTMLResponse(fh.read(), headers={"Cache-Control": "no-store", "Referrer-Policy": "strict-origin-when-cross-origin"})
+        return HTMLResponse(local_url_html(fh.read()), headers={"Cache-Control": "no-store", "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
 @route("/api/local/invite/{token}", methods=("GET", "POST"))
@@ -1497,8 +1637,8 @@ async def admin_alerts_dismiss(request):
 @route("/sw.js", methods=("GET",))
 async def service_worker(request):
     """Service worker för push-notiser (ligger i roten så att den gäller hela sidan; fångar inga sidanrop)."""
-    return FileResponse(os.path.join(LOCAL, "sw.js"), media_type="application/javascript",
-                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+    return send_file(request, os.path.join(LOCAL, "sw.js"), media_type="application/javascript",
+                     headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
 
 
 def _push_info(u):
@@ -4836,7 +4976,7 @@ def login_page():
     global _LOGIN_HTML
     if _LOGIN_HTML is None:
         with open(os.path.join(LOCAL, "plex-login.html"), encoding="utf-8") as fh:
-            _LOGIN_HTML = fh.read().replace("__PUBLIC_URL__", config.PUBLIC_URL)
+            _LOGIN_HTML = local_url_html(fh.read().replace("__PUBLIC_URL__", config.PUBLIC_URL))
     return HTMLResponse(_LOGIN_HTML, headers={"Cache-Control": "no-store"})
 
 
@@ -4999,7 +5139,9 @@ class SecurityMiddleware:
 
 
 ROUTES.append(Route("/{path:path}", spa, methods=["GET", "POST", "PUT", "PATCH", "DELETE"]))
-app = Starlette(routes=ROUTES, lifespan=lifespan, middleware=[Middleware(SecurityMiddleware)])
+# GZip i farten för allt som inte redan är komprimerat (API-svar m.m.); bilder, video och typsnitt hoppas över
+app = Starlette(routes=ROUTES, lifespan=lifespan,
+                middleware=[Middleware(GZipMiddleware, minimum_size=1000, compresslevel=6), Middleware(SecurityMiddleware)])
 
 
 def main():
