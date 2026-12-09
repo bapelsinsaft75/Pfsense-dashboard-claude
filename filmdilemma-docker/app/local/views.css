@@ -938,3 +938,12 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .rq-actions .rq-sync{margin-top:0}
 .fd-local-root .rq-sync-msg{color:var(--text-3,#999)}
 .fd-local-root .rq-sync-msg.error{color:#ff8a7a}
+/* Slumpa */
+.fd-local-root .sl-grid{display:flex;flex-direction:column;gap:12px;margin-top:16px}
+.fd-local-root .sl-card{display:flex;align-items:center;gap:16px;width:100%;padding:18px 18px;border-radius:14px;border:1px solid var(--hairline,#2a2a2e);background:var(--card,#141417);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.fd-local-root .sl-card:hover{border-color:var(--accent,#ffc800)}
+.fd-local-root .sl-card:disabled{opacity:.6;cursor:wait}
+.fd-local-root .sl-card.busy{opacity:1;border-color:var(--accent,#ffc800)}
+.fd-local-root .sl-ic{font-size:30px;line-height:1}
+.fd-local-root .sl-txt{display:flex;flex-direction:column;gap:2px}
+.fd-local-root .sl-txt strong{font-size:17px}

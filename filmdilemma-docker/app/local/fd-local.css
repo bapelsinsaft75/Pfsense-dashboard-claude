@@ -373,7 +373,6 @@ html.fd-rnd-busy, html.fd-rnd-busy * { cursor: progress !important; }
   .fd-mchips::-webkit-scrollbar{display:none}
   .fd-mchips a,.fd-mchips button{flex:none;white-space:nowrap;padding:7px 13px;border-radius:999px;border:1px solid #3a3a45;background:#1d1d23;color:#ececf1;font:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}
   .fd-mchips a.on{background:#f5c400;border-color:#f5c400;color:#111}
-  html[data-fd-mtheme="A"] main{padding-top:calc(4rem + 48px + env(safe-area-inset-top))!important}
   .fd-menu-close{display:flex;align-items:center;justify-content:center;position:absolute;top:8px;right:8px;z-index:2;width:34px;height:34px;border-radius:50%;border:1px solid #3a3a45;background:#22222a;color:#ececf1;font-size:15px;cursor:pointer}
 
   .fd-mquick{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.08)}
@@ -551,3 +550,19 @@ body.fd-searching #fd-top10{display:none}
 .fd-back:focus-visible{outline:2px solid #fff;outline-offset:3px}
 @media (max-width:768px){.fd-back{left:12px;gap:4px;height:36px;padding:0 13px 0 9px;font-size:14px}.fd-back svg{width:16px;height:16px}}
 @media print{.fd-back{display:none}}
+
+/* ---------- Mobil: + Önska i sidhuvudet, Plex och Slumpa i menyraden, startsidan ---------- */
+.fd-mwish{display:none}
+@media (max-width:767px){
+  html.fd-has-mwish header .flex.items-center.h-16 > :first-child{flex:0 1 auto}
+  .fd-mwish{display:flex;flex:1 1 auto;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:52px;color:#d7d7dc;text-decoration:none;-webkit-tap-highlight-color:transparent}
+  .fd-mwish-ic{position:relative;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:999px;border:1.5px solid currentColor}
+  .fd-mwish-ic svg{width:18px;height:18px}
+  .fd-mwish-txt{font-size:11px;font-weight:600;line-height:1}
+  .fd-mwish.on{color:var(--accent,#ffc800)}
+  .fd-mwish-badge{position:absolute;top:-5px;right:-9px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--accent,#ffc800);color:#111;font-size:10px;font-weight:800;line-height:17px;text-align:center}
+  .fd-mwish-badge[hidden]{display:none}
+  nav[aria-label="Primary"] .fd-nav-pill{padding:4px 12px}
+  [data-fd-home-phone-row]{display:flex!important;justify-content:center}
+  [data-fd-home-phone-row] > span:first-child,[data-fd-home-phone-row] > span:last-child{display:none!important}
+}

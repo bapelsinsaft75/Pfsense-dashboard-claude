@@ -746,6 +746,7 @@
     var menu = document.getElementById("fd-req-menu");
     var d = reqSummary;
     if (badge) { badge.textContent = d && d.pending_count ? String(d.pending_count) : ""; badge.hidden = !(d && d.pending_count); }
+    lastReqCount = d && d.pending_count ? d.pending_count : 0; paintWishBadge();
     if (!menu) return;
     menu.innerHTML = "";
     if (!d) { menu.appendChild(el("span", { class: "fd-plex-empty", text: "Laddar …" })); return; }
@@ -824,6 +825,7 @@
       document.documentElement.classList.remove("fd-rnd-busy");
     }
   }
+  window.fdRandomGo = function (kind) { return randomGo(kind); };   // Slumpa-sidan (/slumpa)
   // Originalets knappar Random movie och Random list ersätts av Randomizer
   setInterval(function () { if (token() && !document.hidden) loadRequests(true); }, 60000);
   function hideRandomButtons() {
@@ -1016,6 +1018,10 @@
   var STATS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>';
   var PLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>';
   var TV_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm4.3-4.7L12 4.6l3.7-3.3 1.3 1.5L14.6 5H9.4L7 2.8l1.3-1.5ZM8 21h8v1.5H8z"/></svg>';
+  var QMARK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.5-2.7 4.1"/><circle cx="12" cy="17.6" r=".6" fill="currentColor"/></svg>';
+  // Plex i menyraden: en öppen filmklappa
+  var CLAP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11h16v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 11 3.2 7.3a1.5 1.5 0 0 1 1.1-1.8l13-3a1.5 1.5 0 0 1 1.8 1.1L19.9 7z"/><path d="m8.2 4.6 2.6 4.1M13.4 3.4 16 7.5"/></svg>';
+  var PLUS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
   var MAIL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>';
   // Kontakt: antal nya svar (alla) och olästa meddelanden (admin)
   var msgCounts = { replies: 0, inbox: 0 };
@@ -1437,6 +1443,13 @@
     }, 0);
   }
 
+  var lastReqCount = 0;
+  function paintWishBadge() {
+    var b = document.getElementById("fd-mwish-badge");
+    if (!b) return;
+    b.textContent = lastReqCount ? String(lastReqCount) : ""; b.hidden = !lastReqCount;
+  }
+
   function chipActive(href) {
     var p = location.pathname;
     if (href === "/dilemma") return /^\/(ka\/)?(dilemma|tv-forslag)/.test(p);
@@ -1465,37 +1478,59 @@
       var home = nav.querySelector('a[href="/"]'), hs = home && home.querySelectorAll("span");
       if (hs && hs.length && hs[hs.length - 1].textContent === "Home") hs[hs.length - 1].textContent = "Hem";
       var mvs = movies && movies.querySelectorAll("span");
-      if (mvs && mvs.length && mvs[mvs.length - 1].textContent !== "Movies & TV") mvs[mvs.length - 1].textContent = "Movies & TV";
+      if (mvs && mvs.length && mvs[mvs.length - 1].textContent !== "Utbud") mvs[mvs.length - 1].textContent = "Utbud";
+      // Plex och Slumpa sist i raden (klonas från Upptäck så att stilen följer med)
+      // Plex mitt i raden (efter Upptäck), Slumpa sist
+      var lastTab = nav.querySelector('a[href="/lists"]') || shows;
+      [["fd-tab-plex", "/plex", "Plex", CLAP_ICON, "Plex"], ["fd-tab-slumpa", "/slumpa", "Slumpa", QMARK_ICON, "Slumpa"]].forEach(function (d) {
+        var t = document.getElementById(d[0]);
+        if (!t && shows && lastTab) {
+          t = shows.cloneNode(true);
+          t.id = d[0]; t.setAttribute("href", d[1]); 
+          t.classList.remove("fd-nav-tab--on", "text-accent"); t.classList.add("text-text-2"); t.removeAttribute("aria-current");
+          var pill = t.querySelector(".fd-nav-pill");
+          if (pill) { pill.innerHTML = d[3]; pill.firstChild.setAttribute("class", "h-[22px] w-[22px]"); }
+          var sp = t.querySelectorAll("span"); if (sp.length) sp[sp.length - 1].textContent = d[2];
+          t.addEventListener("click", function (e) { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); inAppGo(d[1]); }, true);
+          var after = d[0] === "fd-tab-plex" ? shows : lastTab;
+          after.insertAdjacentElement("afterend", t);
+        }
+      });
       var mlists = nav.querySelector('a[href="/lists"]');
       var mls = mlists && mlists.querySelectorAll("span");
       if (mls && mls.length && mls[mls.length - 1].textContent === "Lists") mls[mls.length - 1].textContent = "Listor";
-      var fy = /^\/(for-dig|discover)/.test(location.pathname);
-      if (shows) {
-        [[shows, fy], [movies, fy ? false : null]].forEach(function (d) {
-          var a = d[0], on = d[1];
-          if (!a || on === null) return;
-          a.classList.toggle("fd-nav-tab--on", on); a.classList.toggle("text-accent", on); a.classList.toggle("text-text-2", !on);
-          if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-        });
+      // Markering: våra val (Upptäck, Plex, Slumpa) – när ett av dem är aktivt släcks appens egna
+      var p = location.pathname;
+      var ours = [["fd-tab-foryou", /^\/(for-dig|discover)/], ["fd-tab-plex", /^\/(plex|senaste)(\/|$)/], ["fd-tab-slumpa", /^\/slumpa\/?$/]];
+      var anyOurs = ours.some(function (d) { return d[1].test(p); });
+      function mark(a, on) {
+        if (!a || a.classList.contains("fd-nav-tab--on") === on) return;
+        a.classList.toggle("fd-nav-tab--on", on); a.classList.toggle("text-accent", on); a.classList.toggle("text-text-2", !on);
+        if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
       }
+      ours.forEach(function (d) { mark(document.getElementById(d[0]), d[1].test(p)); });
+      if (anyOurs) nav.querySelectorAll("a.fd-nav-tab:not([id])").forEach(function (a) { mark(a, false); });
     }
-    // Tema A: snabbvalsrad under sidhuvudet (bara mobil, styrs med CSS)
-    var header = document.querySelector("header.logo-container") || document.querySelector("header");
-    var row = document.getElementById("fd-mchips");
-    if (mobileTheme() === "A" && header && token()) {
-      if (!row) {
-        row = el("div", { id: "fd-mchips", class: "fd-mchips", role: "navigation", "aria-label": "Snabbval" });
-        quickItems().forEach(function (q) {
-          row.appendChild(el("a", { href: q[0], "data-href": q[0], text: q[1], onclick: function (e) {
-            if (e.metaKey || e.ctrlKey) return; e.preventDefault(); e.stopPropagation();
-            if (q[0] === "/dilemma") location.href = "/dilemma"; else inAppGo(q[0]); } }));
-        });
-        row.appendChild(el("button", { type: "button", "aria-haspopup": "menu", text: "Randomizer ▾", onclick: function (e) {
-          e.stopPropagation(); randomPopup(e.currentTarget); } }));
-        header.appendChild(row);
+    // Raden med snabbval under sidhuvudet används inte längre (Plex och Slumpa ligger i menyraden)
+    var oldRow = document.getElementById("fd-mchips");
+    if (oldRow) oldRow.remove();
+    // Mobil: "+ Önska" i sidhuvudet, mellan loggan och sökikonen -> Önskemål
+    var hrow = document.querySelector("header .flex.items-center.h-16");
+    var wish = document.getElementById("fd-mwish");
+    if (hrow && token() && canRequest()) {
+      if (!wish) {
+        wish = el("a", { id: "fd-mwish", class: "fd-mwish", href: "/requests", "aria-label": "Önska – dina önskemål", onclick: function (e) {
+          if (e.metaKey || e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); inAppGo("/requests"); } });
+        var ic = el("span", { class: "fd-mwish-ic" }); ic.innerHTML = PLUS_ICON;
+        ic.appendChild(el("span", { id: "fd-mwish-badge", class: "fd-mwish-badge", hidden: "" }));
+        wish.appendChild(ic);
+        wish.appendChild(el("span", { class: "fd-mwish-txt", text: "Önska" }));
+        if (hrow.firstElementChild) hrow.firstElementChild.insertAdjacentElement("afterend", wish); else hrow.appendChild(wish);
+        document.documentElement.classList.add("fd-has-mwish");
+        paintWishBadge();
       }
-      row.querySelectorAll("a").forEach(function (a) { a.classList.toggle("on", chipActive(a.getAttribute("data-href"))); });
-    } else if (row) row.remove();
+      wish.classList.toggle("on", /^\/requests(\/|$)/.test(location.pathname));
+    } else if (wish) { wish.remove(); document.documentElement.classList.remove("fd-has-mwish"); }
   }
 
   function closeUserMenu() {

@@ -2746,7 +2746,7 @@
     var playBox = el("div", "on-playing"); pI.appendChild(playBox);
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
-      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Nytt"],
+      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Nytt"], [/^\/slumpa\/?$/, "Slumpa"],
       [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
@@ -4608,6 +4608,31 @@
   }
 
 
+  /* ---------- Slumpa: film, serie eller lista (som Randomizer) ---------- */
+  function slumpaView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Slumpa | Filmkväll";
+    root.appendChild(el("h1", null, "Slumpa"));
+    root.appendChild(el("p", "lead", "Låt slumpen välja åt dig."));
+    var grid = el("div", "sl-grid");
+    [["movie", "🎬", "Slumpa film", "En slumpad film"], ["tv", "📺", "Slumpa serie", "En slumpad tv-serie"],
+     ["list", "📋", "Slumpa lista", "En slumpad filmlista"]].forEach(function (k) {
+      var b = el("button", "sl-card"); b.type = "button";
+      b.appendChild(el("span", "sl-ic", k[1]));
+      var t = el("span", "sl-txt"); t.appendChild(el("strong", null, k[2])); t.appendChild(el("span", "small", k[3])); b.appendChild(t);
+      b.addEventListener("click", function () {
+        if (!window.fdRandomGo) return;
+        grid.querySelectorAll(".sl-card").forEach(function (x) { x.disabled = true; });
+        b.classList.add("busy");
+        Promise.resolve(window.fdRandomGo(k[0])).finally(function () {
+          grid.querySelectorAll(".sl-card").forEach(function (x) { x.disabled = false; }); b.classList.remove("busy");
+        });
+      });
+      grid.appendChild(b);
+    });
+    root.appendChild(grid);
+  }
+
   /* ---------- Nytt (torrentflödet, behörigheten torrent) ---------- */
   async function torrentView(root) {
     document.title = "Nytt | Filmkväll";
@@ -4788,7 +4813,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
@@ -4856,6 +4881,7 @@
         else if (p === "/kalender") job = calendarView(root);
     else if (p === "/nytt-i-plex") job = newsView(root);
     else if (p === "/nytt") job = torrentView(root);
+    else if (p === "/slumpa") job = slumpaView(root);
     else if (p === "/swipe") job = swipeView(root, null);
     else if ((m = /^\/swipe\/([A-Za-z0-9]{4,8})$/.exec(p))) job = swipeView(root, m[1].toUpperCase());
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);
