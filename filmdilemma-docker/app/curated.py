@@ -317,7 +317,8 @@ async def build(keys=None):
 
 
 def build_bg(keys=None):
-    asyncio.get_running_loop().create_task(build(keys))
+    from . import bg
+    bg.spawn(build(keys))
 
 
 async def loop():

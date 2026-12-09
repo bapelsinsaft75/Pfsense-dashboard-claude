@@ -5,6 +5,7 @@ Data kommer från TMDB (se tmdb_import.py) och Plex (se plex.py).
 """
 import asyncio
 import contextlib
+import inspect
 import json
 import logging
 import os
@@ -23,6 +24,8 @@ from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, Plain
 from starlette.middleware import Middleware
 from starlette.routing import Route
 
+from . import bg
+from .bg import body_sync
 from . import webpush
 from . import notices
 from . import blocklist
@@ -45,8 +48,11 @@ ROUTES = []
 
 
 def route(path, methods=("GET",)):
+    """Registrerar en endpoint. Vanliga (synkrona) funktioner körs i en arbetstråd så att deras
+    databasanrop inte stoppar event loopen (t.ex. medan Plex-synken eller en import håller skrivlåset)."""
     def deco(fn):
-        ROUTES.append(Route(path, fn, methods=list(methods)))
+        handler = fn if inspect.iscoroutinefunction(fn) else bg.threaded(fn)
+        ROUTES.append(Route(path, handler, methods=list(methods)))
         return fn
     return deco
 
@@ -325,19 +331,19 @@ async def requests_page_old(request):
 
 
 @route("/__fd/pass")
-async def fd_pass(request):
+def fd_pass(request):
     return ok({"pass": "local", "ttl": 3600})
 
 
 @route("/api/v1/pass-trade", methods=("POST",))
-async def pass_trade(request):
+def pass_trade(request):
     return ok({"pass": "local", "ttl": 3600})
 
 
 # ------------------------------------------------------------------ auth (bara Plex)
 
 @route("/api/v1/auth/me", methods=("GET",))
-async def auth_me(request):
+def auth_me(request):
     u = current_user(request)
     if not u:
         return err("Not authenticated", 401)
@@ -345,7 +351,7 @@ async def auth_me(request):
 
 
 @route("/api/v1/auth/me", methods=("PUT", "PATCH"))
-async def auth_me_update(request):
+def auth_me_update(request):
     u, e = require_user(request)
     return e or ok(auth.user_json(u))
 
@@ -373,8 +379,8 @@ async def auth_refresh(request):
 
 
 @route("/api/v1/auth/logout", methods=("POST",))
-async def auth_logout(request):
-    b = await body_json(request)
+def auth_logout(request):
+    b = body_sync(request)
     auth.revoke(b.get("refresh_token", ""))
     uid_c, sid_c = auth.verify_session(request.cookies.get(auth.SESSION_COOKIE))
     if uid_c and sid_c:
@@ -561,7 +567,7 @@ def _require_admin(request):
 
 
 @route("/api/local/admin/update", methods=("GET",))
-async def admin_update_status(request):
+def admin_update_status(request):
     """Uppdatera Filmkväll: status (bara Plex-ägaren ser knappen)."""
     u, e = _require_admin(request)
     if e:
@@ -592,7 +598,7 @@ async def admin_update_start(request):
 
 
 @route("/api/local/admin/update/confirm", methods=("POST",))
-async def admin_update_confirm(request):
+def admin_update_confirm(request):
     """Steg 2: rätt kod startar uppdateringen."""
     u, e = _require_admin(request)
     if e:
@@ -601,7 +607,7 @@ async def admin_update_confirm(request):
         return err("Bara Plex-serverns ägare kan uppdatera Filmkväll.", 403)
     if rate_limited(request, "selfupdate-confirm", 15, 900):
         return err("För många försök. Vänta en stund.", 429)
-    b = await body_json(request)
+    b = body_sync(request)
     b = b if isinstance(b, dict) else {}
     why = selfupdate.verify(u, b.get("challenge"), b.get("code"))
     if why:
@@ -661,7 +667,7 @@ def _swipe_cards(deck):
 
 
 @route("/api/local/swipe", methods=("GET", "POST"))
-async def swipe_root(request):
+def swipe_root(request):
     u, e = require_user(request)
     if e:
         return e
@@ -669,7 +675,7 @@ async def swipe_root(request):
         return ok({"sessions": swipe.my_sessions(u["id"]), "has_plex": bool(_plex_lids(u))})
     if rate_limited(request, "swipe-new", 20, 3600):
         return err("Du har skapat många sessioner. Vänta en stund.", 429)
-    b = await body_json(request)
+    b = body_sync(request)
     conn = db.connect()
     exclude = [r[0] for r in conn.execute("SELECT movie_id FROM watched WHERE user_id=?", (u["id"],))] \
         if b.get("skip_seen") else []
@@ -682,7 +688,7 @@ async def swipe_root(request):
 
 
 @route("/api/local/swipe/{code}", methods=("GET",))
-async def swipe_get(request):
+def swipe_get(request):
     u, e = require_user(request)
     if e:
         return e
@@ -693,7 +699,7 @@ async def swipe_get(request):
 
 
 @route("/api/local/swipe/{code}/join", methods=("POST",))
-async def swipe_join(request):
+def swipe_join(request):
     u, e = require_user(request)
     if e:
         return e
@@ -706,11 +712,11 @@ async def swipe_join(request):
 
 
 @route("/api/local/swipe/{code}/vote", methods=("POST",))
-async def swipe_vote(request):
+def swipe_vote(request):
     u, e = require_user(request)
     if e:
         return e
-    b = await body_json(request)
+    b = body_sync(request)
     if not swipe.vote(request.path_params["code"], u["id"], int(b.get("movie_id") or 0), bool(b.get("yes"))):
         return err("Kunde inte spara.", 400)
     st = swipe.state(request.path_params["code"], u["id"], lambda deck: [])
@@ -732,12 +738,12 @@ async def local_news(request):
 
 
 @route("/api/local/nytt/settings", methods=("PUT",))
-async def local_news_settings(request):
+def local_news_settings(request):
     """{email, push, prompted} – prompted sätts när bannern klickats bort (visas aldrig igen)."""
     u, e = require_user(request)
     if e:
         return e
-    b = await body_json(request)
+    b = body_sync(request)
     email = b.get("email")
     if email and not u["email"]:
         return err("Ditt konto har ingen e-postadress.", 400)
@@ -766,13 +772,13 @@ async def local_news_send(request):
 
 
 @route("/api/local/admin/nytt/template", methods=("GET", "PUT", "DELETE"))
-async def admin_news_template(request):
+def admin_news_template(request):
     """Mallen för veckobrevet: GET (mall, standard, variabler), PUT {mall} sparar, DELETE återställer."""
     u, e = _alerts_admin(request)
     if e:
         return e
     if request.method == "PUT":
-        newsletter.save_template(await body_json(request))
+        newsletter.save_template(body_sync(request))
     elif request.method == "DELETE":
         db.set_meta("news_template", "")
     return ok({"template": newsletter.template(), "default": newsletter.DEFAULT_TEMPLATE,
@@ -849,11 +855,11 @@ async def calendar_get(request):
 
 
 @route("/api/local/kalender/auto", methods=("PUT",))
-async def calendar_auto(request):
+def calendar_auto(request):
     u, e = require_user(request)
     if e:
         return e
-    b = await body_json(request)
+    b = body_sync(request)
     mid = int(b.get("movie_id") or 0)
     if not mid or mid > db.TV_OFFSET or not _movie_row(mid):
         return err("Bara filmer kan önskas automatiskt.", 400)
@@ -864,12 +870,12 @@ async def calendar_auto(request):
 
 
 @route("/api/local/kalender/watchlist", methods=("PUT",))
-async def calendar_watch(request):
+def calendar_watch(request):
     """Bevaka en kommande titel direkt från kalendern."""
     u, e = require_user(request)
     if e:
         return e
-    b = await body_json(request)
+    b = body_sync(request)
     mid = int(b.get("movie_id") or 0)
     if not _movie_row(mid):
         return err("Titeln finns inte (än) – försök igen om en stund.", 404)
@@ -919,7 +925,7 @@ async def admin_invites(request):
 
 
 @route("/api/local/admin/invites/{iid:int}", methods=("DELETE",))
-async def admin_invite_revoke(request):
+def admin_invite_revoke(request):
     u, e = _require_admin(request)
     if e:
         return e
@@ -929,7 +935,7 @@ async def admin_invite_revoke(request):
 
 
 @route("/inbjudan/{token}")
-async def invite_page(request):
+def invite_page(request):
     with open(os.path.join(LOCAL, "invite.html"), encoding="utf-8") as fh:
         return HTMLResponse(fh.read(), headers={"Cache-Control": "no-store", "Referrer-Policy": "strict-origin-when-cross-origin"})
 
@@ -1004,7 +1010,7 @@ def _missing(*names):
 
 
 @route("/api/local/admin/connections", methods=("GET",))
-async def admin_connections(request):
+def admin_connections(request):
     """Vilka tjänster som är inställda (utan nycklar och lösenord)."""
     u, e = _require_admin(request)
     if e:
@@ -1049,7 +1055,7 @@ async def admin_connections(request):
 
 
 @route("/api/local/admin/connections/{service}/name", methods=("PUT",))
-async def admin_connection_name(request):
+def admin_connection_name(request):
     """Byt visningsnamn på en anslutning (tomt = standardnamnet)."""
     u, e = _require_admin(request)
     if e:
@@ -1057,7 +1063,7 @@ async def admin_connection_name(request):
     service = request.path_params["service"]
     if service not in ("plex", "plex2", "seerr", "radarr", "sonarr", "tvdb", "imdb", "pfsense", "smtp") and not any(q["id"] == service for q in config.QBITTORRENTS):
         return err("Okänd anslutning.", 404)
-    name = " ".join(str((await body_json(request)).get("name") or "").split())[:40]
+    name = " ".join(str((body_sync(request)).get("name") or "").split())[:40]
     db.set_meta(f"{service}_name", name)
     requests_view.invalidate()
     for st in requests_view._qbit.values():     # nytt qBittorrent-namn syns direkt på Requests
@@ -1143,12 +1149,12 @@ def _session_json(row, current):
 
 
 @route("/api/local/account/tour", methods=("POST",))
-async def local_account_tour(request):
+def local_account_tour(request):
     """Välkomstguiden: markera som sedd (eller osedd, så att den visas igen)."""
     u, e = require_user(request)
     if e:
         return e
-    seen = bool((await body_json(request)).get("seen", True))
+    seen = bool((body_sync(request)).get("seen", True))
     conn = db.connect()
     conn.execute("UPDATE users SET tour_seen=? WHERE id=?", (1 if seen else 0, u["id"]))
     conn.commit()
@@ -1156,7 +1162,7 @@ async def local_account_tour(request):
 
 
 @route("/api/local/account", methods=("GET",))
-async def account_get(request):
+def account_get(request):
     """Mitt konto: inloggade enheter och senaste inloggningar."""
     u, e = require_user(request)
     if e:
@@ -1174,14 +1180,14 @@ async def account_get(request):
 
 
 @route("/api/local/account/mfa", methods=("PUT",))
-async def account_mfa(request):
+def account_mfa(request):
     """Slå på/av kod via e-post vid inloggning (e-postkonton, när administratören låter var och en välja)."""
     u, e = require_user(request)
     if e:
         return e
     if not accounts.is_local(u):
         return err("Plex-konton ställer in tvåstegsverifiering hos Plex.", 400)
-    b = await body_json(request)
+    b = body_sync(request)
     on = bool(b.get("on"))
     m = mfa.mode()
     if m != "optional":
@@ -1196,13 +1202,13 @@ async def account_mfa(request):
 
 
 @route("/api/local/admin/mfa", methods=("GET", "PUT"))
-async def admin_mfa(request):
+def admin_mfa(request):
     """Läge för inloggningskod för e-postkonton: off / optional / required."""
     u, e = _require_admin(request)
     if e:
         return e
     if request.method == "PUT":
-        b = await body_json(request)
+        b = body_sync(request)
         try:
             mfa.set_mode(str(b.get("mode") or ""))
         except ValueError:
@@ -1230,7 +1236,7 @@ async def account_password(request):
 
 
 @route("/api/local/account/sessions/{sid}", methods=("DELETE",))
-async def account_session_delete(request):
+def account_session_delete(request):
     u, e = require_user(request)
     if e:
         return e
@@ -1243,7 +1249,7 @@ async def account_session_delete(request):
 
 
 @route("/api/local/admin/logins", methods=("GET",))
-async def admin_logins(request):
+def admin_logins(request):
     u, e = _require_admin(request)
     if e:
         return e
@@ -1280,14 +1286,14 @@ async def admin_blocks_sync(request):
 
 
 @route("/api/local/admin/blocks", methods=("GET", "POST"))
-async def admin_blocks(request):
+def admin_blocks(request):
     """Blockerade IP-adresser, nät och e-postadresser. POST {value, days (0 = för alltid), reason}."""
     u, e = _alerts_admin(request)
     if e:
         return e
     my_ip = _client_ip(request)
     if request.method == "POST":
-        b = await body_json(request)
+        b = body_sync(request)
         try:
             kind, val = blocklist.add(b.get("value"), b.get("reason"), b.get("days"), u, my_ip)
         except ValueError as ex:
@@ -1303,7 +1309,7 @@ async def admin_blocks(request):
 
 
 @route("/api/local/admin/blocks/{bid:int}", methods=("DELETE",))
-async def admin_block_delete(request):
+def admin_block_delete(request):
     u, e = _alerts_admin(request)
     if e:
         return e
@@ -1359,7 +1365,7 @@ def _online():
 
 
 @route("/api/local/admin/online", methods=("GET",))
-async def admin_online(request):
+def admin_online(request):
     u, e = _require_admin(request)
     if e:
         return e
@@ -1367,7 +1373,7 @@ async def admin_online(request):
 
 
 @route("/api/local/admin/sessions/{sid}", methods=("DELETE",))
-async def admin_session_delete(request):
+def admin_session_delete(request):
     u, e = _require_admin(request)
     if e:
         return e
@@ -1382,7 +1388,7 @@ async def admin_session_delete(request):
 
 
 @route("/api/local/admin/users/{uid:int}/news", methods=("POST",))
-async def admin_user_news(request):
+def admin_user_news(request):
     """Admin slår på/av veckobrevet med e-post för ett konto {email: bool}. Räknas som att personen svarat på bannern."""
     u, e = _require_admin(request)
     if e:
@@ -1391,7 +1397,7 @@ async def admin_user_news(request):
     row = db.connect().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
     if not row:
         return err("Kontot finns inte.", 404)
-    b = await body_json(request)
+    b = body_sync(request)
     on = bool(b.get("email"))
     if on and not row["email"]:
         return err("Kontot har ingen e-postadress.", 400)
@@ -1400,13 +1406,13 @@ async def admin_user_news(request):
 
 
 @route("/api/local/admin/users/{uid:int}/tour", methods=("POST",))
-async def admin_user_tour(request):
+def admin_user_tour(request):
     """Admin: visa välkomstguiden för en användare vid nästa inloggning (eller inte alls). Den finns kvar i profilmenyn."""
     u, e = _require_admin(request)
     if e:
         return e
     uid = request.path_params["uid"]
-    show = bool((await body_json(request)).get("show"))
+    show = bool((body_sync(request)).get("show"))
     conn = db.connect()
     if not conn.execute("SELECT 1 FROM users WHERE id=?", (uid,)).fetchone():
         return err("Användaren finns inte.", 404)
@@ -1416,7 +1422,7 @@ async def admin_user_tour(request):
 
 
 @route("/api/local/admin/users/{uid:int}/logout", methods=("POST",))
-async def admin_user_logout(request):
+def admin_user_logout(request):
     u, e = _require_admin(request)
     if e:
         return e
@@ -1427,13 +1433,13 @@ async def admin_user_logout(request):
 
 
 @route("/api/local/admin/users/{uid:int}/block", methods=("POST",))
-async def admin_user_block(request):
+def admin_user_block(request):
     """Blockera/avblockera ett konto (Plex eller e-post). Blockerad = utloggad överallt och kan inte logga in."""
     u, e = _require_admin(request)
     if e:
         return e
     uid = request.path_params["uid"]
-    b = await body_json(request)
+    b = body_sync(request)
     block = bool(b.get("blocked"))
     conn = db.connect()
     row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
@@ -1467,7 +1473,7 @@ def _alerts_admin(request):
 
 
 @route("/api/local/admin/alerts", methods=("GET",))
-async def admin_alerts(request):
+def admin_alerts(request):
     u, e = _alerts_admin(request)
     if e:
         return e
@@ -1477,12 +1483,12 @@ async def admin_alerts(request):
 
 
 @route("/api/local/admin/alerts/dismiss", methods=("POST",))
-async def admin_alerts_dismiss(request):
+def admin_alerts_dismiss(request):
     """Stäng en varning ({id}) eller alla ({all: true})."""
     u, e = _alerts_admin(request)
     if e:
         return e
-    b = await body_json(request)
+    b = body_sync(request)
     conn = db.connect()
     now = int(time.time())
     if b.get("all"):
@@ -1538,7 +1544,7 @@ async def _push_subscribe(request, u):
 
 
 @route("/api/local/admin/push", methods=("GET",))
-async def admin_push_info(request):
+def admin_push_info(request):
     """VAPID-nyckeln och vilka enheter som får push (för admin)."""
     u, e = _alerts_admin(request)
     if e:
@@ -1555,13 +1561,13 @@ async def admin_push_subscribe(request):
 
 
 @route("/api/local/push", methods=("GET", "PUT"))
-async def user_push_info(request):
+def user_push_info(request):
     """Alla användare: enheter med notiser och om man vill ha notis när önskningar finns i Plex (PUT {notify_ready})."""
     u, e = require_user(request)
     if e:
         return e
     if request.method == "PUT":
-        b = await body_json(request)
+        b = body_sync(request)
         conn = db.connect()
         conn.execute("UPDATE users SET notify_ready=? WHERE id=?", (1 if b.get("notify_ready") else 0, u["id"]))
         conn.commit()
@@ -1604,7 +1610,7 @@ async def admin_push_test(request):
 
 
 @route("/api/local/admin/users/{uid:int}/unlock", methods=("POST",))
-async def admin_user_unlock(request):
+def admin_user_unlock(request):
     u, e = _require_admin(request)
     if e:
         return e
@@ -1630,7 +1636,7 @@ _LOGIN_ART = {"at": 0, "items": []}
 
 
 @route("/api/local/login-art", methods=("GET",))
-async def local_login_art(request):
+def local_login_art(request):
     """Bakgrundsbilder till inloggningssidan: kända filmer från TMDB-katalogen (inte från Plex-biblioteket,
     så att sidan inte avslöjar vad som finns på servern för den som inte är inloggad)."""
     if time.time() - _LOGIN_ART["at"] > 3600 or not _LOGIN_ART["items"]:
@@ -1665,7 +1671,7 @@ async def local_session_get(request):
 
 
 @route("/api/local/session", methods=("POST",))
-async def local_session_post(request):
+def local_session_post(request):
     """Inloggad med token men saknar cookie (t.ex. efter uppdatering): sätt sessionscookien."""
     u = current_user(request)
     if not u:
@@ -1677,7 +1683,7 @@ async def local_session_post(request):
 
 @route("/api/v1/auth/login", methods=("POST",))
 @route("/api/v1/auth/register", methods=("POST",))
-async def auth_login_disabled(request):
+def auth_login_disabled(request):
     return err("Logga in med Plex på /plex-login", 400)
 
 
@@ -1811,17 +1817,17 @@ async def movies_search(request):
          (body.get("query") if isinstance(body, dict) else "") or "").strip()
     if len(q) >= 2:
         try:
-            await asyncio.wait_for(tmdb_import.search_and_import(q), timeout=8)
+            await asyncio.wait_for(asyncio.shield(bg.run_isolated(tmdb_import.search_and_import, q)), timeout=8)
         except Exception as ex:  # noqa: BLE001
             log.info("TMDB-sökning för %r misslyckades: %s", q, ex)
     p = merged_params(request, body)
     _apply_media(request, p)
-    return ok(search(p, uid(request)))
+    return ok(await bg.run_db(lambda: search(p, uid(request))))
 
 
 @route("/api/v1/movies/advanced-search/count", methods=("GET", "POST"))
-async def movies_count(request):
-    body = await body_json(request) if request.method == "POST" else {}
+def movies_count(request):
+    body = body_sync(request) if request.method == "POST" else {}
     p = merged_params(request, body)
     p["page_size"] = 1
     p["light"] = "1"
@@ -1831,7 +1837,7 @@ async def movies_count(request):
 
 
 @route("/api/v1/movies/{mid:int}", methods=("GET",))
-async def movie_get(request):
+def movie_get(request):
     row = _movie_row(request.path_params["mid"])
     if not row:
         return err("The requested resource was not found.", 404)
@@ -1858,7 +1864,7 @@ def similar_rows(mid, limit=24):
 @route("/api/v1/movies/{mid:int}/similar", methods=("GET",))
 @route("/api/v1/movies/{mid:int}/similar/", methods=("GET",))
 @route("/api/v1/movies/{mid:int}/similar-movies", methods=("GET",))
-async def movie_similar(request):
+def movie_similar(request):
     mid = request.path_params["mid"]
     st = UserState(uid(request))
     limit = int(request.query_params.get("limit") or request.query_params.get("page_size") or 24)
@@ -2030,7 +2036,7 @@ def _b64u(b):
 
 
 @route("/api/v1/games/quote-quiz/status", methods=("GET",))
-async def quote_quiz_status(request):
+def quote_quiz_status(request):
     quotes.ensure()
     st = quotes.stats()
     n = db.connect().execute(f"SELECT COUNT(*) FROM movies m WHERE {_quiz_pool_sql()} AND LENGTH(COALESCE(m.tagline,'')) >= 15").fetchone()[0]
@@ -2060,7 +2066,7 @@ async def quote_quiz_question(request):
 
 
 @route("/api/v1/games/quote-quiz/reveal-pack", methods=("GET",))
-async def quote_quiz_reveal(request):
+def quote_quiz_reveal(request):
     q = _quiz_open(request.query_params.get("question_token") or "")
     if not q:
         return err("Frågan har gått ut.", 410)
@@ -2073,8 +2079,8 @@ async def quote_quiz_reveal(request):
 
 
 @route("/api/v1/games/quote-quiz/answer", methods=("POST",))
-async def quote_quiz_answer(request):
-    b = await body_json(request)
+def quote_quiz_answer(request):
+    b = body_sync(request)
     token = str(b.get("question_token") or "")
     q = _quiz_open(token)
     if not q:
@@ -2091,13 +2097,13 @@ async def quote_quiz_answer(request):
 
 
 @route("/api/v1/games/quote-quiz/best", methods=("GET", "POST"))
-async def quote_quiz_best(request):
+def quote_quiz_best(request):
     u = uid(request)
     key = f"quote_quiz_best:{u}"
     best = int(db.get_meta(key, 0) or 0) if u else 0
     if request.method == "POST":
         try:
-            score = max(0, min(10, int((await body_json(request)).get("score") or 0)))
+            score = max(0, min(10, int((body_sync(request)).get("score") or 0)))
         except (TypeError, ValueError):
             score = 0
         improved = bool(u) and score > best
@@ -2109,7 +2115,7 @@ async def quote_quiz_best(request):
 
 
 @route("/api/v1/movies/similar/multi", methods=("GET",))
-async def movie_similar_multi(request):
+def movie_similar_multi(request):
     """Discover: filmer som passar alla valda filmer (2–3 st). Högst poäng till dem som liknar flera."""
     ids = [int(x) for x in (request.query_params.get("ids") or "").split(",") if x.strip().isdigit()][:5]
     limit = min(int(request.query_params.get("limit") or 8), 40)
@@ -2128,7 +2134,7 @@ async def movie_similar_multi(request):
 
 
 @route("/api/v1/movies/{mid:int}/graph-neighbors", methods=("GET",))
-async def movie_graph_neighbors(request):
+def movie_graph_neighbors(request):
     """Discover: filmgrafen – de mest lika filmerna till en film."""
     mid = request.path_params["mid"]
     limit = min(int(request.query_params.get("limit") or 8), 30)
@@ -2139,7 +2145,7 @@ async def movie_graph_neighbors(request):
 
 
 @route("/api/v1/movies/{mid:int}/watch-providers", methods=("GET",))
-async def movie_providers(request):
+def movie_providers(request):
     row = _movie_row(request.path_params["mid"])
     if not row:
         return err("Not found", 404)
@@ -2169,21 +2175,21 @@ async def movie_providers(request):
 
 
 @route("/api/v1/movies/{mid:int}/trailer", methods=("GET",))
-async def movie_trailer(request):
+def movie_trailer(request):
     row = _movie_row(request.path_params["mid"])
     key = row["trailer_key"] if row else None
     return ok({"youtube_key": key or "no_trailer", "trailer_youtube_key": key or "no_trailer"})
 
 
 @route("/api/v1/movies/{mid:int}/crew-photos", methods=("GET",))
-async def movie_crew_photos(request):
+def movie_crew_photos(request):
     from .serializers import crew_photos
     row = _movie_row(request.path_params["mid"])
     return ok(crew_photos(row) if row else {})
 
 
 @route("/api/v1/movies/{mid:int}/cast", methods=("GET",))
-async def movie_cast(request):
+def movie_cast(request):
     row = _movie_row(request.path_params["mid"])
     if not row:
         return ok([])
@@ -2218,22 +2224,22 @@ async def movies_unified(request):
     if request.url.path.startswith("/api/v1/movies/search-unified"):
         # Sökresultatsidan: fråga även TMDB direkt så att nya filmer hittas
         try:
-            await asyncio.wait_for(tmdb_import.search_and_import(q), timeout=8)
+            await asyncio.wait_for(asyncio.shield(bg.run_isolated(tmdb_import.search_and_import, q)), timeout=8)
         except Exception as ex:  # noqa: BLE001
             log.info("TMDB-sökning för %r misslyckades: %s", q, ex)
-    return ok(_unified(q, int(request.query_params.get("limit") or 20)))
+    return ok(await bg.run_db(_unified, q, int(request.query_params.get("limit") or 20)))
 
 
 @route("/api/v1/movies/search/", methods=("GET",))
 @route("/api/v1/movies/search", methods=("GET",))
-async def movies_title_search(request):
+def movies_title_search(request):
     p = merged_params(request)
     return ok(search(p, uid(request)))
 
 
 @route("/api/v1/movies/random", methods=("GET",))
 @route("/api/v1/movies/random/", methods=("GET",))
-async def movies_random(request):
+def movies_random(request):
     """Slumpad film (eller serie med media=tv). Följer inställningarna i Random movie: betyg, år, genrer, uteslutna."""
     q = request.query_params
     media = "tv" if q.get("media") == "tv" else "movie"
@@ -2277,7 +2283,7 @@ async def movies_random(request):
 
 
 @route("/api/v1/trending/widget-movies", methods=("GET",))
-async def trending(request):
+def trending(request):
     rows = db.connect().execute("SELECT * FROM movies WHERE year >= strftime('%Y','now') - 1 "
                                 "ORDER BY popularity DESC LIMIT 20").fetchall()
     st = UserState(uid(request))
@@ -2300,7 +2306,7 @@ async def dilemma_finalists(request):
 
 
 @route("/api/v1/dilemma/sources", methods=("GET",))
-async def dilemma_sources(request):
+def dilemma_sources(request):
     u = current_user(request)
     if not u:
         return ok({"sources": []})
@@ -2337,7 +2343,7 @@ def _lists_query(where="", args=(), order="l.popularity DESC", limit=30, offset=
 @route("/api/v1/lists/", methods=("GET",))
 @route("/api/v1/lists", methods=("GET",))
 @route("/api/v1/lists/search/", methods=("GET",))
-async def lists_index(request):
+def lists_index(request):
     qp = request.query_params
     page = int(qp.get("page") or 1)
     size = min(100, int(qp.get("page_size") or qp.get("limit") or 30))
@@ -2357,7 +2363,7 @@ async def lists_index(request):
 
 @route("/api/v1/lists/random/", methods=("GET",))
 @route("/api/v1/lists/random", methods=("GET",))
-async def lists_random(request):
+def lists_random(request):
     qp = request.query_params
     limit = min(50, int(qp.get("limit") or 10))
     excl = [int(x) for x in (qp.get("exclude_ids") or "").split(",") if x.strip().isdigit()]
@@ -2368,7 +2374,7 @@ async def lists_random(request):
 
 
 @route("/api/v1/lists/by-movie-id/{mid:int}", methods=("GET",))
-async def lists_by_movie(request):
+def lists_by_movie(request):
     mid = request.path_params["mid"]
     return ok(_lists_query("WHERE l.id IN (SELECT list_id FROM list_movies WHERE movie_id=?)", (mid,),
                            "l.popularity DESC", 30))
@@ -2377,7 +2383,7 @@ async def lists_by_movie(request):
 # ------------------------------------------------------------------ collections (startsidan)
 
 @route("/api/local/collections", methods=("GET",))
-async def collections_get(request):
+def collections_get(request):
     cfg = curated.config()
     u = current_user(request)
     admin = bool(u and u["is_admin"])
@@ -2390,11 +2396,11 @@ def _coll_admin(request):
 
 
 @route("/api/local/admin/collections", methods=("POST", "PUT"))
-async def collections_admin(request):
+def collections_admin(request):
     u, e = _coll_admin(request)
     if e:
         return e
-    body = await body_json(request)
+    body = body_sync(request)
     if request.method == "PUT":          # hela raden av/på och ordningen
         if "enabled" in body:
             curated.set_section(body["enabled"])
@@ -2410,7 +2416,7 @@ async def collections_admin(request):
 
 
 @route("/api/local/admin/collections/{key}", methods=("PUT", "DELETE"))
-async def collections_admin_one(request):
+def collections_admin_one(request):
     u, e = _coll_admin(request)
     if e:
         return e
@@ -2419,7 +2425,7 @@ async def collections_admin_one(request):
         if not curated.remove(key):
             return err("Finns inte.", 404)
     else:
-        body = await body_json(request)
+        body = body_sync(request)
         if body.get("rebuild"):
             curated.build_bg([key])
         elif not curated.update(key, **{k: body[k] for k in ("enabled", "title", "note") if k in body}):
@@ -2428,7 +2434,7 @@ async def collections_admin_one(request):
 
 
 @route("/api/v1/lists/{lid:int}", methods=("GET",))
-async def list_get(request):
+def list_get(request):
     lid = request.path_params["lid"]
     conn = db.connect()
     row = conn.execute("SELECT l.*, (SELECT COUNT(*) FROM list_movies WHERE list_id=l.id) movie_count FROM lists l "
@@ -2453,7 +2459,7 @@ async def list_get(request):
 
 
 @route("/api/v1/lists/{lid:int}/similar", methods=("GET",))
-async def list_similar(request):
+def list_similar(request):
     lid = request.path_params["lid"]
     return ok(_lists_query("""WHERE l.id != ? AND l.id IN (SELECT lm2.list_id FROM list_movies lm1
         JOIN list_movies lm2 ON lm2.movie_id=lm1.movie_id WHERE lm1.list_id=? GROUP BY lm2.list_id
@@ -2461,7 +2467,7 @@ async def list_similar(request):
 
 
 @route("/api/v1/utils/curated-list-ids", methods=("GET",))
-async def curated_ids(request):
+def curated_ids(request):
     return ok({"tspdt_list_id": awards.TSPDT, "sight_and_sound_list_id": awards.SS, "a24_list_id": awards.A24,
                "criterion_list_id": awards.CRITERION, "book_adaptations_list_id": awards.BOOKS,
                "oscars_best_picture_list_id": awards.OSCARS_BP, "founder_picks_list_id": None})
@@ -2505,7 +2511,7 @@ for _role, _seg in (("actor", "actors"), ("director", "directors"), ("writer", "
 
 
 @route("/api/v1/actors/{name}", methods=("GET",))
-async def actor_get(request):
+def actor_get(request):
     name = request.path_params["name"]
     if name in ("random", "search", "crush-names", "cinematic-crushes"):
         return ok([])
@@ -2521,18 +2527,18 @@ def _people_list(role, limit, order="movie_count DESC"):
 
 
 @route("/api/v1/actors/random/", methods=("GET",))
-async def actors_random(request):
+def actors_random(request):
     return ok(_people_list("actor", int(request.query_params.get("limit") or 10), "RANDOM()"))
 
 
 @route("/api/v1/directors/", methods=("GET",))
 @route("/api/v1/directors/most-listed", methods=("GET",))
-async def directors_list(request):
+def directors_list(request):
     return ok(_people_list("director", int(request.query_params.get("limit") or 30)))
 
 
 @route("/api/v1/actors/", methods=("GET",))
-async def actors_list(request):
+def actors_list(request):
     qp = request.query_params
     size = int(qp.get("page_size") or qp.get("limit") or 60)
     items = _people_list("actor", size)
@@ -2542,7 +2548,7 @@ async def actors_list(request):
 # ------------------------------------------------------------------ referensdata
 
 @route("/api/v1/genres-themes/master-genres", methods=("GET",))
-async def master_genres(request):
+def master_genres(request):
     gs = set()
     media = "tv" if tv_mode(request) else "movie"
     for (g,) in db.connect().execute("SELECT genres FROM movies WHERE COALESCE(media_type,'movie')=?", (media,)):
@@ -2554,7 +2560,7 @@ _provider_cache = {}
 
 
 @route("/api/v1/utils/watch-providers", methods=("GET",))
-async def watch_providers(request):
+def watch_providers(request):
     region = (request.query_params.get("region") or config.WATCH_REGION).upper()
     conn = db.connect()
     key = (region, conn.execute("SELECT COUNT(*), MAX(updated_at) FROM movies").fetchone()[:])
@@ -2576,7 +2582,7 @@ async def watch_providers(request):
 
 
 @route("/api/v1/utils/watch-provider-regions", methods=("GET",))
-async def provider_regions(request):
+def provider_regions(request):
     regions = set()
     for (p,) in db.connect().execute("SELECT providers FROM movies LIMIT 2000"):
         regions.update(db.jl(p, {}).keys())
@@ -2584,21 +2590,21 @@ async def provider_regions(request):
 
 
 @route("/api/v1/feature-flags", methods=("GET",))
-async def feature_flags(request):
+def feature_flags(request):
     from .search import feature_flags as _ff
     # Genreträd, temagrupper och språkgrupper som i filmdilemma.com
     return ok(_ff())
 
 
 @route("/api/v1/app/config", methods=("GET",))
-async def app_config(request):
+def app_config(request):
     return ok({})
 
 
 # ------------------------------------------------------------------ användarens data
 
 @route("/api/v1/me/watched/{mid:int}", methods=("POST", "PUT"))
-async def watched_add(request):
+def watched_add(request):
     u, e = require_user(request)
     if e:
         return e
@@ -2609,7 +2615,7 @@ async def watched_add(request):
 
 
 @route("/api/v1/me/watched/{mid:int}", methods=("DELETE",))
-async def watched_del(request):
+def watched_del(request):
     u, e = require_user(request)
     if e:
         return e
@@ -2620,11 +2626,11 @@ async def watched_del(request):
 
 
 @route("/api/v1/me/ratings", methods=("PUT", "POST"))
-async def rating_set(request):
+def rating_set(request):
     u, e = require_user(request)
     if e:
         return e
-    b = await body_json(request)
+    b = body_sync(request)
     mid = int(b.get("movie_id") or 0)
     rating = b.get("rating")
     if not mid or rating is None:
@@ -2638,7 +2644,7 @@ async def rating_set(request):
 
 
 @route("/api/v1/me/ratings", methods=("GET",))
-async def ratings_get(request):
+def ratings_get(request):
     u = current_user(request)
     if not u:
         return ok([])
@@ -2655,7 +2661,7 @@ async def ratings_get(request):
 
 
 @route("/api/v1/me/ratings/{mid:int}", methods=("DELETE",))
-async def rating_del(request):
+def rating_del(request):
     u, e = require_user(request)
     if e:
         return e
@@ -2673,7 +2679,7 @@ def _ids_param(request):
 
 
 @route("/api/v1/me/watched/map", methods=("GET",))
-async def watched_map(request):
+def watched_map(request):
     u = current_user(request)
     ids = _ids_param(request)
     if not u or not ids:
@@ -2688,7 +2694,7 @@ async def watched_map(request):
 
 
 @route("/api/v1/me/ratings/map", methods=("GET",))
-async def ratings_map(request):
+def ratings_map(request):
     u = current_user(request)
     ids = _ids_param(request)
     if not u or not ids:
@@ -2699,7 +2705,7 @@ async def ratings_map(request):
 
 
 @route("/api/v1/me/rated-movies", methods=("GET",))
-async def rated_movies(request):
+def rated_movies(request):
     u, e = require_user(request)
     if e:
         return e
@@ -2719,11 +2725,11 @@ def _user_movies(table, user_id, order_col):
 
 
 @route("/api/v1/user-lists/me/watchlist/movies", methods=("POST",))
-async def watchlist_add(request):
+def watchlist_add(request):
     u, e = require_user(request)
     if e:
         return e
-    b = await body_json(request)
+    b = body_sync(request)
     mid = int(b.get("movie_id") or 0)
     conn = db.connect()
     conn.execute("INSERT OR IGNORE INTO watchlist(user_id,movie_id) VALUES(?,?)", (u["id"], mid))
@@ -2732,7 +2738,7 @@ async def watchlist_add(request):
 
 
 @route("/api/v1/user-lists/me/watchlist/movies/{mid:int}", methods=("DELETE",))
-async def watchlist_del(request):
+def watchlist_del(request):
     u, e = require_user(request)
     if e:
         return e
@@ -2745,7 +2751,7 @@ async def watchlist_del(request):
 @route("/api/v1/user-lists/me/watchlist", methods=("GET",))
 @route("/api/v1/user-lists/me/watchlist/", methods=("GET",))
 @route("/api/v1/me/watchlist", methods=("GET",))
-async def watchlist_get(request):
+def watchlist_get(request):
     u, e = require_user(request)
     if e:
         return e
@@ -2756,7 +2762,7 @@ async def watchlist_get(request):
 
 @route("/api/v1/me/watched", methods=("GET",))
 @route("/api/v1/me/watched/", methods=("GET",))
-async def watched_get(request):
+def watched_get(request):
     u, e = require_user(request)
     if e:
         return e
@@ -2766,7 +2772,7 @@ async def watched_get(request):
 # ------------------------------------------------------------------ Plex-status och önskningar
 
 @route("/api/local/config", methods=("GET",))
-async def local_config(request):
+def local_config(request):
     u = current_user(request)
     return ok({
         "plex_configured": plex.configured(),
@@ -3226,12 +3232,12 @@ async def local_for_you(request):
 
 
 @route("/api/local/for-dig/hide", methods=("POST",))
-async def local_for_you_hide(request):
+def local_for_you_hide(request):
     """Inte intresserad (hidden=true) / ångra (hidden=false)."""
     u, e = require_user(request)
     if e:
         return e
-    b = await body_json(request)
+    b = body_sync(request)
     try:
         mid = int(b.get("movie_id"))
     except (TypeError, ValueError):
@@ -3289,7 +3295,7 @@ async def local_admin_stats_sync(request):
 
 
 @route("/api/local/requests/share-users", methods=("GET",))
-async def local_request_share_users(request):
+def local_request_share_users(request):
     """Admin: användare som ett önskemål kan visas för."""
     u, e = _require_admin(request)
     if e:
@@ -3427,7 +3433,7 @@ def _tour_texts():
 
 
 @route("/api/local/tour-texts", methods=("GET",))
-async def local_tour_texts(request):
+def local_tour_texts(request):
     """Välkomstguidens egna texter (det admin ändrat; resten är standardtexter i tour.js)."""
     u, e = require_user(request)
     if e:
@@ -3436,13 +3442,13 @@ async def local_tour_texts(request):
 
 
 @route("/api/local/admin/settings/tour-texts", methods=("GET", "PUT"))
-async def admin_tour_texts(request):
+def admin_tour_texts(request):
     """Admin: ändra rubrik och text i välkomstguidens rutor. Tom rubrik/text = standardtexten."""
     u, e = _require_admin(request)
     if e:
         return e
     if request.method == "PUT":
-        b = (await body_json(request)).get("texts") or {}
+        b = (body_sync(request)).get("texts") or {}
         if not isinstance(b, dict):
             return err("Fel format.", 400)
         out = {}
@@ -3483,14 +3489,14 @@ def _msg_json(r, admin=False):
 
 
 @route("/api/local/messages", methods=("GET", "POST"))
-async def local_messages(request):
+def local_messages(request):
     """Kontaktformuläret: skicka ett meddelande till admin / se sina egna meddelanden och svar."""
     u, e = require_user(request)
     if e:
         return e
     conn = db.connect()
     if request.method == "POST":
-        b = await body_json(request)
+        b = body_sync(request)
         body = str(b.get("body") or "").strip()
         cat = b.get("category") if b.get("category") in MSG_CATEGORIES else "other"
         if len(body) < 3:
@@ -3514,7 +3520,7 @@ async def local_messages(request):
 
 
 @route("/api/local/reports", methods=("GET", "POST"))
-async def local_reports(request):
+def local_reports(request):
     """Rapportera problem med en titel i Plex (hamnar hos admin under Meddelanden).
     POST {movie_id, rating_key?, problem, body?}. GET ?movie_id= -> egna rapporter för titeln."""
     u, e = require_user(request)
@@ -3528,7 +3534,7 @@ async def local_reports(request):
         rows = conn.execute("""SELECT * FROM messages WHERE user_id=? AND category='problem' AND movie_id=?
                                ORDER BY created_at DESC LIMIT 10""", (u["id"], int(mid))).fetchall()
         return ok({"problems": PROBLEMS, "reports": [_msg_json(r) for r in rows]})
-    b = await body_json(request)
+    b = body_sync(request)
     rk = str(b.get("rating_key") or "")
     rk = rk if plex.valid_rk(rk) else None
     try:
@@ -3580,7 +3586,7 @@ async def local_reports(request):
 
 
 @route("/api/local/messages/unread", methods=("GET",))
-async def local_messages_unread(request):
+def local_messages_unread(request):
     """Antal nya: svar till användaren, och för admin olästa meddelanden."""
     u, e = require_user(request)
     if e:
@@ -3593,7 +3599,7 @@ async def local_messages_unread(request):
 
 
 @route("/api/local/admin/messages", methods=("GET",))
-async def admin_messages(request):
+def admin_messages(request):
     u, e = _require_admin(request)
     if e:
         return e
@@ -3602,7 +3608,7 @@ async def admin_messages(request):
 
 
 @route("/api/local/admin/messages/{mid:int}", methods=("POST", "DELETE"))
-async def admin_message_update(request):
+def admin_message_update(request):
     """Admin: markera läst/oläst, svara, eller ta bort ett meddelande."""
     u, e = _require_admin(request)
     if e:
@@ -3614,7 +3620,7 @@ async def admin_message_update(request):
     if request.method == "DELETE":
         conn.execute("DELETE FROM messages WHERE id=?", (mid,))
     else:
-        b = await body_json(request)
+        b = body_sync(request)
         if "read" in b:
             conn.execute("UPDATE messages SET read_at=? WHERE id=?", (int(time.time()) if b["read"] else None, mid))
         row = conn.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone()
@@ -3676,7 +3682,7 @@ async def admin_import_title(request):
         return err("Ogiltigt id.", 400)
     if media not in ("movie", "tv"):
         return err("Ogiltig typ.", 400)
-    lid = await tmdb_import.admin_import(media, tid)
+    lid = await bg.run_isolated(tmdb_import.admin_import, media, tid)
     if not lid:
         return err("Hittade inte titeln hos TMDB.", 404)
     log.info("Admin %s importerade %s %s", u["username"], media, tid)
@@ -3692,13 +3698,13 @@ def _mobile_theme():
 
 
 @route("/api/local/admin/settings/mobile-theme", methods=("GET", "PUT"))
-async def admin_mobile_theme(request):
+def admin_mobile_theme(request):
     """Mobilmenyns tema (A = snabbval under sidhuvudet, B = snabbval i profilmenyn), gäller alla."""
     u, e = _require_admin(request)
     if e:
         return e
     if request.method == "PUT":
-        t = str((await body_json(request)).get("theme") or "").upper()
+        t = str((body_sync(request)).get("theme") or "").upper()
         if t not in MOBILE_THEMES:
             return err("Okänt tema.", 400)
         db.set_meta("mobile_theme", t)
@@ -3706,13 +3712,13 @@ async def admin_mobile_theme(request):
 
 
 @route("/api/local/admin/settings/requests-theme", methods=("GET", "PUT"))
-async def admin_requests_theme(request):
+def admin_requests_theme(request):
     """Tema för Requests-sidan (A–D), gäller alla. Bara admin kan byta."""
     u, e = _require_admin(request)
     if e:
         return e
     if request.method == "PUT":
-        t = str((await body_json(request)).get("theme") or "").upper()
+        t = str((body_sync(request)).get("theme") or "").upper()
         if t not in requests_view.THEMES:
             return err("Okänt tema.", 400)
         db.set_meta("requests_theme", t)
@@ -3791,7 +3797,7 @@ async def local_plex_sections(request):
 
 
 @route("/api/local/plex/new", methods=("GET",))
-async def local_plex_new(request):
+def local_plex_new(request):
     """Antal titlar som lagts till i användarens bibliotek sedan 'since' (unix-tid), för "Senaste" i Plex-menyn."""
     u, e = require_user(request)
     if e:
@@ -3811,7 +3817,7 @@ async def local_plex_new(request):
 
 
 @route("/api/local/plex/sections/{key}/items", methods=("GET",))
-async def local_plex_items(request):
+def local_plex_items(request):
     u, e = require_user(request)
     if e:
         return e
@@ -4232,7 +4238,7 @@ async def local_plex_section_home(request):
 
 
 @route("/api/local/plex/sections/{key}/genres", methods=("GET",))
-async def local_plex_section_genres(request):
+def local_plex_section_genres(request):
     """De 20 vanligaste genrerna i biblioteket, med antal och en bakgrundsbild."""
     u, e = require_user(request)
     if e:
@@ -4318,7 +4324,7 @@ async def local_subs(request):
 
 
 @route("/api/local/subs/{rk}/{sid:int}", methods=("GET", "DELETE"))
-async def local_sub_file(request):
+def local_sub_file(request):
     u, e = require_user(request)
     if e:
         return e
@@ -4519,7 +4525,7 @@ async def local_plex_thumb(request):
 
 
 @route("/api/local/plex/sync-status", methods=("GET",))
-async def local_plex_sync_status(request):
+def local_plex_sync_status(request):
     u, e = require_user(request)
     if e:
         return e
@@ -4556,7 +4562,7 @@ async def movie_stills(request):
 
 
 @route("/api/v1/movies/{mid:int}/remix/options", methods=("GET",))
-async def movie_remix_options(request):
+def movie_remix_options(request):
     row = _movie_row(request.path_params["mid"])
     if not row:
         return err("Not found", 404)
@@ -4578,7 +4584,7 @@ async def movie_remix(request):
 
 
 @route("/api/v1/directors/{name}/known-for", methods=("GET",))
-async def director_known_for(request):
+def director_known_for(request):
     name = request.path_params["name"]
     qp = request.query_params
     limit = max(1, min(int(qp.get("limit") or 3), 12))
@@ -4612,11 +4618,11 @@ async def game_round(request):
 
 
 @route("/api/v1/games/{game}/guess", methods=("POST",))
-async def game_guess(request):
+def game_guess(request):
     g = _game_name(request)
     if not g:
         return err("Not found", 404)
-    b = await body_json(request)
+    b = body_sync(request)
     st = UserState(uid(request))
     try:
         mid = int(b.get("movie_id")) if b.get("movie_id") is not None else None
@@ -4631,24 +4637,24 @@ async def game_guess(request):
 
 
 @route("/api/v1/games/{game}/end", methods=("POST",))
-async def game_end(request):
+def game_end(request):
     g = _game_name(request)
     if not g:
         return err("Not found", 404)
-    b = await body_json(request)
+    b = body_sync(request)
     st = UserState(uid(request))
     r = extras.end(g, b.get("round_token"), lambda row: movie_card(row, st))
     return ok(r) if r else err("Rundan har gått ut.", 409)
 
 
 @route("/api/v1/games/{game}/me", methods=("GET",))
-async def game_me(request):
+def game_me(request):
     g = _game_name(request)
     return ok(extras.me(g, uid(request))) if g else err("Not found", 404)
 
 
 @route("/api/v1/games/{game}/leaderboard", methods=("GET",))
-async def game_leaderboard(request):
+def game_leaderboard(request):
     g = _game_name(request)
     return ok(extras.leaderboard(g, request.query_params.get("period") or "week", uid(request))) if g else err("Not found", 404)
 
@@ -4656,7 +4662,7 @@ async def game_leaderboard(request):
 # ------------------------------------------------------------------ The Fixer (filmchatt via OpenAI)
 
 @route("/api/v1/chat/status", methods=("GET",))
-async def chat_status(request):
+def chat_status(request):
     u = current_user(request)
     rem = fixer.remaining_all(u["id"]) if u else {}
     return ok(dict({"enabled": fixer.enabled(), "authenticated": bool(u), "daily_limit": fixer.LANES["standard"]["daily"] or None,
@@ -4664,19 +4670,19 @@ async def chat_status(request):
 
 
 @route("/api/v1/chat/config", methods=("GET",))
-async def chat_config(request):
+def chat_config(request):
     return ok({"enabled": fixer.enabled(), "engines_v2": fixer.engines_v2()})
 
 
 @route("/api/v1/chat/quota-status", methods=("GET",))
-async def chat_quota(request):
+def chat_quota(request):
     u = current_user(request)
     return ok({"global": {"messages_today": fixer.total_today(), "daily_limit": None},
                "user": {"messages_today": fixer.used_today(u["id"]) if u else 0}})
 
 
 @route("/api/v1/chat/history", methods=("GET",))
-async def chat_history(request):
+def chat_history(request):
     u, e = require_user(request)
     if e:
         return e
@@ -4684,11 +4690,11 @@ async def chat_history(request):
 
 
 @route("/api/v1/chat/report", methods=("POST",))
-async def chat_report(request):
+def chat_report(request):
     u, e = require_user(request)
     if e:
         return e
-    b = await body_json(request)
+    b = body_sync(request)
     fixer.report(u["id"], b.get("prompt"), b.get("reply"), b.get("reason"), b.get("note"))
     return ok({"ok": True})
 
@@ -4774,6 +4780,7 @@ async def import_if_empty():
 
 @contextlib.asynccontextmanager
 async def lifespan(app):
+    bg.set_main_loop()
     db.init()
     try:
         plex.seal_stored_tokens()
@@ -4782,7 +4789,8 @@ async def lifespan(app):
     prepare_web()
     tasks = [asyncio.create_task(_safe(import_if_empty()))]
     if imdb.ENABLED:
-        tasks.append(asyncio.create_task(_safe(imdb.loop())))
+        # IMDb-importen packar upp och sparar hundratusentals rader: egen tråd så att sidan svarar under tiden
+        _start_thread(imdb.loop, "imdb")
     tasks.append(asyncio.create_task(_safe(curated.loop())))
     calendar_view.REQUEST_FN = do_request
     tasks.append(asyncio.create_task(_safe(calendar_view.loop())))
@@ -4798,7 +4806,7 @@ async def lifespan(app):
     tasks.append(asyncio.create_task(_safe(notices.loop())))
     tasks.append(asyncio.create_task(_safe(quotes.loop())))
     tasks.append(asyncio.create_task(_safe(asyncio.to_thread(_quiz_pool))))  # bygg quiz-urvalet i förväg
-    tasks.append(asyncio.create_task(_safe(_lists_loop())))  # TSPDT, Sight and Sound, priser, Criterion, A24, böcker
+    _start_thread(_lists_loop, "listor")  # egen tråd (importerar filmer från TMDB) – TSPDT, Sight and Sound, priser, Criterion, A24, böcker
     tasks.append(asyncio.create_task(_safe(listsv.loop())))  # svenska listnamn (via OpenAI om nyckel finns)
     yield
     for t in tasks:
@@ -4975,7 +4983,9 @@ class SecurityMiddleware:
             resp = JSONResponse({"detail": "Anropet kom från en annan webbplats och stoppades.", "code": "cross_site"},
                                 status_code=403)
             return await resp(scope, receive, send_with_headers)
-        user = None if is_public(path) else auth.user_from_request(request)
+        # Inloggningskollen läser (och ibland skriver "senast använd") i databasen: körs i en arbetstråd så att
+        # ett skrivlås från Plex-synken eller en import inte får hela servern att stå still
+        user = None if is_public(path) else await bg.run_db(auth.user_from_request, request)
         if user and user["must_change_password"] and path not in PASSWORD_CHANGE_PATHS:
             # Tillfälligt lösenord: inget annat får göras förrän ett eget lösenord är valt
             if path.startswith("/api/"):

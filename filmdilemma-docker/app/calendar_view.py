@@ -265,7 +265,8 @@ async def upcoming():
     miss_m = [m["tmdb"] for m in movies if m["tmdb"] not in have]
     miss_t = [s["tmdb"] for s in tv if db.TV_OFFSET + s["tmdb"] not in have]
     if miss_m or miss_t:
-        asyncio.ensure_future(tmdb_import.import_titles(miss_m, miss_t))
+        from . import bg
+        asyncio.ensure_future(bg.run_isolated(tmdb_import.import_titles, miss_m, miss_t))
     out = {"movies": [dict(m, id=m["tmdb"]) for m in movies], "tv": [dict(s, id=db.TV_OFFSET + s["tmdb"]) for s in tv],
            "on_air": [db.TV_OFFSET + i for i in on_air], "at": int(time.time())}
     db.set_meta("cal_upcoming", json.dumps(out))
