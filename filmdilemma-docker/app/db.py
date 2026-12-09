@@ -362,6 +362,13 @@ CREATE TABLE IF NOT EXISTS swipe_members (
     joined_at INTEGER,
     PRIMARY KEY (code, user_id)
 );
+CREATE TABLE IF NOT EXISTS swipe_invites (     -- inbokade filmkvällar: vem som bjudits in och vad de svarat
+    code TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    invited_at INTEGER,
+    rsvp TEXT,                    -- yes / maybe / no (NULL = inte svarat)
+    PRIMARY KEY (code, user_id)
+);
 CREATE TABLE IF NOT EXISTS swipe_votes (
     code TEXT NOT NULL,
     user_id INTEGER NOT NULL,
@@ -459,7 +466,10 @@ MIGRATIONS = [("users", "server_token2", "TEXT"), ("plex_items", "art", "TEXT"),
               ("users", "blocked", "INTEGER DEFAULT 0"), ("users", "blocked_at", "INTEGER"),
               ("users", "blocked_reason", "TEXT"), ("users", "plex_missing", "INTEGER DEFAULT 0"),
               ("users", "news_email", "INTEGER DEFAULT 0"), ("users", "news_push", "INTEGER DEFAULT 0"),
-              ("users", "news_prompted", "INTEGER DEFAULT 0"), ("users", "mfa_email", "INTEGER DEFAULT 0"), ("refresh_tokens", "remember", "INTEGER DEFAULT 1"), ("mfa_challenges", "remember", "INTEGER DEFAULT 1")]
+              ("users", "news_prompted", "INTEGER DEFAULT 0"), ("users", "mfa_email", "INTEGER DEFAULT 0"), ("refresh_tokens", "remember", "INTEGER DEFAULT 1"), ("mfa_challenges", "remember", "INTEGER DEFAULT 1"),
+              ("swipe_sessions", "title", "TEXT"), ("swipe_sessions", "starts_at", "INTEGER"),
+              ("swipe_sessions", "closes_at", "INTEGER"), ("swipe_sessions", "winner", "INTEGER"),
+              ("swipe_sessions", "status", "TEXT"), ("swipe_sessions", "pushed", "TEXT")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000

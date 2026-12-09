@@ -839,6 +839,28 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .upd-card .upd-code p{flex:1 1 100%;margin:0}
 .fd-local-root .upd-card .upd-code input{width:9.5em;font:600 22px/1 Menlo,Consolas,monospace;letter-spacing:.25em;text-align:center;padding:10px 12px}
 .fd-local-root .upd-card .btn{width:auto;flex:0 0 auto;padding-left:22px;padding-right:22px}
+
+/* Inbokade filmkvällar */
+.sw-night-form{display:grid;gap:10px;margin-top:12px;padding:12px;border:1px solid var(--hairline-2,#3e3e48);border-radius:12px}
+.sw-night-form[hidden]{display:none}
+.sw-field{display:grid;gap:4px}
+.sw-field input,.sw-field select{max-width:320px}
+.sw-people{flex-wrap:wrap}
+.sw-night{margin:8px 0 14px;display:grid;gap:10px}
+.sw-night[hidden]{display:none}
+.sw-closes{margin:0;font-weight:600}
+.sw-rsvp,.sw-owner,.sw-invites{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sw-rsvp .is-on{background:var(--accent,#f5c400);border-color:var(--accent,#f5c400);color:var(--accent-ink,#111)}
+.sw-inv{font-size:.85em;padding:3px 10px;border-radius:999px;border:1px solid var(--hairline-2,#3e3e48);opacity:.85}
+.sw-inv-yes{border-color:#3fb950}.sw-inv-no{opacity:.5;text-decoration:line-through}
+.sw-winner{display:flex;gap:14px;align-items:center;padding:12px;border-radius:14px;background:rgba(245,196,0,.08);border:1px solid var(--accent,#f5c400)}
+.sw-winner img{width:96px;border-radius:8px}
+.sw-winner h2{margin:2px 0 4px}
+.sw-play{margin-top:8px}
+.sw-play.is-pulse{animation:swpulse 1.2s ease-in-out 3}
+@keyframes swpulse{50%{transform:scale(1.08)}}
+.calm-dot.is-night{background:#e5534b}
+.cal-night .cal-title{font-weight:700}
 /* Mest önskat */
 .fd-local-root .wt-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .fd-local-root .wt-item{display:grid;grid-template-columns:28px 46px 1fr auto;align-items:center;gap:12px;padding:8px 10px;border:1px solid var(--hairline-2);border-radius:12px;background:var(--surface-1, transparent)}
