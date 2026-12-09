@@ -3,15 +3,15 @@ import asyncio
 import logging
 import time
 
-from . import db, webpush
+from . import db, wanted, webpush
 
 log = logging.getLogger("app.notices")
 
 
 def _recipients(conn, r):
-    """Den som önskade plus de som admin visat önskan för (om de vill ha notiser)."""
+    """Den som önskade, de som röstat på titeln och de som admin visat önskan för (om de vill ha notiser)."""
     keys = [f"local-{r['id']}"] + ([f"req-{r['seerr_id']}"] if r["seerr_id"] else [])
-    ids = {r["user_id"]}
+    ids = {r["user_id"]} | set(wanted.voters(conn, r["movie_id"]))
     ids |= {x[0] for x in conn.execute(f"SELECT user_id FROM request_shares WHERE item_key IN ({','.join('?' * len(keys))})",
                                        keys)}
     if not ids:
@@ -37,6 +37,8 @@ async def notify_ready():
         conn.execute("UPDATE requests SET notified_at=? WHERE id=?", (now, r["id"]))
         conn.commit()
         users = _recipients(conn, r)
+        wanted.clear(conn, r["movie_id"])       # rösterna har gjort sitt när titeln finns i Plex
+        conn.commit()
         if not users or not r["title"]:
             continue
         what = "Serien" if (r["mt"] == "tv" or r["movie_id"] >= db.TV_OFFSET) else "Filmen"

@@ -244,6 +244,12 @@ CREATE TABLE IF NOT EXISTS requests (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, movie_id)
 );
+CREATE TABLE IF NOT EXISTS request_votes (      -- Mest önskat: "jag vill också se" på någon annans önskan
+    movie_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (movie_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS request_events (     -- egna händelser på Requests (t.ex. "Sökte igen")
     movie_id INTEGER NOT NULL,
     user_id INTEGER,

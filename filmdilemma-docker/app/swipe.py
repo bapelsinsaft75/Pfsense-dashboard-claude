@@ -436,7 +436,8 @@ async def loop():
     await asyncio.sleep(60)
     while True:
         try:
-            await run_due()
+            from . import bg
+            await bg.run_isolated(run_due)  # egen tråd och anslutning, så att appen aldrig väntar på skrivlåset
         except Exception as ex:  # noqa: BLE001
             log.warning("Filmkvällsjobbet misslyckades: %s", ex)
         await asyncio.sleep(120)

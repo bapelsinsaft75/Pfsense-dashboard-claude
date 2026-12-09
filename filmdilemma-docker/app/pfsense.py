@@ -123,10 +123,8 @@ async def sync():
 def sync_bg():
     if not configured():
         return
-    try:
-        asyncio.get_running_loop().create_task(sync())
-    except RuntimeError:
-        pass
+    from . import bg
+    bg.spawn(sync())
 
 
 async def loop():

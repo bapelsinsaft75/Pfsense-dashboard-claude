@@ -683,6 +683,7 @@
 
     var qs = new URLSearchParams(location.search);
     var scope = qs.get("scope");
+    if (scope === "wanted") { root.innerHTML = ""; return wantedView(root); }
     var visa = qs.get("visa");                         // pagar | klara | problem
     if (visa === "pagaende") visa = "pagar";
     var DATA = null, selected = qs.get("id"), openStep = {};
@@ -1223,15 +1224,16 @@
       if (!keepNote) { note.className = "msg"; note.textContent = DATA ? "" : "Hämtar status …"; }
       var data = await api("/api/local/requests/view?scope=" + encodeURIComponent(scope || "all"));
       DATA = data;
+      scopeNav.hidden = false;
+      scopeNav.innerHTML = "";
+      (data.is_admin ? [["all", "Alla användare"], ["mine", "Mina"], ["wanted", "Mest önskat"]]
+                     : [["mine", "Mina"], ["wanted", "Mest önskat"]]).forEach(function (o) {
+        var t = el("a", "tab" + (o[0] === data.scope ? " active" : ""), o[1]);
+        t.href = "/requests?scope=" + o[0] + (visa && o[0] !== "wanted" ? "&visa=" + visa : "");
+        if (o[0] === data.scope) t.setAttribute("aria-current", "page");
+        scopeNav.appendChild(t);
+      });
       if (data.is_admin) {
-        scopeNav.hidden = false;
-        scopeNav.innerHTML = "";
-        [["all", "Alla användare"], ["mine", "Mina"]].forEach(function (o) {
-          var t = el("a", "tab" + (o[0] === data.scope ? " active" : ""), o[1]);
-          t.href = "/requests?scope=" + o[0] + (visa ? "&visa=" + visa : "");
-          if (o[0] === data.scope) t.setAttribute("aria-current", "page");
-          scopeNav.appendChild(t);
-        });
         lead.textContent = data.scope === "all" ? "Alla användares önskningar steg för steg." : "Dina önskningar steg för steg.";
         var th = el("a", "rq-theme-link", "Tema " + data.theme + " · ändra"); th.href = "/teman#requests-tema";
         lead.appendChild(document.createTextNode(" ")); lead.appendChild(th);
@@ -1250,6 +1252,85 @@
       if (linkOpen) return;
       load(true).catch(function () {});
     }, 20000);
+  }
+
+
+  /* Mest önskat: öppna önskningar sorterade på röster. Röster kostar inte av veckogränsen. */
+  async function wantedView(root) {
+    root.classList.add("fd-narrow", "rq-root");
+    document.title = "Mest önskat | Filmkväll";
+    var head = el("div", "req-head");
+    head.appendChild(el("h1", null, "Önskemål"));
+    var lead = el("p", "lead", "Titlar som någon har önskat men som inte finns i Plex än. Rösta på det du också vill se – det kostar inget av dina önskningar.");
+    var nav = el("nav", "libtabs"); nav.setAttribute("aria-label", "Visa");
+    var note = el("p", "msg"); note.setAttribute("role", "status");
+    var list = el("ol", "wt-list");
+    var empty = el("p", "msg", "Inga öppna önskningar just nu. När någon önskar en titel som inte finns i Plex dyker den upp här.");
+    empty.hidden = true;
+    [head, lead, nav, note, list, empty].forEach(function (n) { root.appendChild(n); });
+
+    function since(ts) {
+      if (!ts) return "";
+      var d = Math.floor((Date.now() / 1000 - ts) / 86400);
+      return d < 1 ? "önskad i dag" : d === 1 ? "önskad i går" : "önskad för " + d + " dagar sedan";
+    }
+    var STATUS = { pending: "Väntar på godkännande", watchlist: "Väntar", approved: "Godkänd – söker", sent: "Godkänd – söker", failed: "Kunde inte skickas" };
+
+    function row(it, i) {
+      var li = el("li", "wt-item");
+      li.appendChild(el("span", "wt-rank", String(i + 1)));
+      var a = el("a", "wt-poster"); a.href = "/movies/" + it.movie_id;
+      if (it.poster_url) { var img = el("img"); img.src = it.poster_url; img.alt = ""; img.loading = "lazy"; a.appendChild(img); }
+      li.appendChild(a);
+      var info = el("div", "wt-info");
+      var t = el("a", "wt-title", it.title + (it.year ? " (" + it.year + ")" : "")); t.href = "/movies/" + it.movie_id;
+      info.appendChild(t);
+      info.appendChild(el("span", "wt-meta", (it.media_type === "tv" ? "Serie" : "Film") + " · " + (STATUS[it.status] || "Önskad") + " · " + since(it.since)));
+      if (it.supporters) {
+        info.appendChild(el("span", "wt-who", it.supporters.map(function (s) { return s.username + (s.kind === "request" ? " (önskade)" : ""); }).join(", ")));
+      }
+      li.appendChild(info);
+      var btn = el("button", "wt-vote" + (it.voted || it.requested ? " on" : ""));
+      btn.type = "button";
+      btn.appendChild(el("span", "wt-arrow", "▲"));
+      btn.appendChild(el("span", "wt-count", String(it.votes)));
+      if (it.requested) {
+        btn.disabled = true; btn.title = "Du önskade den här – din röst räknas redan";
+      } else {
+        btn.title = it.voted ? "Ta tillbaka din röst" : "Jag vill också se";
+        btn.setAttribute("aria-pressed", it.voted ? "true" : "false");
+        btn.addEventListener("click", async function () {
+          btn.disabled = true;
+          try {
+            var r = await api("/api/local/wanted/" + it.movie_id + "/vote", { method: it.voted ? "DELETE" : "POST" });
+            it.votes = r.votes; it.voted = r.voted; note.textContent = "";
+            render();
+          } catch (e) { note.className = "msg err"; note.textContent = e.message; btn.disabled = false; }
+        });
+      }
+      btn.setAttribute("aria-label", it.votes + " röster. " + btn.title);
+      li.appendChild(btn);
+      return li;
+    }
+    var DATA = null;
+    function render() {
+      var items = DATA.items.slice().sort(function (a, b) { return b.votes - a.votes || (a.since || 0) - (b.since || 0); });
+      list.innerHTML = "";
+      items.forEach(function (it, i) { list.appendChild(row(it, i)); });
+      empty.hidden = items.length > 0;
+    }
+    note.textContent = "Hämtar …";
+    try { DATA = await api("/api/local/wanted"); note.textContent = ""; }
+    catch (e) { note.className = "msg err"; note.textContent = e.message; return; }
+    (DATA.is_admin ? [["all", "Alla användare"], ["mine", "Mina"], ["wanted", "Mest önskat"]]
+                   : [["mine", "Mina"], ["wanted", "Mest önskat"]]).forEach(function (o) {
+      var t = el("a", "tab" + (o[0] === "wanted" ? " active" : ""), o[1]);
+      t.href = "/requests?scope=" + o[0];
+      if (o[0] === "wanted") t.setAttribute("aria-current", "page");
+      nav.appendChild(t);
+    });
+    if (DATA.is_admin) lead.textContent = "Alla öppna önskningar sorterade på antal röster. Du ser vilka som önskat och röstat.";
+    render();
   }
 
 

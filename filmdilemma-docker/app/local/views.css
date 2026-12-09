@@ -861,3 +861,19 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 @keyframes swpulse{50%{transform:scale(1.08)}}
 .calm-dot.is-night{background:#e5534b}
 .cal-night .cal-title{font-weight:700}
+/* Mest önskat */
+.fd-local-root .wt-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.fd-local-root .wt-item{display:grid;grid-template-columns:28px 46px 1fr auto;align-items:center;gap:12px;padding:8px 10px;border:1px solid var(--hairline-2);border-radius:12px;background:var(--surface-1, transparent)}
+.fd-local-root .wt-rank{font-weight:700;color:var(--text-2);text-align:center}
+.fd-local-root .wt-poster{display:block;width:46px;height:69px;border-radius:6px;overflow:hidden;background:var(--surface-2)}
+.fd-local-root .wt-poster img{width:100%;height:100%;object-fit:cover;display:block}
+.fd-local-root .wt-info{display:flex;flex-direction:column;min-width:0}
+.fd-local-root .wt-title{font-weight:600;color:var(--text);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-local-root .wt-title:hover{text-decoration:underline}
+.fd-local-root .wt-meta,.fd-local-root .wt-who{font-size:14px;color:var(--text-2)}
+.fd-local-root .wt-who{font-style:italic}
+.fd-local-root .wt-vote{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;min-height:52px;border-radius:10px;border:1px solid var(--hairline-2);background:transparent;color:var(--text);font:inherit;font-weight:700;cursor:pointer}
+.fd-local-root .wt-vote:hover:not(:disabled){background:var(--surface-2)}
+.fd-local-root .wt-vote.on{border-color:var(--accent);color:var(--accent)}
+.fd-local-root .wt-vote:disabled{cursor:default}
+.fd-local-root .wt-arrow{font-size:12px;line-height:1}
