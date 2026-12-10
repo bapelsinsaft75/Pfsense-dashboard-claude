@@ -3321,12 +3321,13 @@
             var d = await api("/api/local/admin/import/search?q=" + encodeURIComponent(plain));
             res.innerHTML = "";
             var want = type === "show" ? "tv" : "movie";
-            var hits = d.results.filter(function (r) { return r.media === want; });
-            // Samma år som i Plex först (±1 år)
-            if (it.year) hits.sort(function (a, b) {
-              var da = a.year ? Math.abs(+a.year - it.year) <= 1 : false, db = b.year ? Math.abs(+b.year - it.year) <= 1 : false;
-              return (db ? 1 : 0) - (da ? 1 : 0);
-            });
+            // Alla träffar visas (en film i Plex kan vara en miniserie hos TMDB och tvärtom):
+            // rätt sort först, sedan samma år som i Plex (±1 år)
+            var hits = d.results.filter(function (r) { return r.media === "movie" || r.media === "tv"; });
+            function score(r) {
+              return (r.media === want ? 2 : 0) + (it.year && r.year && Math.abs(+r.year - it.year) <= 1 ? 1 : 0);
+            }
+            hits.sort(function (a, b) { return score(b) - score(a); });
             if (!hits.length) res.appendChild(el("li", "small", "Inga träffar. Prova ett kortare ord eller klistra in en länk."));
             hits.forEach(function (r) {
               var x = el("li", "pm-hit");
@@ -3336,6 +3337,9 @@
               var t = el("div", "pm-text");
               t.appendChild(el("strong", null, r.title + (r.year ? " (" + r.year + ")" : "")));
               if (it.year && r.year && Math.abs(+r.year - it.year) <= 1) t.appendChild(el("span", "small pm-yes", "Samma år som i Plex"));
+              if (r.media !== want) t.appendChild(el("span", "small pm-cross", r.media === "tv"
+                ? "Serie hos TMDB – kopplas ändå till " + (type === "show" ? "serien" : "filmen") + " i Plex"
+                : "Film hos TMDB – kopplas ändå till serien i Plex"));
               t.appendChild(el("span", "small", ["TMDB " + r.tmdb_id, r.original_title && r.original_title !== r.title ? r.original_title : null,
                 r.votes ? r.votes + " röster" : null, r.local_id ? "finns på sidan" : "hämtas in"].filter(Boolean).join(" · ")));
               x.appendChild(t);

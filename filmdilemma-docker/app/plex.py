@@ -1190,7 +1190,7 @@ async def item_from_url(text):
             "linked_to": row["tmdb_id"] if row else None}
 
 
-async def link_item(rating_key, lid):
+async def link_item(rating_key, lid, allow_cross=False):
     """Koppla en Plex-titel till en titel på sidan (lokalt id). Gäller även efter kommande synkar."""
     rk = str(rating_key)
     srv, raw = split(rk)
@@ -1205,7 +1205,8 @@ async def link_item(rating_key, lid):
         raise ValueError("Titeln finns inte i Plex.")
     tag(srv, it)
     typ = it.get("type")
-    if typ not in ("movie", "show") or (typ == "show") != (lid >= db.TV_OFFSET):
+    # allow_cross: admin har medvetet valt t.ex. en film i Plex som är en (mini)serie hos TMDB
+    if typ not in ("movie", "show") or (not allow_cross and (typ == "show") != (lid >= db.TV_OFFSET)):
         raise ValueError("Fel sorts titel: en film måste kopplas till en film och en serie till en serie.")
     sec = str(it.get("librarySectionID") or "")
     ids = _ext_ids(it)

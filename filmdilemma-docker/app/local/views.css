@@ -1043,3 +1043,4 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .pm-row{transition:opacity .35s ease,transform .35s ease}
 .pm-row.pm-done{border-color:var(--accent)}
 .pm-row.pm-out{opacity:0;transform:translateX(12px)}
+.pm-cross{color:#f5a524}

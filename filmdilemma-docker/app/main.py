@@ -4207,7 +4207,7 @@ async def admin_plex_match_link(request):
         if not lid:
             return err("Hittade inte titeln hos TMDB.", 404)
     try:
-        res = await plex.link_item(rk, lid)
+        res = await plex.link_item(rk, lid, allow_cross=True)
     except ValueError as ex:
         return err(str(ex), 400)
     except Exception as ex:  # noqa: BLE001
@@ -4222,7 +4222,7 @@ async def admin_plex_match_link(request):
                 AND rating_key != ? AND (tmdb_id IS NULL OR NOT EXISTS (SELECT 1 FROM movies m WHERE m.id=i.tmdb_id))""",
                               (src["type"], src["title"], src["year"], rk)).fetchall():
             try:
-                await plex.link_item(d["rating_key"], lid)
+                await plex.link_item(d["rating_key"], lid, allow_cross=True)
                 also += 1
             except Exception as ex:  # noqa: BLE001
                 log.info("Dubblett %s kunde inte kopplas: %s", d["rating_key"], ex)
