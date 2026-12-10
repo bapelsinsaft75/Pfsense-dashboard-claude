@@ -2797,7 +2797,7 @@
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
       [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Torrents"], [/^\/slumpa\/?$/, "Slumpa"],
-      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera-betyg/, "Importera betyg"], [/^\/mina-listor/, "Mina listor"], [/^\/filmserier/, "Filmserier"], [/^\/maraton/, "Maraton"], [/^\/jamfor/, "Jämför"], [/^\/topplistor/, "Topplistor"], [/^\/lists\//, "Lista"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
+      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera-betyg/, "Importera betyg"], [/^\/mina-listor/, "Mina listor"], [/^\/filmserier/, "Filmserier"], [/^\/maraton/, "Maraton"], [/^\/jamfor/, "Jämför"], [/^\/topplistor/, "Topplistor"], [/^\/filmgata/, "Dagens filmgåta"], [/^\/smaktest/, "Smaktest"], [/^\/smakposter/, "Smakposter"], [/^\/senast-visade/, "Senast visade"], [/^\/lists\//, "Lista"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
     var showAll = false;
@@ -4526,6 +4526,17 @@
       var ed = el("a", "btn ml-edit", "Redigera"); ed.href = "/mina-listor/" + l.id;
       ed.addEventListener("click", function (e) { e.stopPropagation(); });
       a.appendChild(ed);
+      var mu = meUser();
+      if ((mu.is_admin || mu.can_plex_coll) && l.plex_count) {
+        var px = el("button", "btn ml-edit ml-plex", "📤 Till Plex"); px.type = "button"; px.title = "Skicka listan till Plex som en samling (eller uppdatera den)";
+        px.addEventListener("click", async function (e) {
+          e.preventDefault(); e.stopPropagation(); px.disabled = true; px.textContent = "Skickar …";
+          try { await api("/api/local/plex-collection/lista/" + l.id, { method: "POST", body: "{}" }); px.textContent = "✓ I Plex"; }
+          catch (err) { px.textContent = "📤 Till Plex"; alert(err.message); }
+          px.disabled = false;
+        });
+        a.appendChild(px);
+      }
     }
     return a;
   }
@@ -5038,7 +5049,7 @@
   }
 
   /* Välj en titel med sökrutan (används av Jämför) */
-  function titlePicker(onPick, placeholder) {
+  function titlePicker(onPick, placeholder, moviesOnly) {
     var w = el("div", "cp-pick");
     var inp = el("input"); inp.type = "search"; inp.placeholder = placeholder || "Sök film eller serie …"; inp.setAttribute("aria-label", inp.placeholder);
     var ul = el("ul", "cp-hits"); w.appendChild(inp); w.appendChild(ul);
@@ -5050,7 +5061,7 @@
         if (q.length < 2) return;
         var res = await api("/api/v1/movies/unified-autocomplete/?q=" + encodeURIComponent(q) + "&limit=8").catch(function () { return []; });
         if (my !== seq) return;
-        (res || []).filter(function (x) { return x.type === "movie"; }).slice(0, 8).forEach(function (x) {
+        (res || []).filter(function (x) { return x.type === "movie" && !(moviesOnly && (x.media_type === "tv" || x.id > 1000000000)); }).slice(0, 8).forEach(function (x) {
           var li = el("li"); var b = el("button", null); b.type = "button";
           b.appendChild(posterEl(x.poster_url || x.poster || null));
           b.appendChild(el("span", null, (x.title || x.name) + (x.year ? " (" + x.year + ")" : "")));
@@ -5172,6 +5183,312 @@
       info.textContent = info.textContent || "";
     }
     await load();
+  }
+
+
+  /* ---------- Omgång 3: filmgåta, senast visade, smaktest, smakposter ---------- */
+  function meUser() { try { return JSON.parse(localStorage.getItem("user") || "null") || {}; } catch (e) { return {}; } }
+
+  var RD_COLS = [["year", "År"], ["genre", "Genre"], ["director", "Regi"], ["rating", "Betyg"], ["runtime", "Längd"]];
+  function rdCell(k, c) {
+    var v = c.v;
+    if (k === "genre") v = (v || []).join(", ") || "–";
+    else if (k === "director") v = (v || [])[0] || "–";
+    else if (k === "rating") v = v != null ? String(v).replace(".", ",") : "–";
+    else if (k === "runtime") v = v ? fmtRuntime(v) : "–";
+    var d = el("div", "rd-c rd-" + c.s);
+    d.appendChild(el("span", null, String(v)));
+    if (c.dir) d.appendChild(el("b", "rd-arrow", c.dir === "up" ? "↑" : "↓"));
+    d.title = c.s === "ok" ? "Rätt" : c.s === "near" ? (k === "genre" ? "Delvis rätt" : "Nära") : "Fel";
+    return d;
+  }
+
+  async function riddleView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Dagens filmgåta | Filmkväll";
+    var st = await api("/api/local/riddle");
+    var head = el("div", "req-head"); var h1 = el("h1", null, "Dagens filmgåta #" + st.number); head.appendChild(h1);
+    var cnt = el("span", "rd-count"); head.appendChild(cnt); root.appendChild(head);
+    root.appendChild(el("p", "lead", "Samma film för alla i dag. Gissa en film – varje gissning jämförs med svaret. Sex försök."));
+    var area = el("div", "rd-area"); root.appendChild(area);
+    var legend = el("p", "small rd-legend");
+    legend.innerHTML = "<span class='rd-dot rd-ok'></span> rätt <span class='rd-dot rd-near'></span> nära / delvis <span class='rd-dot rd-no'></span> fel · ↑↓ svaret är högre/lägre";
+    root.appendChild(legend);
+    var board = el("section", "rd-board"); root.appendChild(board);
+    function paint() {
+      area.innerHTML = "";
+      cnt.textContent = st.done ? (st.solved ? "Löst på " + st.guesses.length + " av " + st.max : "Inte löst") : "Gissning " + (st.guesses.length + 1) + " av " + st.max;
+      if (!st.done) {
+        var msg = el("p", "msg"); msg.setAttribute("role", "status");
+        var pk = titlePicker(async function (id) {
+          msg.textContent = "";
+          try { st = await api("/api/local/riddle/guess", { method: "POST", body: JSON.stringify({ movie_id: id }) }); paint(); loadBoard(); }
+          catch (e) { msg.className = "msg error"; msg.textContent = e.message; pk.querySelector("input").value = ""; pk.querySelector(".cp-hits").innerHTML = ""; }
+        }, "Skriv en filmtitel …", true);
+        area.appendChild(pk); area.appendChild(msg);
+      }
+      if (st.hints && st.hints.length) {
+        var hb = el("div", "rd-hints"); st.hints.forEach(function (h) { hb.appendChild(el("span", null, "💡 " + h)); }); area.appendChild(hb);
+      }
+      if (st.guesses.length) {
+        var tbl = el("div", "rd-table");
+        var hr = el("div", "rd-row rd-hrow"); hr.appendChild(el("div", "rd-t", "Film"));
+        RD_COLS.forEach(function (c) { hr.appendChild(el("div", "rd-c rd-h", c[1])); }); tbl.appendChild(hr);
+        st.guesses.slice().reverse().forEach(function (g) {
+          var r = el("div", "rd-row" + (g.correct ? " rd-win" : ""));
+          var t = el("div", "rd-t"); t.appendChild(posterEl(g.poster, "rd-p")); t.appendChild(el("span", null, g.title)); r.appendChild(t);
+          RD_COLS.forEach(function (c) { r.appendChild(rdCell(c[0], g[c[0]])); });
+          tbl.appendChild(r);
+        });
+        area.appendChild(tbl);
+      }
+      if (!st.done && st.guesses.length >= 3) {
+        var gu = el("button", "btn link-btn rd-giveup", "Ge upp och visa svaret"); gu.type = "button";
+        gu.addEventListener("click", async function () {
+          if (!confirm("Visa svaret? Då räknas dagens gåta som inte löst.")) return;
+          st = await api("/api/local/riddle/give-up", { method: "POST", body: "{}" }); paint(); loadBoard();
+        });
+        area.appendChild(gu);
+      }
+      if (st.done && st.answer) {
+        var a = st.answer, box = el("div", "rd-answer");
+        box.appendChild(posterEl(a.poster, "rd-ap"));
+        var t2 = el("div");
+        t2.appendChild(el("p", "rd-res", st.solved ? "🎉 Rätt! " + (st.guesses.length === 1 ? "På första försöket!" : "På " + st.guesses.length + " försök.") : "Svaret var:"));
+        var link = el("a", "rd-at", a.title + (a.year ? " (" + a.year + ")" : "")); link.href = "/movies/" + a.id; t2.appendChild(link);
+        t2.appendChild(el("p", "small", [a.genres.join(", "), a.directors.length ? "Regi: " + a.directors.join(", ") : ""].filter(Boolean).join(" · ")));
+        if (a.tagline) t2.appendChild(el("p", "rd-tag", "”" + a.tagline + "”"));
+        if (st.streak) t2.appendChild(el("p", "small", "🔥 " + st.streak + (st.streak === 1 ? " dag" : " dagar") + " i rad"));
+        var acts = el("div", "ml-acts");
+        if (a.rating_key && window.fdPlay) { var pb = el("button", "btn primary", "▶ Spela i Plex"); pb.type = "button"; pb.addEventListener("click", function () { window.fdPlay(a.rating_key); }); acts.appendChild(pb); }
+        var sh = el("button", "btn", "Dela resultatet"); sh.type = "button";
+        sh.addEventListener("click", async function () {
+          var text = st.share + "\n" + location.origin + "/filmgata";
+          try { if (navigator.share) { await navigator.share({ text: text }); return; } } catch (e) { return; }
+          try { await navigator.clipboard.writeText(text); sh.textContent = "✓ Kopierat"; } catch (e) { prompt("Kopiera:", text); }
+        });
+        acts.appendChild(sh); t2.appendChild(acts);
+        t2.appendChild(el("p", "small", "Ny gåta i morgon."));
+        box.appendChild(t2); area.insertBefore(box, area.firstChild);
+      }
+    }
+    async function loadBoard() {
+      var d = await api("/api/local/riddle/leaderboard").catch(function () { return null; });
+      board.innerHTML = ""; if (!d) return;
+      var mon = new Date(d.month + "-01T12:00:00").toLocaleDateString("sv-SE", { month: "long" });
+      board.appendChild(el("h2", "rec-h", "Topplista – " + mon));
+      if (!d.rows.length) { board.appendChild(el("p", "small", "Ingen har spelat färdigt den här månaden än.")); return; }
+      var t = el("table", "rd-lb"); var th = el("tr");
+      ["#", "Namn", "Lösta", "Snitt", "Svit"].forEach(function (x) { th.appendChild(el("th", null, x)); }); t.appendChild(th);
+      d.rows.forEach(function (r) {
+        var tr = el("tr", r.me ? "me" : null);
+        [r.rank, r.name, r.solved + " / " + r.played, r.avg != null ? String(r.avg).replace(".", ",") : "–", r.streak ? "🔥 " + r.streak : "0"].forEach(function (x) { tr.appendChild(el("td", null, String(x))); });
+        t.appendChild(tr);
+      });
+      board.appendChild(t);
+    }
+    paint(); loadBoard();
+  }
+
+  async function recentView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Senast visade | Filmkväll";
+    var head = el("div", "req-head"); head.appendChild(el("h1", null, "Senast visade"));
+    var clr = el("button", "btn", "Rensa"); clr.type = "button"; head.appendChild(clr); root.appendChild(head);
+    root.appendChild(el("p", "small", "Filmer och serier du öppnat, på alla dina enheter."));
+    var ul = el("ul", "rv-list"); root.appendChild(ul);
+    function when(ts) {
+      var d = new Date(ts), now = new Date(), y = new Date(now.getTime() - 86400000);
+      var hm = d.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+      if (d.toDateString() === now.toDateString()) return "i dag " + hm;
+      if (d.toDateString() === y.toDateString()) return "i går " + hm;
+      return d.toLocaleDateString("sv-SE", { weekday: "short", day: "numeric", month: "short" });
+    }
+    function paint(items) {
+      ul.innerHTML = "";
+      if (!items.length) { ul.appendChild(el("li", "small", "Inget än – öppna en film så hamnar den här.")); clr.hidden = true; return; }
+      items.forEach(function (x) {
+        var li = el("li"); var a = el("a", "rv-item");
+        var tv = x.id > 1000000000; a.href = tv ? "/tv/" + (x.id - 1000000000) : "/movies/" + x.id;
+        a.appendChild(posterEl(x.poster_url ? x.poster_url.replace(/\/w\d+\//, "/w92/") : null, "rv-p"));
+        var t = el("div"); t.appendChild(el("strong", null, (x.name || "Titel") + (x.year ? " (" + x.year + ")" : "")));
+        t.appendChild(el("span", "small", when(x.ts) + (tv ? " · Serie" : ""))); a.appendChild(t);
+        li.appendChild(a); ul.appendChild(li);
+      });
+    }
+    var d = await api("/api/local/recent");
+    var local = []; try { local = JSON.parse(localStorage.getItem("recentlyViewedMovies") || "[]"); } catch (e) {}
+    if (local.length) d = await api("/api/local/recent", { method: "POST", body: JSON.stringify({ items: local }) });
+    paint(d.items);
+    clr.addEventListener("click", async function () {
+      if (!confirm("Rensa senast visade på alla enheter?")) return;
+      var r = await api("/api/local/recent", { method: "DELETE" });
+      try { localStorage.setItem("recentlyViewedMovies", "[]"); } catch (e) {}
+      paint(r.items);
+    });
+  }
+
+  async function tasteTestView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Smaktest | Filmkväll";
+    root.appendChild(el("h1", null, "Smaktest"));
+    root.appendChild(el("p", "lead", "Säg vad du tycker om några välkända filmer, så blir förslagen under Upptäck → För dig bättre direkt."));
+    var d = await api("/api/local/taste-test");
+    var cards = d.cards, i = 0, counts = { love: 0, like: 0, dislike: 0, skip: 0 };
+    var prog = el("div", "tt-prog"); var bar = el("div", "ml-bar"), fill = el("i"); bar.appendChild(fill);
+    var lbl = el("span", "small"); prog.appendChild(lbl); prog.appendChild(bar); root.appendChild(prog);
+    var stage = el("div", "tt-stage"); root.appendChild(stage);
+    function done() {
+      stage.innerHTML = "";
+      var b = el("div", "tt-done");
+      b.appendChild(el("h2", null, "Tack! 🎬"));
+      var n = counts.love + counts.like + counts.dislike;
+      b.appendChild(el("p", null, n ? "Du svarade på " + n + (n === 1 ? " film" : " filmer") + ". Förslagen räknas om nu." : "Du hoppade över alla – prova igen när du vill."));
+      var acts = el("div", "ml-acts");
+      var fy = el("a", "btn primary", "Se dina förslag"); fy.href = "/for-dig"; acts.appendChild(fy);
+      var again = el("button", "btn", "Fler filmer"); again.type = "button"; again.addEventListener("click", function () { root.innerHTML = ""; tasteTestView(root); }); acts.appendChild(again);
+      b.appendChild(acts); stage.appendChild(b);
+    }
+    function show() {
+      lbl.textContent = Math.min(i + 1, cards.length) + " av " + cards.length;
+      fill.style.width = Math.round(100 * i / Math.max(1, cards.length)) + "%";
+      if (i >= cards.length) { done(); return; }
+      var c = cards[i]; stage.innerHTML = "";
+      var card = el("div", "tt-card");
+      card.appendChild(posterEl(c.poster, "tt-p"));
+      var t = el("div", "tt-info");
+      t.appendChild(el("h2", null, c.title));
+      t.appendChild(el("p", "small", [c.year, c.genres.join(", ")].filter(Boolean).join(" · ")));
+      if (c.overview) t.appendChild(el("p", "tt-ov", c.overview));
+      var btns = el("div", "tt-btns");
+      [["love", "❤️ Älskade den", "primary"], ["like", "👍 Bra", ""], ["dislike", "👎 Inte för mig", ""], ["skip", "🤷 Inte sett", ""]].forEach(function (o) {
+        var b = el("button", "btn " + o[2], o[1]); b.type = "button";
+        b.addEventListener("click", async function () {
+          btns.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
+          try { await api("/api/local/taste-test", { method: "POST", body: JSON.stringify({ movie_id: c.id, answer: o[0] }) }); }
+          catch (e) { alert(e.message); }
+          counts[o[0]]++; i++; show();
+        });
+        btns.appendChild(b);
+      });
+      t.appendChild(btns);
+      t.appendChild(el("p", "small tt-note", "❤️ = betyg 9, 👍 = betyg 7 (om du inte redan betygsatt filmen) · 👎 = Inte intresserad i För dig"));
+      card.appendChild(t); stage.appendChild(card);
+    }
+    if (!cards.length) { stage.appendChild(el("p", null, "Du har redan betygsatt eller sett alla filmer vi brukar fråga om. Snyggt!")); return; }
+    show();
+  }
+
+  async function tastePosterView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Smakposter | Filmkväll";
+    root.appendChild(el("h1", null, "Smakposter"));
+    root.appendChild(el("p", "lead", "En bild med dina favoritfilmer att spara och dela."));
+    var cfg = { source: "top", count: "9", format: "story", list: "", ids: [] };
+    try { Object.assign(cfg, JSON.parse(localStorage.getItem("fd-smakposter") || "{}")); } catch (e) {}
+    function save() { try { localStorage.setItem("fd-smakposter", JSON.stringify(cfg)); } catch (e) {} }
+    var wrap = el("div", "sp-wrap"); root.appendChild(wrap);
+    var prev = el("div", "sp-prev"); var cv = el("canvas", "sp-canvas"); prev.appendChild(cv); wrap.appendChild(prev);
+    var card = el("div", "adm-card sp-card"); wrap.appendChild(card);
+    card.appendChild(el("span", "small", "Filmer"));
+    var srcRow = mlChips([["top", "Mina högsta betyg"], ["list", "En lista"], ["pick", "Välj själv"]], cfg.source, function (v) { cfg.source = v; save(); paintSrc(); draw(); });
+    card.appendChild(srcRow);
+    var srcBox = el("div", "sp-src"); card.appendChild(srcBox);
+    card.appendChild(el("span", "small", "Antal"));
+    card.appendChild(mlChips([["6", "6"], ["9", "9"], ["12", "12"], ["16", "16"]], cfg.count, function (v) { cfg.count = v; save(); draw(); }));
+    card.appendChild(el("span", "small", "Format"));
+    card.appendChild(mlChips([["story", "Mobil 9:16"], ["square", "Fyrkant"], ["wide", "Bred"]], cfg.format, function (v) { cfg.format = v; save(); draw(); }));
+    var dl = el("button", "btn primary", "⬇ Spara bild"); dl.type = "button"; card.appendChild(dl);
+    var msg = el("p", "small"); card.appendChild(msg);
+    var lists = null;
+    async function paintSrc() {
+      srcBox.innerHTML = "";
+      if (cfg.source === "list") {
+        if (!lists) { var o = await api("/api/local/my-lists").catch(function () { return { mine: [], shared: [] }; }); lists = (o.mine || []).concat(o.shared || []); }
+        var sel = el("select"); sel.setAttribute("aria-label", "Lista");
+        if (!lists.length) sel.appendChild(el("option", null, "Du har inga listor än"));
+        lists.forEach(function (l) { var op = el("option", null, l.name); op.value = l.id; if (String(l.id) === String(cfg.list)) op.selected = true; sel.appendChild(op); });
+        if (!cfg.list && lists[0]) cfg.list = String(lists[0].id);
+        sel.addEventListener("change", function () { cfg.list = sel.value; save(); draw(); });
+        srcBox.appendChild(sel);
+      } else if (cfg.source === "pick") {
+        var chosen = el("div", "sp-chosen");
+        function paintChosen() {
+          chosen.innerHTML = "";
+          cfg.ids.forEach(function (id, k) {
+            var b = el("button", "ml-chip on", "✕ " + (cfg.names && cfg.names[id] || id)); b.type = "button";
+            b.addEventListener("click", function () { cfg.ids.splice(k, 1); save(); paintChosen(); draw(); });
+            chosen.appendChild(b);
+          });
+        }
+        srcBox.appendChild(titlePicker(function (id) {
+          if (cfg.ids.indexOf(id) < 0 && cfg.ids.length < 16) cfg.ids.push(id);
+          var inp = srcBox.querySelector("input"); var hit = srcBox.querySelector(".cp-hits button span");
+          cfg.names = cfg.names || {}; if (hit) cfg.names[id] = hit.textContent;
+          inp.value = ""; srcBox.querySelector(".cp-hits").innerHTML = "";
+          save(); paintChosen(); draw();
+        }, "Lägg till en film …", true));
+        srcBox.appendChild(chosen); paintChosen();
+      }
+    }
+    var SIZES = { story: [1080, 1920], square: [1080, 1080], wide: [1920, 1080] };
+    function loadImg(path) {
+      return new Promise(function (res) {
+        if (!path) return res(null);
+        fetch("/api/local/tmdb-img/w342/" + path.replace(/^\//, ""), { headers: { Authorization: "Bearer " + token() } })
+          .then(function (r) { return r.ok ? r.blob() : null; })
+          .then(function (b) { if (!b) return res(null); var im = new Image(); im.onload = function () { res(im); }; im.onerror = function () { res(null); }; im.src = URL.createObjectURL(b); })
+          .catch(function () { res(null); });
+      });
+    }
+    var drawSeq = 0;
+    async function draw() {
+      var my = ++drawSeq; msg.textContent = "Ritar …"; dl.disabled = true;
+      var q = "/api/local/taste-poster?source=" + cfg.source + "&count=" + cfg.count + (cfg.source === "list" ? "&list=" + cfg.list : "") + (cfg.source === "pick" ? "&ids=" + cfg.ids.join(",") : "");
+      var d;
+      try { d = await api(q); } catch (e) { msg.textContent = e.message; return; }
+      if (my !== drawSeq) return;
+      var imgs = await Promise.all(d.items.map(function (x) { return loadImg(x.poster_path); }));
+      if (my !== drawSeq) return;
+      var sz = SIZES[cfg.format], W = sz[0], H = sz[1];
+      cv.width = W; cv.height = H; var c = cv.getContext("2d");
+      var g = c.createLinearGradient(0, 0, W * 0.3, H); g.addColorStop(0, "#1d1b24"); g.addColorStop(1, "#09090b");
+      c.fillStyle = g; c.fillRect(0, 0, W, H);
+      var pad = Math.round(W * 0.06), top = Math.round(H * (cfg.format === "story" ? 0.12 : 0.17)), bottom = Math.round(H * 0.1);
+      c.fillStyle = "#f5c518"; c.font = "700 " + Math.round(W * (cfg.format === "wide" ? 0.03 : 0.05)) + "px 'Fraunces', Georgia, serif";
+      c.textBaseline = "alphabetic";
+      c.fillText("🎟 " + (meUser().username || "Min") + "s filmsmak " + new Date().getFullYear(), pad, top - Math.round(H * 0.03));
+      var n = imgs.length;
+      if (!n) { c.fillStyle = "#aaa"; c.font = "400 40px sans-serif"; c.fillText(cfg.source === "top" ? "Betygsätt några filmer först" : "Inga filmer att visa", pad, H / 2); }
+      else {
+        var aw = W - 2 * pad, ah = H - top - bottom, best = null;
+        for (var cols = 1; cols <= n; cols++) {
+          var rows = Math.ceil(n / cols), gap = Math.round(W * 0.012);
+          var cw = (aw - gap * (cols - 1)) / cols, ch = cw * 1.5;
+          if (ch * rows + gap * (rows - 1) > ah) { ch = (ah - gap * (rows - 1)) / rows; cw = ch / 1.5; }
+          if (!best || cw > best.cw) best = { cols: cols, rows: rows, cw: cw, ch: ch, gap: gap };
+        }
+        var gw = best.cols * best.cw + (best.cols - 1) * best.gap, gh = best.rows * best.ch + (best.rows - 1) * best.gap;
+        var x0 = (W - gw) / 2, y0 = top + (ah - gh) / 2;
+        imgs.forEach(function (im, k) {
+          var x = x0 + (k % best.cols) * (best.cw + best.gap), y = y0 + Math.floor(k / best.cols) * (best.ch + best.gap);
+          c.save(); c.beginPath(); if (c.roundRect) c.roundRect(x, y, best.cw, best.ch, 12); else c.rect(x, y, best.cw, best.ch); c.clip();
+          if (im) c.drawImage(im, x, y, best.cw, best.ch); else { c.fillStyle = "#2a2833"; c.fillRect(x, y, best.cw, best.ch); c.fillStyle = "#ddd"; c.font = "500 28px sans-serif"; c.fillText(d.items[k].title.slice(0, 18), x + 12, y + 40); }
+          c.restore();
+        });
+      }
+      c.fillStyle = "rgba(244,239,230,.7)"; c.font = "500 " + Math.round(W * (cfg.format === "wide" ? 0.016 : 0.028)) + "px sans-serif";
+      c.fillText(d.tags.join(" · "), pad, H - bottom / 2);
+      c.textAlign = "right"; c.fillStyle = "rgba(244,239,230,.45)"; c.fillText("Filmkväll", W - pad, H - bottom / 2); c.textAlign = "left";
+      msg.textContent = ""; dl.disabled = !n;
+    }
+    dl.addEventListener("click", function () {
+      cv.toBlob(function (b) {
+        var a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "filmsmak-" + new Date().getFullYear() + ".png";
+        document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      }, "image/png");
+    });
+    await paintSrc(); draw();
   }
 
   async function newsView(root) {
@@ -5803,7 +6120,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|filmgata|smaktest|smakposter|senast-visade|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
   /* Fliktiteln: appens egna sidor har engelska titlar ("Movie Discovery, Ratings & Lists | Filmkväll").
      Där står det bara Filmkväll; våra egna vyer sätter svenska titlar själva och lämnas i fred. */
@@ -5904,6 +6221,10 @@
     else if ((m = /^\/maraton\/(serie|lista)\/(\d+)$/.exec(p))) job = marathonView(root, m[1], m[2]);
     else if (p === "/jamfor") job = compareView(root);
     else if (p === "/topplistor") job = toplistsView(root);
+    else if (p === "/filmgata") job = riddleView(root);
+    else if (p === "/smaktest") job = tasteTestView(root);
+    else if (p === "/smakposter") job = tastePosterView(root);
+    else if (p === "/senast-visade") job = recentView(root);
     else if (p === "/swipe") job = swipeView(root, null);
     else if ((m = /^\/swipe\/([A-Za-z0-9]{4,8})$/.exec(p))) job = swipeView(root, m[1].toUpperCase());
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);

@@ -138,6 +138,14 @@
     "Search movies...": "Sök filmer …", "Search movies to add...": "Sök filmer att lägga till …",
     "Search a movie to start the graph...": "Sök en film att starta grafen med …", "Copy link": "Kopiera länk",
     "Hide watched": "Dölj sedda", "Watched": "Sedd", "Watchlist": "Bevakning",
+    "Saved filters": "Sparade filter", "Save current filters": "Spara nuvarande filter", "Save current": "Spara nuvarande",
+    "No saved filters yet. Set up filters, then use Save current.": "Inga sparade filter än. Välj filter och tryck Spara.",
+    "Delete saved filter?": "Ta bort det sparade filtret?", "Overwrite saved filter?": "Skriv över det sparade filtret?",
+    "Overwrite": "Skriv över", "Could not delete. Try again.": "Kunde inte ta bort. Försök igen.",
+    "Could not overwrite. Try again.": "Kunde inte skriva över. Försök igen.", "Could not save. Try again.": "Kunde inte spara. Försök igen.",
+    "Name is required.": "Ange ett namn.", "You already have a saved filter with that name.": "Du har redan ett filter som heter så.",
+    "Saved filters are not available right now.": "Sparade filter går inte att nå just nu.",
+    "Saved filters are not available yet": "Sparade filter finns inte än",
     "You might also enjoy": "Du kanske också gillar", "Based on multiple films": "Utifrån flera filmer",
     "Movie graph": "Filmgraf", "Movie Graph": "Filmgraf", "Your pick": "Ditt val", "Your picks": "Dina val",
     "Choose 1 movie and get up to 8 like it.": "Välj en film och få upp till 8 liknande.",
@@ -1169,6 +1177,10 @@
   var MYLIST_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h8M3 6h.01M3 12h.01M3 18h.01M19 16v6M16 19h6"/></svg>';
   var FRANCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="6" height="12" rx="1"/><rect x="9" y="6" width="6" height="12" rx="1"/><rect x="16" y="6" width="6" height="12" rx="1"/></svg>';
   var TOP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>';
+  var RIDDLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg>';
+  var TASTE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/></svg>';
+  var IMAGE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>';
+  var CLOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
   var SWIPE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="16" rx="2" transform="rotate(-8 12 11)"/><path d="M9 21h8"/></svg>';
   var NEWS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h13a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
   var SPARK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>';
@@ -1760,6 +1772,10 @@
     last = addMenuItem(profile, last, "fd-menu-mylists", "/mina-listor", "Mina listor", MYLIST_ICON);
     last = addMenuItem(profile, last, "fd-menu-franchises", "/filmserier", "Filmserier", FRANCH_ICON);
     last = addMenuItem(profile, last, "fd-menu-toplists", "/topplistor", "Topplistor", TOP_ICON);
+    last = addMenuItem(profile, last, "fd-menu-riddle", "/filmgata", "Dagens filmgåta", RIDDLE_ICON);
+    last = addMenuItem(profile, last, "fd-menu-recent", "/senast-visade", "Senast visade", CLOCK_ICON);
+    last = addMenuItem(profile, last, "fd-menu-tastetest", "/smaktest", "Smaktest", TASTE_ICON);
+    last = addMenuItem(profile, last, "fd-menu-poster", "/smakposter", "Smakposter", IMAGE_ICON);
     last = addMenuItem(profile, last, "fd-menu-swipe", "/swipe", "Filmval tillsammans", SWIPE_ICON);
     last = addMenuItem(profile, last, "fd-menu-cal", "/kalender", "Kalender", CAL_ICON);
     // Nytt (torrentflödet): bara administratörer och konton med behörigheten torrent
@@ -2320,4 +2336,31 @@
     .then(function (c) { cfg = c; handleAuthRoutes(); })
     .catch(function () {});
   setInterval(tick, 800);
+
+  /* ---------- Senast visade: originalets lista (recentlyViewedMovies) synkas med servern ---------- */
+  (function () {
+    var KEY = "recentlyViewedMovies", lastSent = null, busy = false;
+    function readLocal() { try { return JSON.parse(localStorage.getItem(KEY) || "[]") || []; } catch (e) { return []; } }
+    async function sync(first) {
+      if (busy || !localStorage.getItem("access_token")) return;
+      var raw = localStorage.getItem(KEY) || "[]";
+      if (!first && raw === lastSent) return;
+      busy = true;
+      try {
+        var r = await api("/api/local/recent", { method: "POST", body: { items: readLocal() } });
+        if (r.ok && r.data && Array.isArray(r.data.items)) {
+          var now = localStorage.getItem(KEY) || "[]";
+          if (now === raw) {          // ingen ny titel under tiden: skriv tillbaka den sammanslagna listan
+            var merged = JSON.stringify(r.data.items);
+            try { localStorage.setItem(KEY, merged); } catch (e) {}
+            lastSent = merged;
+          }
+        }
+      } catch (e) {}
+      busy = false;
+    }
+    setTimeout(function () { sync(true); }, 2500);
+    setInterval(function () { if (!document.hidden) sync(false); }, 20000);
+    document.addEventListener("visibilitychange", function () { if (document.hidden) sync(false); else sync(true); });
+  })();
 })();

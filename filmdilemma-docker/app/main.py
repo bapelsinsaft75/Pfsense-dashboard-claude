@@ -36,7 +36,7 @@ from . import swipe
 from . import newsletter
 from . import torrents
 from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv
-from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import, explore, plexcoll
+from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import, explore, plexcoll, riddle, prefs, taste
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -4491,6 +4491,139 @@ async def plex_collection(request):
         return err("Plex svarade inte som väntat. Försök igen om en stund.", 502)
 
 
+# ------------------------------------------------------------------ omgång 3
+
+def _call(fn, *args, errs=(riddle.RiddleError, prefs.PrefError, ValueError)):
+    try:
+        return ok(fn(*args))
+    except errs as ex:
+        return err(str(ex), getattr(ex, "status", 400))
+
+
+@route("/api/local/riddle", methods=("GET",))
+def riddle_get(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    return _call(riddle.state, u["id"])
+
+
+@route("/api/local/riddle/guess", methods=("POST",))
+def riddle_guess(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    if rate_limited(request, "riddle", 60, 600):
+        return err("För många gissningar. Vänta en stund.", 429)
+    return _call(riddle.guess, u["id"], (body_sync(request) or {}).get("movie_id"))
+
+
+@route("/api/local/riddle/give-up", methods=("POST",))
+def riddle_give_up(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    return _call(riddle.give_up, u["id"])
+
+
+@route("/api/local/riddle/leaderboard", methods=("GET",))
+def riddle_board(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    m = request.query_params.get("month") or None
+    if m and not re.fullmatch(r"\d{4}-\d{2}", m):
+        m = None
+    return ok(riddle.leaderboard(u["id"], m))
+
+
+@route("/api/local/recent", methods=("GET", "POST", "DELETE"))
+def recent_views(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    if request.method == "GET":
+        return ok({"items": prefs.recent_get(u["id"])})
+    if request.method == "DELETE":
+        return ok({"items": prefs.recent_clear(u["id"])})
+    return _call(lambda: {"items": prefs.recent_merge(u["id"], (body_sync(request) or {}).get("items"))})
+
+
+@route("/api/v1/me/saved-filters/", methods=("GET", "POST"))
+def saved_filters(request):
+    """Filterpanelens Sparade/Spara (originalets API)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    if request.method == "GET":
+        return ok(prefs.filters_list(u["id"]))
+    b = body_sync(request) or {}
+    return _call(prefs.filter_create, u["id"], b.get("name"), b.get("filters"))
+
+
+@route("/api/v1/me/saved-filters/{fid:int}", methods=("PUT", "PATCH", "DELETE"))
+def saved_filter_one(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    fid = request.path_params["fid"]
+    if request.method == "DELETE":
+        return _call(lambda: (prefs.filter_delete(fid, u["id"]), {"ok": True})[1])
+    return _call(prefs.filter_update, fid, u["id"], body_sync(request) or {})
+
+
+@route("/api/local/taste-test", methods=("GET", "POST"))
+def taste_test(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    if request.method == "GET":
+        return ok(taste.test_cards(u["id"]))
+    b = body_sync(request) or {}
+    return _call(taste.answer, u["id"], b.get("movie_id"), b.get("answer"))
+
+
+@route("/api/local/taste-poster", methods=("GET",))
+def taste_poster(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    q = request.query_params
+    ids = [x for x in (q.get("ids") or "").split(",") if x.isdigit()]
+    return _call(taste.poster_data, u["id"], q.get("source") or "top", q.get("list") if (q.get("list") or "").isdigit() else None,
+                 ids, _int(q.get("count"), 9))
+
+
+_IMG_CACHE = {}
+
+
+@route("/api/local/tmdb-img/{size}/{file}", methods=("GET",))
+async def tmdb_img(request):
+    """TMDB-affischer via servern, så att smakpostern kan ritas och sparas som bild i webbläsaren."""
+    u, e = require_user(request)
+    if e:
+        return e
+    size, file = request.path_params["size"], request.path_params["file"]
+    if size not in ("w185", "w342", "w500") or not re.fullmatch(r"[A-Za-z0-9_-]{5,64}\.(jpg|png)", file):
+        return err("Finns inte.", 404)
+    key = size + "/" + file
+    data = _IMG_CACHE.get(key)
+    if data is None:
+        try:
+            async with httpx.AsyncClient(timeout=15) as c:
+                r = await c.get("https://image.tmdb.org/t/p/" + key)
+            if r.status_code != 200 or len(r.content) > 3_000_000:
+                return err("Bilden kunde inte hämtas.", 404)
+            data = r.content
+        except httpx.HTTPError:
+            return err("Bilden kunde inte hämtas.", 502)
+        if len(_IMG_CACHE) > 300:
+            _IMG_CACHE.pop(next(iter(_IMG_CACHE)))
+        _IMG_CACHE[key] = data
+    return Response(data, media_type="image/png" if file.endswith(".png") else "image/jpeg",
+                    headers={"Cache-Control": "private, max-age=86400"})
+
+
 MOBILE_THEMES = ("A", "B")
 
 
@@ -5634,6 +5767,8 @@ async def lifespan(app):
     userlists.init()
     explore.init()
     plexcoll.init()
+    riddle.init()
+    prefs.init()
     try:
         plex.seal_stored_tokens()
     except Exception as ex:  # noqa: BLE001

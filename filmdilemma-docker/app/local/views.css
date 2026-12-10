@@ -1182,3 +1182,65 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .mr-card .pc-box{margin:12px 0 0;grid-column:1/-1}
 .sw-coll{margin:14px 0}
 .sw-coll-off{display:none}
+
+/* Dagens filmgåta */
+.rd-count{color:var(--fd-muted,#a9a39a);font-size:14px}
+.rd-area{display:flex;flex-direction:column;gap:12px;margin:8px 0}
+.rd-area .cp-pick{max-width:none}
+.rd-hints{display:flex;flex-wrap:wrap;gap:8px}
+.rd-hints span{background:rgba(245,197,24,.12);border:1px solid rgba(245,197,24,.35);border-radius:999px;padding:4px 12px;font-size:14px}
+.rd-table{display:flex;flex-direction:column;gap:6px;overflow-x:auto}
+.rd-row{display:grid;grid-template-columns:minmax(150px,1.6fr) repeat(5,minmax(72px,1fr));gap:6px;align-items:stretch;min-width:560px}
+.rd-t{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;min-width:0}
+.rd-t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-p{width:30px;height:45px;border-radius:4px;object-fit:cover;flex:none}
+.rd-c{display:flex;align-items:center;justify-content:center;gap:4px;text-align:center;border-radius:8px;padding:6px 4px;font-size:13px;line-height:1.2;min-height:45px}
+.rd-h{min-height:0;padding:0;color:var(--fd-muted,#a9a39a);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.rd-hrow .rd-t{color:var(--fd-muted,#a9a39a);font-size:12px;font-weight:400;text-transform:uppercase;letter-spacing:.04em}
+.rd-ok{background:#1f7a45;color:#fff}
+.rd-near{background:#a5800f;color:#fff}
+.rd-no{background:rgba(255,255,255,.08)}
+.rd-arrow{font-size:15px}
+.rd-win .rd-t{color:#3ecf7a}
+.rd-dot{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin:0 3px 0 8px}
+.rd-dot.rd-ok{margin-left:0}
+.rd-giveup{align-self:flex-start;background:none;border:0;color:inherit;text-decoration:underline;opacity:.7;cursor:pointer;padding:0}
+.rd-answer{display:flex;gap:16px;align-items:flex-start;padding:14px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1)}
+.rd-ap{width:110px;border-radius:8px;flex:none}
+.rd-res{font-weight:700;font-size:18px;margin:0 0 4px}
+.rd-at{font-size:20px;font-weight:700}
+.rd-tag{font-style:italic;opacity:.8}
+.rd-board{margin-top:24px}
+.rd-lb{width:100%;border-collapse:collapse;font-size:14px}
+.rd-lb th,.rd-lb td{text-align:left;padding:7px 8px;border-bottom:1px solid rgba(255,255,255,.08)}
+.rd-lb th{color:var(--fd-muted,#a9a39a);font-weight:500;font-size:12px;text-transform:uppercase}
+.rd-lb tr.me td{color:#f5c518;font-weight:600}
+
+/* Senast visade */
+.rv-list{list-style:none;padding:0;margin:8px 0;display:flex;flex-direction:column;gap:6px}
+.rv-item{display:flex;gap:12px;align-items:center;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,.03);color:inherit;text-decoration:none}
+.rv-item:hover{background:rgba(255,255,255,.07)}
+.rv-item div{display:flex;flex-direction:column}
+.rv-p{width:36px;height:54px;border-radius:4px;object-fit:cover;flex:none}
+
+/* Smaktest */
+.tt-prog{display:flex;flex-direction:column;gap:6px;margin:10px 0 16px}
+.tt-card{display:flex;gap:20px;align-items:flex-start}
+.tt-p{width:200px;border-radius:10px;flex:none}
+.tt-info h2{margin:0 0 4px}
+.tt-ov{opacity:.85;font-size:15px}
+.tt-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;max-width:420px}
+.tt-note{margin-top:10px;opacity:.7}
+.tt-done{text-align:center;padding:30px 0}
+.tt-done .ml-acts{justify-content:center}
+@media (max-width:640px){.tt-card{flex-direction:column;align-items:center;text-align:center}.tt-p{width:160px}.tt-btns{margin:14px auto 0}}
+
+/* Smakposter */
+.sp-wrap{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
+.sp-prev{flex:1 1 300px;max-width:420px}
+.sp-canvas{width:100%;height:auto;border-radius:12px;border:1px solid rgba(255,255,255,.12);display:block}
+.sp-card{flex:1 1 300px;display:flex;flex-direction:column;gap:8px}
+.sp-card select{width:100%}
+.sp-chosen{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.sp-card .btn.primary{align-self:flex-start;margin-top:8px}
+.ml-plex{margin-left:6px}
