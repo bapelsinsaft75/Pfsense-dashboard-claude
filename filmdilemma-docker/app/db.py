@@ -45,6 +45,10 @@ CREATE INDEX IF NOT EXISTS ix_movies_pop ON movies(popularity DESC);
 CREATE INDEX IF NOT EXISTS ix_movies_year ON movies(year);
 CREATE INDEX IF NOT EXISTS ix_movies_vote ON movies(vote_average);
 CREATE INDEX IF NOT EXISTS ix_movies_coll ON movies(collection_id);
+-- Torrents/Plex-matchning slår upp på IMDb-id och titel: utan index gick hela tabellen igenom (sekunder)
+CREATE INDEX IF NOT EXISTS ix_movies_imdb ON movies(imdb_id);
+CREATE INDEX IF NOT EXISTS ix_movies_ltitle ON movies(lower(title));
+CREATE INDEX IF NOT EXISTS ix_movies_lotitle ON movies(lower(original_title));
 
 CREATE TABLE IF NOT EXISTS people (
     id INTEGER PRIMARY KEY,

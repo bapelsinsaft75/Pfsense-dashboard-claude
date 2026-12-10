@@ -3814,7 +3814,8 @@ async def local_torrents(request):
                    "qbittorrent": bool(config.QBITTORRENTS and any(q["url"] for q in config.QBITTORRENTS))})
     force = request.query_params.get("refresh") == "1"
     rows, errors = await torrents.items(force=force)
-    return ok({"configured": True, "items": torrents.public(rows, u), "errors": errors if u["is_admin"] else
+    items = await bg.run_db(torrents.public, rows, u)      # titelmatchningen läser mycket i databasen: inte i event loopen
+    return ok({"configured": True, "items": items, "errors": errors if u["is_admin"] else
                (["Ett av flödena kunde inte hämtas just nu."] if errors else []),
                "feeds": len(config.TORRENT_FEEDS),
                "qbittorrent": bool(config.QBITTORRENTS and any(q["url"] for q in config.QBITTORRENTS)),
@@ -5816,10 +5817,26 @@ async def import_if_empty():
         log.info("Inga listor finns – bygger listor.")
         await asyncio.to_thread(tmdb_import.build_lists_standalone)
 
+_INFLIGHT = {}     # id(scope) -> (metod sökväg, start) för vakten nedan
+
+
+async def _loop_watchdog():
+    """Loggar när event loopen stått still (då svarar servern inte alls och HAProxy ger 503) och vilka anrop som pågick."""
+    while True:
+        t = time.monotonic()
+        await asyncio.sleep(0.5)
+        lag = time.monotonic() - t - 0.5
+        if lag > 1.0:
+            now = time.monotonic()
+            busy = sorted(((now - st, p) for p, st in _INFLIGHT.values()), reverse=True)[:5]
+            log.warning("Servern stod still %.1f s. Pågående anrop: %s", lag,
+                        ", ".join(f"{p} ({d:.1f} s)" for d, p in busy) or "inga (bakgrundsjobb)")
+
 
 @contextlib.asynccontextmanager
 async def lifespan(app):
     bg.set_main_loop()
+    app.state.fd_watchdog = asyncio.create_task(_loop_watchdog())   # referens kvar så att den inte städas bort
     db.init()
     accounts.migrate_limits()
     userlists.init()
@@ -6053,7 +6070,12 @@ class SecurityMiddleware:
                 resp = Response(status_code=401)
             return await resp(scope, receive, send_with_headers)
         scope["fd_uid"] = user["id"] if user else None
-        return await self.app(scope, receive, send_with_headers)
+        key = id(scope)
+        _INFLIGHT[key] = (f"{request.method} {path}", time.monotonic())
+        try:
+            return await self.app(scope, receive, send_with_headers)
+        finally:
+            _INFLIGHT.pop(key, None)
 
 
 class DedupeMiddleware:

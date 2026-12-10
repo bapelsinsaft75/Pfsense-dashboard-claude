@@ -555,7 +555,7 @@ async def grab_status(user_row):
         p = parse_name(g["title"] or "")
         rows.append({"id": g["item_id"], "name": p["name"] or g["title"], "year": p.get("year"),
                      "kind": g["kind"] or "movie", "imdb": None})
-    match, in_plex = _matches(rows) if rows else ({}, set())
+    match, in_plex = await asyncio.to_thread(_matches, rows) if rows else ({}, set())
     out = []
     for g, r in zip(grabs, rows):
         p = parse_name(g["title"] or "")
