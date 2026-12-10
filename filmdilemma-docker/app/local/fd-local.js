@@ -226,7 +226,7 @@
     "Cookies keep you signed in, and analytics show which pages work.": "Kakor håller dig inloggad, och statistiken visar vilka sidor som fungerar.",
     "Privacy Policy": "Integritetspolicy", "Watch on Amazon": "Se på Amazon", "Ask": "Fråga",
     "Find your next movie on Filmkväll": "Hitta din nästa film på Filmkväll", "Find your next movie": "Hitta din nästa film",
-    "Describe your dilemma": "Beskriv ditt filmdilemma", "Watch the tour": "Se rundturen", "Advanced": "Avancerat",
+    "Describe your dilemma": "Hjälp mig hitta", "Describe it": "Hjälp mig hitta", "Watch the tour": "Se rundturen", "Advanced": "Avancerat",
     "Hide advanced": "Dölj avancerat", "View all": "Visa alla", "TSPDT Top 1000": "TSPDT topp 1000", "View list": "Visa listan",
     "Documentaries": "Dokumentärer", "Movie lists": "Filmlistor", "View all lists": "Visa alla listor",
     "From the critics' polls": "Från kritikeromröstningarna", "Shuffle": "Blanda", "Rated highest": "Högst betyg",
@@ -241,7 +241,7 @@
     "This website uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.": "Den här sajten använder TMDB och TMDB:s API men är inte godkänd, certifierad eller på annat sätt stödd av TMDB.",
     "Recently viewed": "Senast visade", "Random movie settings": "Inställningar för slumpad film", "Buy me a coffee": "Bjud på en kaffe",
     "Search movie or tv-show": "Sök film eller serie", "Open The Fixer chat": "Öppna The Fixer", "New chat": "Ny chatt",
-    "Your chats": "Dina chattar", "Expand The Fixer chat": "Förstora The Fixer", "Minimize The Fixer": "Minimera The Fixer",
+    "Your chats": "Dina chattar", "Expand The Fixer chat": "Förstora The Fixer", "Minimize The Fixer": "Stäng The Fixer",
     "Copy message": "Kopiera meddelandet", "Report this answer": "Rapportera svaret", "Privacy details": "Integritetsdetaljer",
     "Open menu": "Öppna menyn", "Filters": "Filter", "Play Trailer": "Spela trailer", "Previous lists": "Föregående listor",
     "Save this list": "Spara listan", "Next lists": "Nästa listor", "Previous collections": "Föregående samlingar",
@@ -2213,10 +2213,42 @@
     document.querySelectorAll('[role="tab"]').forEach(function (t) {
       if (/^\s*shop/i.test(t.textContent || "")) hide(t);
     });
-    // Startsidan: originalets AI-funktion och rundtur
+    // Startsidan: originalets rundtur bort; "Describe your dilemma" blir "Hjälp mig hitta" som öppnar The Fixer
+    // Fixer-fliken i kanten finns (stängd: "Open…", öppen: "Minimize…") = The Fixer är påslagen
+    var fixerTab = document.querySelector('button.fixed[aria-label="Open The Fixer chat"], button.fixed[aria-label="Öppna The Fixer"], ' +
+                                          'button.fixed[aria-label="Minimize The Fixer"], button.fixed[aria-label="Stäng The Fixer"]');
+    // Mobilen har ingen sådan knapp i originalet: lägg en egen i vänstra kolumnen
+    var phoneRow = document.querySelector("main [data-fd-home-phone-row]");
+    if (phoneRow && fixerTab && phoneRow.firstElementChild && !phoneRow.querySelector(".fd-help-find")) {
+      var hb = document.createElement("button"); hb.type = "button"; hb.textContent = "Hjälp mig hitta";
+      phoneRow.firstElementChild.appendChild(hb);
+    }
     document.querySelectorAll("main button, main a").forEach(function (b) {
-      // (texten kan redan vara översatt: "Se rundturen" / "Beskriv ditt filmdilemma")
-      if (/^\s*(describe your dilemma|beskriv ditt filmdilemma|watch the tour|take the tour|se rundturen|videorundtur)\s*$/i.test(b.textContent || "")) hide(b);
+      var t = (b.textContent || "").trim();
+      if (/^(watch the tour|take the tour|se rundturen|videorundtur)$/i.test(t)) {
+        hide(b);
+        var sep = b.previousElementSibling;      // mobilens "·" mellan knapparna
+        if (sep && sep.getAttribute("aria-hidden") === "true" && /^\W*$/.test(sep.textContent || "")) hide(sep);
+      } else if (/^(describe your dilemma|describe it|beskriv ditt filmdilemma|hjälp mig hitta)$/i.test(t)) {
+        if (!fixerTab) { b.style.display = "none"; return; }
+        if (b.style.display) b.style.display = "";      // texten översätts av translateSv (SV-listan)
+        if (!b.classList.contains("fd-help-find")) {
+          b.classList.add("fd-help-find");
+          b.addEventListener("click", function (e) {
+            // Samma som att klicka på Fixer-fliken i kanten (är rutan redan öppen händer inget)
+            e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+            var tab = document.querySelector('button[aria-label="Open The Fixer chat"], button[aria-label="Öppna The Fixer"]');
+            if (tab) tab.click();
+          }, true);
+        }
+        // Dator: knappen ska ligga tätt intill "Vad ska jag se?" (som står kvar i mitten)
+        var cta = document.querySelector("main .fd-home-solve-primary");
+        if (cta && !b.closest("[data-fd-home-phone-row]")) {
+          var gap = cta.getBoundingClientRect().left - (b.getBoundingClientRect().right - (b._fdShift || 0)) - 12;
+          var sh = gap > 0 ? Math.round(gap) : 0;
+          if (sh !== (b._fdShift || 0)) { b._fdShift = sh; b.style.transform = sh ? "translateX(" + sh + "px)" : ""; }
+        }
+      }
     });
     // Originalets eget betyg ("Film Dilemma: 6/10")
     document.querySelectorAll("main span").forEach(function (sp) {
