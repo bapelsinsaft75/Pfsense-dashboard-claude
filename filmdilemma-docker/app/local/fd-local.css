@@ -597,6 +597,6 @@ body.fd-searching #fd-top10{display:none}
 .fd-addlist-list small{color:rgba(244,239,230,.55)}
 .fd-addlist-empty{color:rgba(244,239,230,.65);padding:4px 0}
 .fd-addlist-all{display:inline-block;margin-top:10px}
-.fd-addlist-save{width:100%;justify-content:center;margin:0 0 4px}
+.fd-addlist-save{display:flex;width:auto!important;min-width:0!important;margin:-4px 0 14px auto;padding:6px 18px!important;font-size:13px!important;min-height:0!important;height:auto!important;justify-content:center}
 .fd-addlist-save[hidden]{display:none}
 .fd-addlist-ok{color:#3ecf7a!important}
