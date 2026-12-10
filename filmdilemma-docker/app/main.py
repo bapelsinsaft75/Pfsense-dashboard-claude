@@ -36,7 +36,7 @@ from . import swipe
 from . import newsletter
 from . import torrents
 from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv
-from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import
+from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import, explore
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -3120,6 +3120,7 @@ async def local_movie_status(request):
         "logged_in": bool(u),
         "is_admin": bool(u and u["is_admin"]),
         "plex_configured": plex.configured(),
+        "collection": explore.movie_collection(mid) if mid < db.TV_OFFSET else None,
     })
 
 
@@ -4370,6 +4371,92 @@ def import_ratings_apply(request):
         return err(str(ex))
 
 
+# ------------------------------------------------------------------ filmserier, maraton, jämför, topplistor
+
+def _int(v, default=0):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+@route("/api/local/franchises", methods=("GET",))
+def franchises_index(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    qp = request.query_params
+    return ok(explore.franchises((qp.get("q") or "").strip()[:100], qp.get("sort") or "popularity",
+                                 max(0, _int(qp.get("offset"))), qp.get("plex") == "1"))
+
+
+@route("/api/local/franchises/{cid:int}", methods=("GET",))
+async def franchise_get(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    cid = request.path_params["cid"]
+    try:
+        await asyncio.wait_for(asyncio.shield(bg.run_isolated(explore.refresh_collection, cid)), timeout=12)
+    except asyncio.TimeoutError:
+        log.info("Filmserie %s: TMDB tog för lång tid, visar det som finns", cid)
+    d = await bg.run_db(explore.franchise, cid, u["id"])
+    if not d:
+        return err("Filmserien finns inte.", 404)
+    return ok(d)
+
+
+@route("/api/local/franchises/{cid:int}/save-list", methods=("POST",))
+def franchise_save_list(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        pid = explore.save_as_list(request.path_params["cid"], u["id"], bool((body_sync(request) or {}).get("shared")))
+    except userlists.ListError as ex:
+        return err(str(ex), ex.status)
+    return ok({"id": pid})
+
+
+@route("/api/local/marathon/{kind}/{ident:int}", methods=("GET",))
+def marathon_get(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    d = explore.marathon(request.path_params["kind"], request.path_params["ident"], u["id"])
+    if not d:
+        return err("Hittade inget att planera.", 404)
+    return ok(d)
+
+
+@route("/api/local/compare", methods=("GET",))
+def compare_get(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    qp = request.query_params
+    a, b = _int(qp.get("a")), _int(qp.get("b"))
+    if not a:
+        return err("Välj en titel.")
+    d = explore.compare(a, b or None, u["id"])
+    if not d["a"]:
+        return err("Titeln finns inte.", 404)
+    return ok(d)
+
+
+@route("/api/local/toplists", methods=("GET",))
+def toplists_get(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    qp = request.query_params
+    kind = qp.get("kind") or explore.TOPLISTS[0][0]
+    rows = explore.toplist(kind, qp.get("plex") == "1")
+    if rows is None:
+        return err("Okänd topplista.", 404)
+    return ok({"kind": kind, "lists": [{"key": k, "label": l, "info": i} for k, l, i in explore.TOPLISTS], "rows": rows})
+
+
 MOBILE_THEMES = ("A", "B")
 
 
@@ -5511,6 +5598,7 @@ async def lifespan(app):
     db.init()
     accounts.migrate_limits()
     userlists.init()
+    explore.init()
     try:
         plex.seal_stored_tokens()
     except Exception as ex:  # noqa: BLE001

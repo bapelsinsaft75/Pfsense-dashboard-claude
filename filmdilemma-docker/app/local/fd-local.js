@@ -584,6 +584,13 @@
       }
     }
     if (!children.fdLinks) linkBadges(st, children);
+    if (st.logged_in && !extraClass && st.collection) {
+      children.push(el("a", { class: "fd-plex-link fd-coll-link", href: "/filmserier/" + st.collection.id,
+        text: "Del " + st.collection.pos + " av " + st.collection.count + " i " + st.collection.name + " ›" }));
+    }
+    if (st.logged_in && !extraClass) {
+      children.push(el("a", { class: "fd-plex-link fd-cmp-link", href: "/jamfor?a=" + mid, text: "⇄ Jämför" }));
+    }
     if (st.logged_in && !extraClass) {
       var al = el("button", { type: "button", class: "fd-plex-link fd-addlist-open", text: "+ Lägg till i lista" });
       al.addEventListener("click", function () { openAddToList(mid); });
@@ -1160,6 +1167,8 @@
      Tema B: samma snabbval överst i profilmenyn. Admin väljer under Teman. */
   var CAL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
   var MYLIST_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h8M3 6h.01M3 12h.01M3 18h.01M19 16v6M16 19h6"/></svg>';
+  var FRANCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="6" height="12" rx="1"/><rect x="9" y="6" width="6" height="12" rx="1"/><rect x="16" y="6" width="6" height="12" rx="1"/></svg>';
+  var TOP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>';
   var SWIPE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="16" rx="2" transform="rotate(-8 12 11)"/><path d="M9 21h8"/></svg>';
   var NEWS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h13a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
   var SPARK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>';
@@ -1751,6 +1760,8 @@
     // "För dig" finns redan i toppmenyn (dator) och flikraden (mobil) – inte en gång till här
     var oldFy = document.getElementById("fd-menu-foryou"); if (oldFy) oldFy.remove();
     last = addMenuItem(profile, last, "fd-menu-mylists", "/mina-listor", "Mina listor", MYLIST_ICON);
+    last = addMenuItem(profile, last, "fd-menu-franchises", "/filmserier", "Filmserier", FRANCH_ICON);
+    last = addMenuItem(profile, last, "fd-menu-toplists", "/topplistor", "Topplistor", TOP_ICON);
     last = addMenuItem(profile, last, "fd-menu-swipe", "/swipe", "Filmval tillsammans", SWIPE_ICON);
     last = addMenuItem(profile, last, "fd-menu-cal", "/kalender", "Kalender", CAL_ICON);
     // Nytt (torrentflödet): bara administratörer och konton med behörigheten torrent
