@@ -757,6 +757,48 @@
       return wrap;
     }
     var findOpen = null;                                // önskan vars Hitta i Plex-ruta är öppen
+    /* ⚑ Rapportera fel: på varje önskan tills den finns i Plex. Hamnar hos admin under Meddelanden. */
+    var repOpen = null;
+    function reqReport(it, compact) {
+      var box = el("div", "tg-report rq-report");
+      var r = DATA && DATA.reports && DATA.reports[it.id];
+      if (r) {
+        var lab = r.status === "open" ? "⚑ Felanmäld – admin tittar på det" : r.status === "fixed" ? "✓ Admin har åtgärdat felanmälan" : "Admin: går inte att åtgärda";
+        box.appendChild(el("p", "small tg-rep-state " + r.status, lab));
+        if (r.reply) box.appendChild(el("p", "small tg-rep-reply", "Svar: " + r.reply));
+        if (r.status === "open") return box;
+      }
+      if (it.status === "done" || !(it.mine || it.shared || (DATA && DATA.is_admin))) return r ? box : null;
+      if (repOpen !== it.id) {
+        if (compact) return r ? box : null;
+        var b = el("button", "btn small-btn tg-rep-btn", r ? "⚑ Felanmäl igen" : "⚑ Rapportera fel"); b.type = "button";
+        b.title = "Säg till admin att något har gått fel med nedladdningen";
+        b.addEventListener("click", function (e) { e.stopPropagation(); repOpen = it.id; render(); });
+        box.appendChild(b);
+        return box;
+      }
+      var f = el("form", "tg-rep-form");
+      f.appendChild(el("p", "small", "Admin får en notis och tittar på " + (it.media_type === "tv" ? "serien" : "filmen") + ". Skriv gärna vad som är fel, till exempel att den står still, är fel film eller har dålig kvalitet."));
+      var ta = el("textarea"); ta.rows = 2; ta.maxLength = 1000; ta.placeholder = "Vad är fel? (valfritt)"; ta.setAttribute("aria-label", "Vad är fel");
+      f.appendChild(ta);
+      var acts = el("div", "ml-acts");
+      var send = el("button", "btn small-btn primary", "Skicka till admin"); send.type = "submit";
+      var cancel = el("button", "btn small-btn", "Avbryt"); cancel.type = "button";
+      cancel.addEventListener("click", function () { repOpen = null; render(); });
+      acts.appendChild(send); acts.appendChild(cancel); f.appendChild(acts);
+      var m = el("p", "small"); m.setAttribute("role", "status"); f.appendChild(m);
+      f.addEventListener("submit", async function (e) {
+        e.preventDefault(); send.disabled = true; m.className = "small"; m.textContent = "Skickar …";
+        try {
+          var res = await api("/api/local/requests/item/" + encodeURIComponent(it.id) + "/report", { method: "POST", body: JSON.stringify({ body: ta.value }) });
+          DATA.reports = DATA.reports || {}; DATA.reports[it.id] = res.report; repOpen = null; render();
+        } catch (err) { send.disabled = false; m.className = "small error"; m.textContent = err.message; }
+      });
+      box.appendChild(f);
+      setTimeout(function () { ta.focus(); }, 0);
+      return box;
+    }
+    function addReport(parent, it, compact) { var b = reqReport(it, compact); if (b) parent.appendChild(b); }
     // Admin: visa önskan för andra användare (hamnar under deras Mina önskemål). Inget skickas i deras namn.
     var shareUsers = null, shareOpen = null;
     function shareBox(it, row) {
@@ -1019,6 +1061,7 @@
         panel.appendChild(stepDetail(it, fs, true));
         li.appendChild(panel);
         if (it.deletable) li.appendChild(actions(it, { noSearch: true }));
+        addReport(li, it);
         ul.appendChild(li);
       });
       return ul;
@@ -1054,6 +1097,7 @@
         });
         li.appendChild(tl);
         li.appendChild(actions(it));
+        addReport(li, it);
         ul.appendChild(li);
       });
       return ul;
@@ -1114,6 +1158,7 @@
         if (it.download && it.download.pct != null && it.status === "active") panel.appendChild(rqBar(it.download.pct));
         if (it.status === "done" && openStep[it.id] !== "plex") panel.appendChild(plexBlock(it));
         panel.appendChild(actions(it));
+        addReport(panel, it);
       } else {
         panel.appendChild(el("p", "small", "Välj ett önskemål för att se alla steg."));
       }
@@ -1186,6 +1231,14 @@
           });
           c4.appendChild(pb);
         }
+        var rbox = reqReport(it, true), rrow = null;
+        if (it.status !== "done" && !(DATA.reports && DATA.reports[it.id] && DATA.reports[it.id].status === "open") && repOpen !== it.id
+            && (it.mine || it.shared || DATA.is_admin)) {
+          var rb = el("button", "btn small-btn rq-btn-rep", "⚑"); rb.type = "button";
+          rb.title = "Rapportera fel"; rb.setAttribute("aria-label", "Rapportera fel på " + it.title);
+          rb.addEventListener("click", function () { repOpen = it.id; render(); }); c4.appendChild(rb);
+        }
+        if (rbox) { rrow = el("tr", "rq-d-extra"); var rc = el("td"); rc.colSpan = 4; rc.appendChild(rbox); rrow.appendChild(rc); }
         if (it.deletable) {
           var d = el("button", "btn small-btn rq-btn-x", "✕"); d.type = "button"; d.title = "Ta bort"; d.setAttribute("aria-label", "Ta bort " + it.title);
           d.addEventListener("click", function () { remove(it, d); }); c4.appendChild(d);
@@ -1193,6 +1246,7 @@
         tr.appendChild(c4);
         tb.appendChild(tr);
         if (extra) tb.appendChild(extra);
+        if (rrow) tb.appendChild(rrow);
       });
       t.appendChild(tb); wrap.appendChild(t);
       return wrap;

@@ -3277,7 +3277,73 @@ async def local_requests_view(request):
     u, e = require_user(request)
     if e:
         return e
-    return ok(await requests_view.build(u, request.query_params.get("scope", "mine")))
+    data = await requests_view.build(u, request.query_params.get("scope", "mine"))
+    return ok(dict(data, reports=await bg.run_db(_request_reports, u, data["items"])))
+
+
+def _request_reports(u, items):
+    """Felanmälningar per önskan: {item-id: {status, reply, at}}. Användaren ser sina egna, admin allas.
+    En öppen felanmälan markeras som åtgärdad när önskan finns i Plex."""
+    ids = [i["id"] for i in items]
+    if not ids:
+        return {}
+    conn = db.connect()
+    done = {i["id"] for i in items if i.get("status") == "done"}
+    out = {}
+    q = ("SELECT id, request_key, status, reply, created_at FROM messages WHERE request_key IN (%s)"
+         % ",".join("?" * len(ids)) + ("" if u["is_admin"] else " AND user_id=?") + " ORDER BY created_at")
+    fixed = []
+    for r in conn.execute(q, ids if u["is_admin"] else [*ids, u["id"]]):
+        st = r["status"] or "open"
+        if st == "open" and r["request_key"] in done:
+            st = "fixed"
+            fixed.append(r["id"])
+        out[r["request_key"]] = {"status": st, "reply": r["reply"], "at": r["created_at"]}
+    if fixed:
+        conn.executemany("UPDATE messages SET status='fixed', reply_seen=0 WHERE id=?", [(i,) for i in fixed])
+        conn.commit()
+    return out
+
+
+@route("/api/local/requests/item/{key}/report", methods=("POST",))
+async def local_request_report(request):
+    """Rapportera fel på en önskan som laddas ner (fastnat, fel fil, står still …). Hamnar hos admin under
+    Meddelanden och som push-notis. Den som önskade, den den visas för, eller admin."""
+    u, e = require_user(request)
+    if e:
+        return e
+    key = request.path_params["key"]
+    data = await requests_view.build(u, "all" if u["is_admin"] else "mine")
+    it = next((i for i in data["items"] if i["id"] == key), None)
+    if not it:
+        return err("Önskan finns inte.", 404)
+    if it.get("status") == "done":
+        return err("Den finns redan i Plex. Rapportera problemet från titelns sida i stället.", 409)
+    b = await body_json(request)
+    text = str((b or {}).get("body") or "").strip()[:1000]
+    return await bg.run_db(_save_request_report, u, it, text)
+
+
+def _save_request_report(u, it, text):
+    conn = db.connect()
+    if conn.execute("SELECT 1 FROM messages WHERE request_key=? AND COALESCE(status,'open')='open'", (it["id"],)).fetchone():
+        return err("Den är redan felanmäld – admin tittar på det.", 409)
+    n = conn.execute("SELECT COUNT(*) FROM messages WHERE user_id=? AND created_at>?",
+                     (u["id"], int(time.time()) - 86400)).fetchone()[0]
+    if n >= 10:
+        return err("Du har skickat många rapporter i dag. Försök igen i morgon.", 429)
+    title = (it.get("title") or "Okänd titel") + (f" ({it['year']})" if it.get("year") else "")
+    now = str(it.get("summary") or "").strip()
+    body = PROBLEMS["request"] + (f"\nLäge: {now}" if now else "") + (f"\n{text}" if text else "")
+    conn.execute("""INSERT INTO messages(user_id,username,category,body,created_at,movie_id,title,problem,status,request_key)
+                    VALUES(?,?,?,?,?,?,?,?,'open',?)""",
+                 (u["id"], u["username"], "problem", body, int(time.time()), it.get("movie_id"), title, "request", it["id"]))
+    conn.commit()
+    log.info("Önskan felanmäld av %s: %s", u["username"], title)
+    webpush.notify_admins_bg("⚑ Fel på nedladdning: " + title,
+                             f"{u['username']}: " + (text[:80] if text else now[:80] or "något är fel"),
+                             "/meddelanden", f"reqrep-{it['id']}")
+    return ok({"report": {"status": "open", "reply": None, "at": int(time.time())}})
 
 
 @route("/api/local/wanted", methods=("GET",))
@@ -3932,7 +3998,8 @@ MSG_CATEGORIES = {"bug": "Fel på sidan", "idea": "Idé eller önskemål", "ques
 MSG_LABELS = dict(MSG_CATEGORIES, problem="Problem med titel")
 PROBLEMS = {"play": "Spelar inte", "video": "Fel på bilden", "audio": "Fel på ljudet", "subs": "Undertexter saknas eller är fel",
             "wrong": "Fel film eller avsnitt", "quality": "Dålig kvalitet", "missing": "Avsnitt saknas", "other": "Annat",
-            "import": "Nedladdningen har fastnat – behöver läggas till för hand"}
+            "import": "Nedladdningen har fastnat – behöver läggas till för hand",
+            "request": "Fel på nedladdningen av en önskan"}
 REPORT_STATUS = {"open": "Rapporterad", "fixed": "Åtgärdad", "wontfix": "Går inte att åtgärda"}
 
 
@@ -3999,7 +4066,7 @@ def local_reports(request):
     conn = db.connect()
     if request.method == "GET":
         mid = request.query_params.get("movie_id") or ""
-        problems = {k: v for k, v in PROBLEMS.items() if k != "import"}   # nedladdningar rapporteras från Nedladdningar
+        problems = {k: v for k, v in PROBLEMS.items() if k not in ("import", "request")}   # rapporteras från Önskemål
         if not mid.isdigit():
             return ok({"problems": problems, "reports": []})
         rows = conn.execute("""SELECT * FROM messages WHERE user_id=? AND category='problem' AND movie_id=?
@@ -4022,7 +4089,7 @@ def local_reports(request):
     if not movie and not rk:
         return err("Titeln finns inte.", 404)
     mid = movie["id"] if movie else None
-    problem = b.get("problem") if b.get("problem") in PROBLEMS and b.get("problem") != "import" else None
+    problem = b.get("problem") if b.get("problem") in PROBLEMS and b.get("problem") not in ("import", "request") else None
     if not problem:
         return err("Välj vad som är fel.", 400)
     text = str(b.get("body") or "").strip()[:1000]
