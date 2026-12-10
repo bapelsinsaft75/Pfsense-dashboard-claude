@@ -585,7 +585,7 @@
     }
     if (!children.fdLinks) linkBadges(st, children);
     if (st.logged_in && !extraClass) {
-      var al = el("button", { type: "button", class: "fd-plex-link fd-addlist-open", text: "+ Lägg i lista" });
+      var al = el("button", { type: "button", class: "fd-plex-link fd-addlist-open", text: "+ Lägg till i lista" });
       al.addEventListener("click", function () { openAddToList(mid); });
       children.push(al);
     }
@@ -605,13 +605,13 @@
     var old = document.getElementById("fd-plink"); if (old) old.remove();
     var title = ((document.querySelector("main h1") || {}).textContent || "").trim();
     var bg = el("div", { id: "fd-plink", class: "fd-plink-bg" });
-    var box = el("div", { class: "fd-plink fd-addlist", role: "dialog", "aria-modal": "true", "aria-label": "Lägg i lista" });
+    var box = el("div", { class: "fd-plink fd-addlist", role: "dialog", "aria-modal": "true", "aria-label": "Lägg till i lista" });
     bg.appendChild(box);
     function close() { bg.remove(); document.removeEventListener("keydown", onKey); }
     function onKey(e) { if (e.key === "Escape") close(); }
     document.addEventListener("keydown", onKey);
     bg.addEventListener("click", function (e) { if (e.target === bg) close(); });
-    var head = el("div", { class: "fd-plink-h" }, [el("strong", { text: "Lägg i lista" })]);
+    var head = el("div", { class: "fd-plink-h" }, [el("strong", { text: "Lägg till i lista" })]);
     var x = el("button", { type: "button", class: "fd-plink-x", "aria-label": "Stäng", text: "✕" });
     x.addEventListener("click", close); head.appendChild(x); box.appendChild(head);
     if (title) box.appendChild(el("p", { class: "fd-plink-tip", text: title }));
@@ -623,29 +623,47 @@
     var msg = el("p", { class: "fd-plink-msg", role: "status" }); box.appendChild(msg);
     box.appendChild(el("a", { class: "fd-plex-link fd-addlist-all", href: "/mina-listor", text: "Mina listor →" }));
     document.body.appendChild(bg);
-    function draw(lists) {
+    var save = el("button", { type: "button", class: "fd-plex-btn fd-plex-primary fd-addlist-save", text: "Spara" });
+    box.insertBefore(save, form);
+    var lists = [];
+    function draw() {
       list.innerHTML = "";
       if (!lists.length) list.appendChild(el("li", { class: "fd-addlist-empty", text: "Du har inga listor än. Skriv ett namn nedan." }));
       lists.forEach(function (l) {
-        var cb = el("input", { type: "checkbox" }); cb.checked = l.has;
-        var lab = el("label", {}, [cb, el("span", { text: l.name }), el("small", { text: (l.shared ? "👥 " : "🔒 ") + l.count })]);
-        cb.addEventListener("change", async function () {
-          cb.disabled = true;
-          var r = cb.checked ? await api("/api/local/my-lists/" + l.id + "/movies", { method: "POST", body: { movie_id: mid } })
-                             : await api("/api/local/my-lists/" + l.id + "/movies/" + mid, { method: "DELETE" });
-          cb.disabled = false;
-          if (!r.ok) { cb.checked = !cb.checked; msg.textContent = (r.data && r.data.detail) || "Det gick inte att ändra listan."; return; }
-          l.count += cb.checked ? 1 : -1; lab.lastChild.textContent = (l.shared ? "👥 " : "🔒 ") + l.count;
-          msg.textContent = cb.checked ? "Tillagd i " + l.name + "." : "Borttagen ur " + l.name + ".";
-        });
-        list.appendChild(el("li", {}, [lab]));
+        var cb = el("input", { type: "checkbox" }); cb.checked = l.want;
+        cb.addEventListener("change", function () { l.want = cb.checked; });
+        list.appendChild(el("li", {}, [el("label", {}, [cb, el("span", { text: l.name }), el("small", { text: (l.shared ? "👥 " : "🔒 ") + l.count })])]));
       });
+      save.hidden = !lists.length;
     }
-    async function load() {
+    async function load(keep) {
       msg.textContent = "Hämtar dina listor …";
       var r = await api("/api/local/my-lists/for-movie/" + mid);
       if (!r.ok) { msg.textContent = (r.data && r.data.detail) || "Det gick inte att hämta listorna."; return; }
-      msg.textContent = ""; draw(r.data.lists);
+      var prev = {}; lists.forEach(function (l) { prev[l.id] = l.want; });
+      lists = r.data.lists.map(function (l) { l.want = keep && l.id in prev ? prev[l.id] : l.has; return l; });
+      msg.textContent = ""; draw();
+    }
+    // Spara: lägg till i de ikryssade listorna, ta bort ur de urkryssade, och stäng rutan
+    save.addEventListener("click", async function () {
+      var todo = lists.filter(function (l) { return l.want !== l.has; });
+      save.disabled = true; save.textContent = "Sparar …";
+      for (var i = 0; i < todo.length; i++) {
+        var l = todo[i];
+        var r = l.want ? await api("/api/local/my-lists/" + l.id + "/movies", { method: "POST", body: { movie_id: mid } })
+                       : await api("/api/local/my-lists/" + l.id + "/movies/" + mid, { method: "DELETE" });
+        if (!r.ok) { save.disabled = false; save.textContent = "Spara"; msg.textContent = (r.data && r.data.detail) || "Det gick inte att spara i " + l.name + "."; return; }
+        l.has = l.want;
+      }
+      var inl = lists.filter(function (l) { return l.has; });
+      close();
+      flash(inl.length ? "✓ Sparad i " + (inl.length === 1 ? inl[0].name : inl.length + " listor") : (todo.length ? "✓ Borttagen ur listan" : ""));
+    });
+    function flash(text) {
+      var btn = document.querySelector(".fd-addlist-open");
+      if (!btn || !text) return;
+      btn.textContent = text; btn.classList.add("fd-addlist-ok");
+      setTimeout(function () { btn.textContent = "+ Lägg till i lista"; btn.classList.remove("fd-addlist-ok"); }, 3500);
     }
     form.addEventListener("submit", async function (e) {
       e.preventDefault();
@@ -654,7 +672,7 @@
       var r = await api("/api/local/my-lists", { method: "POST", body: { name: name, movie_id: mid } });
       mk.disabled = false;
       if (!r.ok) { msg.textContent = (r.data && r.data.detail) || "Det gick inte att skapa listan."; return; }
-      inp.value = ""; await load(); msg.textContent = "Skapade " + name + " och lade till titeln.";
+      close(); flash("✓ Sparad i " + name);
     });
     load();
   }

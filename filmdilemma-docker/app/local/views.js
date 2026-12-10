@@ -4531,7 +4531,7 @@
     var imp = el("a", "btn", "⬆ Importera betyg"); imp.href = "/importera-betyg";
     var nb = el("button", "btn primary ml-new", "+ Ny lista"); nb.type = "button";
     acts.appendChild(imp); acts.appendChild(nb); head.appendChild(acts); root.appendChild(head);
-    root.appendChild(el("p", "lead", "Samla filmer och serier i egna listor. En lista är antingen bara din eller delad med alla på Filmkväll. Lägg till titlar med ”+ Lägg i lista” på film- och seriesidorna."));
+    root.appendChild(el("p", "lead", "Samla filmer och serier i egna listor. En lista är antingen bara din eller delad med alla på Filmkväll. Lägg till titlar med ”+ Lägg till i lista” på film- och seriesidorna."));
     var form = el("form", "adm-card ml-form"); form.hidden = true;
     var name = el("input"); name.maxLength = 80; name.placeholder = "Namn, t.ex. Julfilmer med barnen"; name.setAttribute("aria-label", "Listans namn");
     var shared = false;
@@ -4560,7 +4560,7 @@
       list.innerHTML = "";
       var arr = d[tab];
       if (!arr.length) {
-        list.appendChild(el("p", "small", tab === "mine" ? "Du har inga listor än. Tryck på ”+ Ny lista”, eller ”+ Lägg i lista” på en filmsida." :
+        list.appendChild(el("p", "small", tab === "mine" ? "Du har inga listor än. Tryck på ”+ Ny lista”, eller ”+ Lägg till i lista” på en filmsida." :
           "Ingen har delat någon lista än."));
       }
       arr.forEach(function (l) { list.appendChild(mlCard(l)); });
@@ -4602,7 +4602,7 @@
     function draw() {
       ih.textContent = d.items.length + (d.items.length === 1 ? " titel" : " titlar") + (d.items.length ? " · " + d.plex_count + " i Plex" : "");
       list.innerHTML = "";
-      if (!d.items.length) list.appendChild(el("p", "small", "Listan är tom. Gå till en film- eller seriesida och tryck på ”+ Lägg i lista”."));
+      if (!d.items.length) list.appendChild(el("p", "small", "Listan är tom. Gå till en film- eller seriesida och tryck på ”+ Lägg till i lista”."));
       d.items.forEach(function (it, i) {
         var li = el("li", "ml-item");
         var im = el(it.poster ? "img" : "span", it.poster ? null : "ml-ph"); if (it.poster) { im.src = it.poster; im.alt = ""; im.loading = "lazy"; }

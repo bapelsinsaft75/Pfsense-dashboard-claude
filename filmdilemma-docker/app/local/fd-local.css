@@ -597,3 +597,6 @@ body.fd-searching #fd-top10{display:none}
 .fd-addlist-list small{color:rgba(244,239,230,.55)}
 .fd-addlist-empty{color:rgba(244,239,230,.65);padding:4px 0}
 .fd-addlist-all{display:inline-block;margin-top:10px}
+.fd-addlist-save{width:100%;justify-content:center;margin:0 0 4px}
+.fd-addlist-save[hidden]{display:none}
+.fd-addlist-ok{color:#3ecf7a!important}
