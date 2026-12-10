@@ -1228,6 +1228,34 @@ async def link_item(rating_key, lid):
     return {"rating_key": rk, "title": it.get("title"), "year": it.get("year")}
 
 
+async def item_details(rating_key):
+    """Admin (Plex-matchning): det Plex vet om en titel, så att man kan se vilken film det är.
+    Bara filnamnet visas, aldrig sökvägen."""
+    srv, raw = split(str(rating_key))
+    if not srv:
+        raise ValueError("Titeln finns inte i Plex.")
+    async with _lan_client() as c:
+        r = await c.get(f"{srv.url}/library/metadata/{raw}", headers=_headers(srv.token), timeout=30)
+    if r.status_code != 200:
+        raise ValueError("Titeln finns inte i Plex.")
+    it = (r.json()["MediaContainer"].get("Metadata") or [None])[0]
+    if not it:
+        raise ValueError("Titeln finns inte i Plex.")
+    tags = lambda k, n=6: [t.get("tag") for t in (it.get(k) or [])[:n] if t.get("tag")]
+    media = (it.get("Media") or [{}])[0]
+    part = (media.get("Part") or [{}])[0]
+    fname = os.path.basename(str(part.get("file") or "").replace("\\", "/")) or None
+    ids = _ext_ids(it)
+    return {"title": it.get("title"), "original_title": it.get("originalTitle"), "year": it.get("year"),
+            "summary": it.get("summary"), "tagline": it.get("tagline"), "studio": it.get("studio"),
+            "runtime": round(it["duration"] / 60000) if it.get("duration") else None,
+            "rating": it.get("audienceRating") or it.get("rating"), "content_rating": it.get("contentRating"),
+            "genres": tags("Genre"), "directors": tags("Director", 3), "cast": tags("Role", 6), "countries": tags("Country", 3),
+            "seasons": it.get("childCount"), "episodes": it.get("leafCount"),
+            "file": fname, "resolution": media.get("videoResolution"),
+            "ids": {k: str(v) for k, v in ids.items()}, "matched": bool(ids)}
+
+
 async def scan_now(movie_id, media_type):
     """Admin: tvinga en genomsökning av rätt sorts bibliotek nu och börja bevaka titeln en timme till."""
     typ = "show" if media_type == "tv" else "movie"

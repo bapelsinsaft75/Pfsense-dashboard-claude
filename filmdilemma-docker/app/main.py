@@ -4123,6 +4123,67 @@ async def admin_plex_matches(request):
     return ok(await bg.run_db(run))
 
 
+@route("/api/local/admin/plex-matches/plex/{rk}", methods=("GET",))
+async def admin_plex_match_plexinfo(request):
+    """Admin: filminfo från Plex för en titel i Plex-matchning."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    rk = request.path_params["rk"]
+    if not plex.valid_rk(rk):
+        return err("Ogiltig titel.", 400)
+    try:
+        d = await plex.item_details(rk)
+    except ValueError as ex:
+        return err(str(ex), 404)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Plex-info misslyckades: %s", ex)
+        return err("Kunde inte nå Plex just nu.", 502)
+    d["thumb"] = f"/api/local/plex/thumb/{rk}"
+    d["source"] = "I Plex"
+    return ok(d)
+
+
+@route("/api/local/admin/plex-matches/tmdb/{media}/{tid:int}", methods=("GET",))
+async def admin_plex_match_tmdbinfo(request):
+    """Admin: filminfo från TMDB för ett förslag i Plex-matchning (hämtas inte in)."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    media = request.path_params["media"]
+    tid = request.path_params["tid"]
+    if media not in ("movie", "tv"):
+        return err("Ogiltig typ.", 400)
+    if not tmdb_import.configured():
+        return err("TMDB_TOKEN saknas i containern.", 400)
+    t = tmdb_import.Tmdb()
+    try:
+        d = await (tmdb_import.fetch_movie(t, tid) if media == "movie" else tmdb_import.fetch_tv(t, tid))
+    finally:
+        await t.close()
+    if not d or not d.get("id"):
+        return err("Hittade inte titeln hos TMDB.", 404)
+    cr = d.get("credits") or d.get("aggregate_credits") or {}
+    directors = [p["name"] for p in cr.get("crew", []) if p.get("job") == "Director"][:3] or \
+        [p["name"] for p in d.get("created_by", [])][:3]
+    date = d.get("release_date") or d.get("first_air_date") or ""
+    lid = tid + (db.TV_OFFSET if media == "tv" else 0)
+    have = db.connect().execute("SELECT 1 FROM movies WHERE id=?", (lid,)).fetchone()
+    return ok({"source": "TMDB" + (" · finns på sidan" if have else ""),
+               "title": d.get("title") or d.get("name"), "original_title": d.get("original_title") or d.get("original_name"),
+               "year": date[:4] or None, "release_date": date or None, "summary": d.get("overview"), "tagline": d.get("tagline"),
+               "runtime": d.get("runtime") or ((d.get("episode_run_time") or [None])[0]),
+               "rating": round(d["vote_average"], 1) if d.get("vote_average") else None, "votes": d.get("vote_count"),
+               "genres": [g["name"] for g in d.get("genres", [])][:6], "directors": directors,
+               "cast": [p["name"] for p in cr.get("cast", [])[:6]],
+               "countries": [c.get("name") for c in d.get("production_countries", [])][:3],
+               "studio": ((d.get("production_companies") or [{}])[0]).get("name"),
+               "seasons": d.get("number_of_seasons"), "episodes": d.get("number_of_episodes"),
+               "imdb_id": d.get("imdb_id") or (d.get("external_ids") or {}).get("imdb_id"),
+               "poster": poster_url(d.get("poster_path")), "tmdb_url": f"https://www.themoviedb.org/{media}/{tid}",
+               "local_id": lid if have else None})
+
+
 @route("/api/local/admin/plex-matches/link", methods=("POST",))
 async def admin_plex_match_link(request):
     """Admin: koppla en Plex-titel till en titel från TMDB (hämtas in om den saknas). Gäller även efter synkar."""
@@ -4152,9 +4213,22 @@ async def admin_plex_match_link(request):
     except Exception as ex:  # noqa: BLE001
         log.warning("Koppling till Plex misslyckades: %s", ex)
         return err("Kunde inte nå Plex just nu.", 502)
-    log.info("%s matchade Plex-titel %s mot %s", u["username"], rk, lid)
+    # Samma film flera gånger i Plex (två servrar eller två filer): koppla även omatchade dubbletter
+    also = 0
+    conn = db.connect()
+    src = conn.execute("SELECT type, title, year FROM plex_items WHERE rating_key=?", (rk,)).fetchone()
+    if src:
+        for d in conn.execute("""SELECT rating_key FROM plex_items i WHERE type=? AND title=? AND COALESCE(year,0)=COALESCE(?,0)
+                AND rating_key != ? AND (tmdb_id IS NULL OR NOT EXISTS (SELECT 1 FROM movies m WHERE m.id=i.tmdb_id))""",
+                              (src["type"], src["title"], src["year"], rk)).fetchall():
+            try:
+                await plex.link_item(d["rating_key"], lid)
+                also += 1
+            except Exception as ex:  # noqa: BLE001
+                log.info("Dubblett %s kunde inte kopplas: %s", d["rating_key"], ex)
+    log.info("%s matchade Plex-titel %s mot %s (+%d dubbletter)", u["username"], rk, lid, also)
     requests_view.invalidate()
-    return ok({"local_id": lid, "detail": f"{res['title']} är nu kopplad."})
+    return ok({"local_id": lid, "also": also, "detail": f"{res['title']} är nu kopplad."})
 
 
 MOBILE_THEMES = ("A", "B")
