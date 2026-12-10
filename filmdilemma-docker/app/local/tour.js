@@ -284,8 +284,8 @@
     if (/^\/plex-login/.test(location.pathname) || !token()) return;
     var u;
     try {
-      var r = await fetch("/api/local/config", { headers: { Authorization: "Bearer " + token() } });
-      var j = await r.json();
+      var j = window.fdConfig ? (await window.fdConfig).data
+                              : await (await fetch("/api/local/config", { headers: { Authorization: "Bearer " + token() } })).json();
       u = (j.data || j).user;
     } catch (e) { return; }
     if (!u || u.tour_seen !== false || u.must_change_password) return;

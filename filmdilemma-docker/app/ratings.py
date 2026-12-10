@@ -8,7 +8,7 @@ import time
 
 import httpx
 
-from . import config, db, tmdb_import
+from . import config, tmdb_import
 
 _cache = {}
 TTL = 6 * 3600

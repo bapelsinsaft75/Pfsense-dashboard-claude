@@ -307,7 +307,7 @@
       while ((n = w.nextNode())) {
         var raw = n.nodeValue; if (!raw || raw.length > 160) continue;
         var t = raw.trim(); if (!t || !/[A-Za-z]/.test(t)) continue;
-        var sv = svWord(t); if (!sv || svSkip(n.parentElement)) continue;
+        var sv = svWord(t); if (!sv || sv === t || svSkip(n.parentElement)) continue;   // sv === t: skriv inte samma text (gav ändlös observer-loop)
         n.nodeValue = raw.replace(t, sv);
       }
       r.querySelectorAll("[placeholder],[aria-label],[title]").forEach(function (e) {
@@ -344,9 +344,16 @@
     requestAnimationFrame(function () { svQueued = false; translateSv(); patchWrapped(); });
   }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["placeholder", "aria-label", "title"] });
 
-  new MutationObserver(function () {
+  var patchQueued = false;
+  function runPatches() {
+    patchQueued = false;
     patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileChrome(); hideExtraLinks(); patchLogo(); addDilemmaScope();
     addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections(); hidePicks();
+  }
+  new MutationObserver(function () {
+    // Högst en gång per bildruta – tidigare kördes ~17 funktioner för varje enskild DOM-ändring
+    if (patchQueued) return; patchQueued = true;
+    requestAnimationFrame(runPatches);
   })
     .observe(document.documentElement, { childList: true, subtree: true });
 
@@ -1109,9 +1116,11 @@
 
   // Vem är inloggad (från inloggningen; uppdateras en gång per sidvisning)
   function me() { try { return JSON.parse(localStorage.getItem("user") || "null") || {}; } catch (e) { return {}; } }
+  // Ett enda /api/local/config-anrop per sidvisning, delas av refreshMe, cfg nedan och tour.js
+  window.fdConfig = api("/api/local/config").catch(function () { return { ok: false, data: null }; });
   (async function refreshMe() {
     try {
-      var r = await api("/api/local/config");
+      var r = await window.fdConfig;
       if (r.ok && r.data && r.data.user) {
         var usr = r.data.user; usr.admin_here = !!r.data.admin_here;
         localStorage.setItem("user", JSON.stringify(usr));
@@ -2303,6 +2312,7 @@
   window.addEventListener("resize", function () { var b = document.getElementById("fd-back"); if (b) placeBack(b); });
 
   function tick() {
+    if (document.hidden) return;     // fliken syns inte: spara batteri/CPU
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       if (typeof guardMediaSwitch === "function") guardMediaSwitch();
@@ -2331,10 +2341,7 @@
   });
 
   handleAuthRoutes();
-  fetch("/api/local/config", { headers: token() ? { Authorization: "Bearer " + token() } : {} })
-    .then(function (r) { return r.json(); })
-    .then(function (c) { cfg = c; handleAuthRoutes(); })
-    .catch(function () {});
+  window.fdConfig.then(function (r) { if (r.data) { cfg = r.data; handleAuthRoutes(); } });
   setInterval(tick, 800);
 
   /* ---------- Senast visade: originalets lista (recentlyViewedMovies) synkas med servern ---------- */

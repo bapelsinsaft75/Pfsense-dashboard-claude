@@ -2,7 +2,6 @@
 
 Kryptering enligt RFC 8291 (aes128gcm) och VAPID enligt RFC 8292. Nyckelparet skapas vid första användningen
 och sparas i databasen, så inget behöver ställas in i containern."""
-import asyncio
 import base64
 import json
 import logging

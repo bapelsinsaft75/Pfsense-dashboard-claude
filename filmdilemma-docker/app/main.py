@@ -38,7 +38,7 @@ from . import torrents
 from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import, explore, plexcoll, riddle, prefs, taste
 from .search import search
-from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
+from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url)
 
 log = logging.getLogger("app")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -3032,6 +3032,20 @@ def watched_get(request):
 
 # ------------------------------------------------------------------ Plex-status och önskningar
 
+_COUNTS = {"at": 0.0, "v": None}
+
+
+def _config_counts():
+    """COUNT(*) över hela filmtabellen vid varje sidvisning är onödigt – räkna om högst en gång i minuten."""
+    now = time.monotonic()
+    if _COUNTS["v"] is None or now - _COUNTS["at"] > 60:
+        c = db.connect()
+        _COUNTS["v"] = {"movie_count": c.execute("SELECT COUNT(*) FROM movies").fetchone()[0],
+                        "plex_library_count": c.execute("SELECT COUNT(*) FROM plex_library").fetchone()[0]}
+        _COUNTS["at"] = now
+    return _COUNTS["v"]
+
+
 @route("/api/local/config", methods=("GET",))
 def local_config(request):
     u = current_user(request)
@@ -3044,8 +3058,7 @@ def local_config(request):
         "admin_here": bool(u and u["is_admin"] and admin_here(request)),
         "import_status": db.get_meta("import_status"),
         "import_progress": db.get_meta("import_progress"),
-        "movie_count": db.connect().execute("SELECT COUNT(*) FROM movies").fetchone()[0],
-        "plex_library_count": db.connect().execute("SELECT COUNT(*) FROM plex_library").fetchone()[0],
+        **_config_counts(),
         "tvdb": tvdb.configured(),
         "mobile_theme": _mobile_theme(),
         "news_prompted": bool(u and "news_prompted" in u.keys() and u["news_prompted"]),
@@ -4198,7 +4211,7 @@ async def admin_plex_match_plexinfo(request):
     if not plex.valid_rk(rk):
         return err("Ogiltig titel.", 400)
     try:
-        d = await plex.item_details(rk)
+        d = await plex.admin_item_info(rk)
     except ValueError as ex:
         return err(str(ex), 404)
     except Exception as ex:  # noqa: BLE001

@@ -68,7 +68,6 @@ def check_email(email):
 
 def hit(bid):
     """Räknar ett stoppat försök (skrivs till databasen högst var 10:e sekund)."""
-    global _last_flush
     if not bid:
         return
     _pending[bid] = _pending.get(bid, 0) + 1
@@ -205,7 +204,6 @@ def cleanup():
 
 def list_all():
     flush()
-    now = time.time()
     out = []
     for r in db.connect().execute("SELECT * FROM blocklist ORDER BY created_at DESC"):
         d = dict(r)

@@ -1229,7 +1229,7 @@ async def link_item(rating_key, lid, allow_cross=False):
     return {"rating_key": rk, "title": it.get("title"), "year": it.get("year")}
 
 
-async def item_details(rating_key):
+async def admin_item_info(rating_key):
     """Admin (Plex-matchning): det Plex vet om en titel, så att man kan se vilken film det är.
     Bara filnamnet visas, aldrig sökvägen."""
     srv, raw = split(str(rating_key))

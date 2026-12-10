@@ -231,7 +231,9 @@ def share_text(st):
 
 def leaderboard(user_id, month=None):
     """Topplista för månaden: lösta, snitt antal gissningar (på lösta) och nuvarande svit."""
-    month = month or today().isoformat()[:7]
+    import re
+    if not (month and re.fullmatch(r"\d{4}-\d{2}", month)):
+        month = today().isoformat()[:7]
     conn = db.connect()
     rows = conn.execute("""SELECT p.user_id, u.username, SUM(p.solved) solved, COUNT(*) played, p.guesses, p.solved s
                            FROM riddle_plays p JOIN users u ON u.id=p.user_id

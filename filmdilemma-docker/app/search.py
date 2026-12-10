@@ -86,7 +86,6 @@ KEYWORD_ALIAS = {
     "ghosts": ["ghost"],
     "high school": ["high school", "highschool"],
     "artificial intelligence": ["artificial intelligence (a.i.)", "artificial intelligence"],
-    "mental health": ["mental illness", "mental health"],
     "memory loss": ["amnesia", "memory loss"],
     "time loop": ["time loop"],
     "superhero": ["superhero", "based on comic"],
