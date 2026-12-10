@@ -6162,7 +6162,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|filmgata|smaktest|smakposter|senast-visade|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|smaktest|smakposter|senast-visade|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
   /* Fliktiteln: appens egna sidor har engelska titlar ("Movie Discovery, Ratings & Lists | Filmkväll").
      Där står det bara Filmkväll; våra egna vyer sätter svenska titlar själva och lämnas i fred. */
@@ -6263,7 +6263,6 @@
     else if ((m = /^\/maraton\/(serie|lista)\/(\d+)$/.exec(p))) job = marathonView(root, m[1], m[2]);
     else if (p === "/jamfor") job = compareView(root);
     else if (p === "/topplistor") job = toplistsView(root);
-    else if (p === "/filmgata") job = riddleView(root);
     else if (p === "/smaktest") job = tasteTestView(root);
     else if (p === "/smakposter") job = tastePosterView(root);
     else if (p === "/senast-visade") job = recentView(root);

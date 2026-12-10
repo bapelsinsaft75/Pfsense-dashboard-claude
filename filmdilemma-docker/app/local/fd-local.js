@@ -1781,7 +1781,6 @@
     last = addMenuItem(profile, last, "fd-menu-mylists", "/mina-listor", "Mina listor", MYLIST_ICON);
     last = addMenuItem(profile, last, "fd-menu-franchises", "/filmserier", "Filmserier", FRANCH_ICON);
     last = addMenuItem(profile, last, "fd-menu-toplists", "/topplistor", "Topplistor", TOP_ICON);
-    last = addMenuItem(profile, last, "fd-menu-riddle", "/filmgata", "Dagens filmgåta", RIDDLE_ICON);
     last = addMenuItem(profile, last, "fd-menu-recent", "/senast-visade", "Senast visade", CLOCK_ICON);
     last = addMenuItem(profile, last, "fd-menu-tastetest", "/smaktest", "Smaktest", TASTE_ICON);
     last = addMenuItem(profile, last, "fd-menu-poster", "/smakposter", "Smakposter", IMAGE_ICON);
