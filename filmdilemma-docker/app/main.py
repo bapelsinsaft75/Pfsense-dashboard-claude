@@ -2408,14 +2408,24 @@ def movie_cast(request):
     return ok(movie_detail(row, UserState())["cast"])
 
 
-def _unified(q, limit):
+def _unified(q, limit, tmdb_ids=()):
     conn = db.connect()
     like = f"%{q}%"
     out = []
     st = UserState()
+    seen = set()
     for r in conn.execute("""SELECT * FROM movies WHERE title LIKE ? OR original_title LIKE ?
             ORDER BY (title LIKE ?) DESC, popularity DESC LIMIT ?""", (like, like, f"{q}%", limit)):
+        seen.add(r["id"])
         out.append(dict(movie_card(r, st), type="movie"))
+    # Träffar från TMDB som inte matchade på titeln lokalt (annan stavning eller översatt titel)
+    extra = [i for i in tmdb_ids if i not in seen][:max(0, limit - len(out))]
+    if extra:
+        rows = {r["id"]: r for r in conn.execute(
+            "SELECT * FROM movies WHERE id IN (%s)" % ",".join("?" * len(extra)), extra)}
+        for i in extra:
+            if i in rows:
+                out.append(dict(movie_card(rows[i], st), type="movie"))
     for r in conn.execute("""SELECT p.id, p.name, p.profile_path, mp.role, COUNT(*) movie_count
             FROM people p JOIN movie_people mp ON mp.person_id=p.id WHERE p.name LIKE ?
             GROUP BY p.id, mp.role ORDER BY movie_count DESC LIMIT ?""", (like, max(5, limit // 3))):
@@ -2426,20 +2436,37 @@ def _unified(q, limit):
     return out
 
 
+def _local_title_hits(q):
+    like = f"%{q}%"
+    return db.connect().execute("SELECT COUNT(*) FROM (SELECT 1 FROM movies WHERE title LIKE ? OR original_title LIKE ? LIMIT 3)",
+                                (like, like)).fetchone()[0]
+
+
 @route("/api/v1/movies/search-unified/", methods=("GET",))
 @route("/api/v1/movies/unified-autocomplete/", methods=("GET",))
 @route("/api/v1/movies/autocomplete/", methods=("GET",))
 async def movies_unified(request):
+    """Sök: först i den lokala databasen, sedan i TMDB. Det som bara finns i TMDB hämtas in och visas direkt.
+    Sökresultatsidan frågar alltid TMDB; rullistan medan man skriver bara när lokalt ger färre än 3 titlar."""
     q = (request.query_params.get("q") or "").strip()
     if len(q) < 2:
         return ok([])
-    if request.url.path.startswith("/api/v1/movies/search-unified"):
-        # Sökresultatsidan: fråga även TMDB direkt så att nya filmer hittas
+    try:
+        limit = max(1, min(50, int(request.query_params.get("limit") or 20)))
+    except ValueError:
+        limit = 20
+    full = request.url.path.startswith("/api/v1/movies/search-unified")
+    tmdb_ids = []
+    if tmdb_import.configured() and (full or (len(q) >= 3 and await bg.run_db(_local_title_hits, q) < 3)) \
+            and not rate_limited(request, "tmdb-search", 40, 60):
         try:
-            await asyncio.wait_for(asyncio.shield(bg.run_isolated(tmdb_import.search_and_import, q)), timeout=8)
+            tmdb_ids = await asyncio.wait_for(asyncio.shield(bg.run_isolated(tmdb_import.search_ids, q, 10 if full else 5)),
+                                              timeout=8 if full else 5)
+        except asyncio.TimeoutError:
+            log.info("TMDB-sökning för %r tog för lång tid – träffarna kommer med nästa sökning", q)
         except Exception as ex:  # noqa: BLE001
             log.info("TMDB-sökning för %r misslyckades: %s", q, ex)
-    return ok(await bg.run_db(_unified, q, int(request.query_params.get("limit") or 20)))
+    return ok(await bg.run_db(_unified, q, limit, tmdb_ids or ()))
 
 
 @route("/api/v1/movies/search/", methods=("GET",))

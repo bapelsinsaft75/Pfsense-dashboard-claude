@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 import sys
 import time
 
@@ -325,29 +326,67 @@ async def import_ids(t, ids, conn):
     return len(todo)
 
 
-async def search_and_import(query, limit=10):
-    """Söker direkt i TMDB och hämtar in träffar som saknas lokalt (t.ex. årets nya filmer)."""
+def _norm_title(t):
+    """Gemener utan accenter och skiljetecken: "Jävla karlar!" -> "javlakarlar"."""
+    t = unicodedata.normalize("NFKD", str(t or "")).lower()
+    return "".join(c for c in t if c.isalnum() and not unicodedata.combining(c))
+
+
+async def search_ids(query, limit=10):
+    """Söker direkt i TMDB och hämtar in träffar som saknas lokalt (t.ex. nya eller ovanliga filmer).
+    Returnerar de lokala id:na för träffarna i TMDB:s ordning, så att de kan visas även när titeln
+    stavas annorlunda lokalt (bindestreck, accenter, svensk/engelsk titel). Sparas en halvtimme per sökord."""
     q = (query or "").strip().lower()
     if len(q) < 2 or not configured():
-        return 0
+        return []
     hit = _search_cache.get(q)
-    if hit and time.time() - hit < 1800:
-        return 0
-    _search_cache[q] = time.time()
+    if hit and time.time() - hit[0] < 1800:
+        return hit[1]
+    _search_cache[q] = (time.time(), [])
+    if len(_search_cache) > 2000:
+        for k in sorted(_search_cache, key=lambda k: _search_cache[k][0])[:500]:
+            _search_cache.pop(k, None)
     conn = db.connect()
     t = Tmdb()
     try:
-        d = await t.get("/search/movie", query=query, language=LANGUAGE, include_adult="false", page=1)
-        ids = [m["id"] for m in (d or {}).get("results", [])
-               if not m.get("adult") and (m.get("poster_path") or (m.get("vote_count") or 0) > 0)][:limit]
-        n = await import_ids(t, ids, conn)
-        d = await t.get("/search/tv", query=query, language=LANGUAGE, include_adult="false", page=1)
-        tv = [m["id"] for m in (d or {}).get("results", [])
-              if (m.get("poster_path") or (m.get("vote_count") or 0) > 0)
-              and not set(m.get("genre_ids") or []) & {10763, 10764, 10766, 10767}][:max(3, limit // 2)]
-        return n + await import_tv_ids(t, tv, conn)
+        dm, dt = await asyncio.gather(
+            t.get("/search/movie", query=query, language=LANGUAGE, include_adult="false", page=1),
+            t.get("/search/tv", query=query, language=LANGUAGE, include_adult="false", page=1))
+        # Utan affisch och röster (ofta nya eller små filmer, t.ex. svenska) tas träffen med om titeln
+        # stämmer med det man sökte på – annars är det oftast skräp
+        def keep(m):
+            if m.get("poster_path") or (m.get("vote_count") or 0) > 0:
+                return True
+            nq = _norm_title(query)
+            return bool(nq) and any(nq in _norm_title(m.get(k)) for k in ("title", "original_title", "name", "original_name"))
+        movies = [m for m in (dm or {}).get("results", []) if not m.get("adult") and keep(m)][:limit]
+        shows = [m for m in (dt or {}).get("results", [])
+                 if keep(m) and not set(m.get("genre_ids") or []) & {10763, 10764, 10766, 10767}][:max(3, limit // 2)]
+        await import_ids(t, [m["id"] for m in movies], conn)
+        await import_tv_ids(t, [m["id"] for m in shows], conn)
+        # Filmer först i TMDB:s ordning, sedan serier – men en serie som är mer populär än filmerna
+        # (t.ex. en sökning på seriens namn) hamnar före
+        ranked = [(m.get("popularity") or 0, i, m["id"]) for i, m in enumerate(movies)]
+        top_movie = max([r[0] for r in ranked] or [0])
+        out = [mid for _, _, mid in ranked]
+        for m in shows:
+            tid = db.TV_OFFSET + m["id"]
+            if (m.get("popularity") or 0) > top_movie * 2:
+                out.insert(0, tid)
+            else:
+                out.append(tid)
+        _search_cache[q] = (time.time(), out)
+        return out
+    except Exception:
+        _search_cache.pop(q, None)
+        raise
     finally:
         await t.close()
+
+
+async def search_and_import(query, limit=10):
+    """Som search_ids men returnerar bara antalet träffar (används av den avancerade sökningen)."""
+    return len(await search_ids(query, limit))
 
 
 async def admin_search(query):
