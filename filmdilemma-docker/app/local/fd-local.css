@@ -571,3 +571,21 @@ body.fd-searching #fd-top10{display:none}
 #fd-menu-admin.fd-open .fd-menu-caret{transform:rotate(180deg)}
 .fd-menu-sub{padding-left:28px!important}
 .fd-menu-sub[hidden]{display:none!important}
+
+/* Admin: koppla titel till Plex (filmsidan) */
+.fd-plink-bg{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex;align-items:flex-start;justify-content:center;padding:8vh 16px 16px;overflow:auto}
+.fd-plink{width:min(560px,100%);background:#17171b;color:#f4efe6;border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:16px 18px;box-shadow:0 20px 60px rgba(0,0,0,.5);font-size:14px}
+.fd-plink-h{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:16px}
+.fd-plink-x{background:none;border:0;color:inherit;font-size:18px;cursor:pointer;padding:4px 8px;border-radius:8px}
+.fd-plink-x:hover{background:rgba(255,255,255,.08)}
+.fd-plink-tip{color:rgba(244,239,230,.65);margin:8px 0 12px;line-height:1.45}
+.fd-plink-form{display:flex;gap:8px}
+.fd-plink-form input{flex:1;min-width:0;padding:8px 10px;border-radius:9px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:inherit;font:inherit}
+.fd-plink-list{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow:auto}
+.fd-plink-list li{display:flex;align-items:center;gap:10px;padding:6px;border-radius:10px;background:rgba(255,255,255,.04)}
+.fd-plink-list img{width:40px;height:60px;object-fit:cover;border-radius:6px;flex:0 0 auto;background:#222}
+.fd-plink-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fd-plink-t span{color:rgba(244,239,230,.6);font-size:12.5px}
+.fd-plink-cur{color:#f5c518;font-size:12.5px;padding:0 8px}
+.fd-plink-msg{color:rgba(244,239,230,.7);margin:10px 0 0;min-height:1em}
+.fd-plink-msg:empty{display:none}

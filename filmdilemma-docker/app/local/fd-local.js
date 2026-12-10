@@ -584,8 +584,72 @@
       }
     }
     if (!children.fdLinks) linkBadges(st, children);
+    if (st.is_admin && st.logged_in) {
+      // Admin: koppla titeln för hand när Plex har matchat filmen fel eller inte alls
+      var lk = el("button", { type: "button", class: "fd-plex-link fd-plink-open",
+        text: st.on_plex ? "Fel titel i Plex? Koppla om" : "🔗 Finns i Plex? Koppla" });
+      lk.addEventListener("click", function () { openPlexLink(mid, st); });
+      children.push(lk);
+    }
     return el("div", { id: id, class: "fd-plex-box " + (extraClass || ""), "data-mid": String(mid),
                        "data-state": JSON.stringify(st) }, children);
+  }
+
+  /* Admin: sök i Plex-biblioteken och koppla titeln på sidan till rätt Plex-titel */
+  function openPlexLink(mid, st) {
+    var old = document.getElementById("fd-plink"); if (old) old.remove();
+    var title = ((document.querySelector("main h1") || {}).textContent || "").trim();
+    var bg = el("div", { id: "fd-plink", class: "fd-plink-bg" });
+    var box = el("div", { class: "fd-plink", role: "dialog", "aria-modal": "true", "aria-label": "Koppla till titel i Plex" });
+    bg.appendChild(box);
+    function close() { bg.remove(); document.removeEventListener("keydown", onKey); }
+    function onKey(e) { if (e.key === "Escape") close(); }
+    document.addEventListener("keydown", onKey);
+    bg.addEventListener("click", function (e) { if (e.target === bg) close(); });
+    var head = el("div", { class: "fd-plink-h" }, [el("strong", { text: "Koppla till titel i Plex" })]);
+    var x = el("button", { type: "button", class: "fd-plink-x", "aria-label": "Stäng", text: "✕" });
+    x.addEventListener("click", close); head.appendChild(x); box.appendChild(head);
+    box.appendChild(el("p", { class: "fd-plink-tip", text: "Välj titeln i Plex som är " + (title || "den här titeln") +
+      ". Kopplingen gäller även efter kommande synkar. Tips: du kan klistra in adressen till filmen från Plex." }));
+    var form = el("form", { class: "fd-plink-form" });
+    var inp = el("input", { type: "search", placeholder: "Titel, eller länk från Plex", "aria-label": "Sök i Plex" });
+    var go = el("button", { type: "submit", class: "fd-plex-btn", text: "Sök" });
+    form.appendChild(inp); form.appendChild(go); box.appendChild(form);
+    var list = el("ul", { class: "fd-plink-list" }); box.appendChild(list);
+    var msg = el("p", { class: "fd-plink-msg", role: "status" }); box.appendChild(msg);
+    document.body.appendChild(bg);
+    async function find(q) {
+      list.innerHTML = ""; msg.textContent = "Söker i Plex …";
+      var r = await api("/api/local/movies/" + mid + "/plex-candidates" + (q ? "?q=" + encodeURIComponent(q) : ""));
+      if (!r.ok) { msg.textContent = (r.data && r.data.detail) || "Det gick inte att söka i Plex."; return; }
+      if (!q && !inp.value) inp.value = r.data.query;
+      msg.textContent = r.data.results.length ? "" : "Inget i Plex matchar \u201d" + r.data.query + "\u201d. Prova ett kortare ord eller klistra in länken.";
+      r.data.results.forEach(function (c) {
+        var li = el("li");
+        li.appendChild(el("img", { alt: "", loading: "lazy", src: c.thumb || "/favicon.svg?v=4" }));
+        var info = [c.library, c.seasons ? c.seasons + (c.seasons === 1 ? " säsong" : " säsonger") : null,
+          c.linked_other ? "nu kopplad till " + c.linked_other : (c.current ? null : "inte kopplad")].filter(Boolean).join(" · ");
+        li.appendChild(el("div", { class: "fd-plink-t" }, [el("strong", { text: c.title + (c.year ? " (" + c.year + ")" : "") }),
+          el("span", { text: info })]));
+        if (c.current) li.appendChild(el("span", { class: "fd-plink-cur", text: "Kopplad" }));
+        else {
+          var b = el("button", { type: "button", class: "fd-plex-btn fd-plex-primary", text: "Koppla" });
+          b.addEventListener("click", async function () {
+            b.disabled = true; b.textContent = "Kopplar …";
+            var res = await api("/api/local/movies/" + mid + "/plex-link", { method: "POST", body: { rating_key: c.rating_key } });
+            if (!res.ok) { b.disabled = false; b.textContent = "Koppla"; msg.textContent = (res.data && res.data.detail) || "Det gick inte att koppla."; return; }
+            delete statusCache[mid];
+            close(); refreshBox(true);
+          });
+          li.appendChild(b);
+        }
+        list.appendChild(li);
+      });
+    }
+    form.addEventListener("submit", function (e) { e.preventDefault(); find(inp.value.trim()); });
+    inp.addEventListener("paste", function () { setTimeout(function () { if (/library(\/|%2F)metadata/i.test(inp.value)) find(inp.value.trim()); }, 0); });
+    find("");
+    setTimeout(function () { inp.focus(); }, 0);
   }
 
   function upToDate(node, mid, st) {

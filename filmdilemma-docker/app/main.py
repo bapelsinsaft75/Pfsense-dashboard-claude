@@ -3098,6 +3098,7 @@ async def local_movie_status(request):
         "request_detail": public_detail(req["status"], req["detail"]) if req else None,
         "wanted": wanted.summary(u, mid) if u else None,
         "logged_in": bool(u),
+        "is_admin": bool(u and u["is_admin"]),
         "plex_configured": plex.configured(),
     })
 
@@ -3660,6 +3661,76 @@ async def local_request_plex_candidates(request):
         r["thumb"] = f"/api/local/plex/thumb/{r['rating_key']}" if r["thumb"] else None
         r["current"] = r.pop("linked_to") == it["movie_id"]
     return ok({"query": q, "results": res})
+
+
+@route("/api/local/movies/{mid:int}/plex-candidates", methods=("GET",))
+async def local_movie_plex_candidates(request):
+    """Admin, på film-/seriesidan: titlar i Plex som titeln kan kopplas till (titel, originaltitel eller Plex-länk)."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    mid = request.path_params["mid"]
+    row = db.connect().execute("SELECT title, original_title, media_type FROM movies WHERE id=?", (mid,)).fetchone()
+    if not row:
+        return err("Titeln finns inte.", 404)
+    asked = (request.query_params.get("q") or "").strip()
+    q = asked or (row["title"] or "").strip()
+    queries = [q]
+    orig = (row["original_title"] or "").strip()
+    if not asked and orig and orig.lower() != q.lower():
+        queries.append(orig)
+    kind = "show" if (row["media_type"] == "tv" or mid > db.TV_OFFSET) else "movie"
+    res, seen = [], set()
+    if "/library/metadata/" in asked or "%2Flibrary%2Fmetadata%2F" in asked:
+        try:
+            hit = await plex.item_from_url(asked)
+        except ValueError as ex:
+            return err(str(ex), 400)
+        except Exception as ex:  # noqa: BLE001
+            log.warning("Uppslag av Plex-länk misslyckades: %s", ex)
+            return err("Kunde inte nå Plex just nu.", 502)
+        queries, res, q = [], [hit] if hit else [], "länken"
+    try:
+        for qq in queries:
+            for r in await plex.search_library(qq, kind):
+                if r["rating_key"] not in seen:
+                    seen.add(r["rating_key"])
+                    res.append(r)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Sökning i Plex misslyckades: %s", ex)
+        return err("Kunde inte söka i Plex just nu.", 502)
+    conn = db.connect()
+    for r in res:
+        r["thumb"] = f"/api/local/plex/thumb/{r['rating_key']}" if r.get("thumb") else None
+        linked = r.pop("linked_to", None)
+        r["current"] = linked == mid
+        other = conn.execute("SELECT title, year FROM movies WHERE id=?", (linked,)).fetchone() if linked and linked != mid else None
+        r["linked_other"] = (other["title"] + (f" ({other['year']})" if other["year"] else "")) if other else None
+    return ok({"query": q, "results": res})
+
+
+@route("/api/local/movies/{mid:int}/plex-link", methods=("POST",))
+async def local_movie_plex_link(request):
+    """Admin, på film-/seriesidan: koppla titeln till en titel i Plex. Gäller även efter kommande synkar."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    mid = request.path_params["mid"]
+    if not db.connect().execute("SELECT 1 FROM movies WHERE id=?", (mid,)).fetchone():
+        return err("Titeln finns inte.", 404)
+    rk = str((await body_json(request)).get("rating_key") or "").strip()
+    if not plex.valid_rk(rk):
+        return err("Välj en titel i Plex.", 400)
+    try:
+        res = await plex.link_item(rk, mid)
+    except ValueError as ex:
+        return err(str(ex), 400)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Koppling till Plex misslyckades: %s", ex)
+        return err("Kunde inte nå Plex just nu.", 502)
+    log.info("%s kopplade titel %s till Plex-titel %s", u["username"], mid, rk)
+    requests_view.invalidate()
+    return ok({"detail": f"Kopplad till {res['title']}" + (f" ({res['year']})" if res.get("year") else "") + " i Plex."})
 
 
 @route("/api/local/requests/item/{key}/plex-link", methods=("POST",))
