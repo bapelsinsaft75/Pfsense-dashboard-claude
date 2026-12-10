@@ -1006,3 +1006,10 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .pm-tabs .tab{background:transparent;font:inherit;font-size:14px;cursor:pointer}
 .fd-local-root .pm-tabs .tab.active{background:var(--accent);color:var(--accent-ink)}
 .pm-main>.btn{justify-self:end}
+/* Knappar i Plex-matchning: inte full bredd (.btn.primary är 100 % annars) */
+.fd-local-root .pm-row .btn,.fd-local-root .pm-row .btn.primary{width:auto;flex:0 0 auto;white-space:nowrap}
+.fd-local-root .pm-hit .pm-text{flex:1 1 auto;min-width:0}
+.fd-local-root .pm-hit .pm-text strong{white-space:normal}
+.fd-local-root .pm-hit .small{white-space:normal;word-break:normal}
+.fd-local-root .pm-form input{min-height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--hairline-2);background:var(--surface);color:var(--text);font:inherit}
+.fd-local-root .pm-yes{color:var(--accent);font-weight:600}

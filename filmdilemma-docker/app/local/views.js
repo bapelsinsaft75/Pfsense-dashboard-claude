@@ -3247,12 +3247,18 @@
             res.innerHTML = "";
             var want = type === "show" ? "tv" : "movie";
             var hits = d.results.filter(function (r) { return r.media === want; });
+            // Samma år som i Plex först (±1 år)
+            if (it.year) hits.sort(function (a, b) {
+              var da = a.year ? Math.abs(+a.year - it.year) <= 1 : false, db = b.year ? Math.abs(+b.year - it.year) <= 1 : false;
+              return (db ? 1 : 0) - (da ? 1 : 0);
+            });
             if (!hits.length) res.appendChild(el("li", "small", "Inga träffar. Prova ett kortare ord eller klistra in en länk."));
             hits.forEach(function (r) {
               var x = el("li", "pm-hit");
               x.appendChild(poster(r.poster, "pm-poster pm-sm"));
               var t = el("div", "pm-text");
               t.appendChild(el("strong", null, r.title + (r.year ? " (" + r.year + ")" : "")));
+              if (it.year && r.year && Math.abs(+r.year - it.year) <= 1) t.appendChild(el("span", "small pm-yes", "Samma år som i Plex"));
               t.appendChild(el("span", "small", ["TMDB " + r.tmdb_id, r.original_title && r.original_title !== r.title ? r.original_title : null,
                 r.votes ? r.votes + " röster" : null, r.local_id ? "finns på sidan" : "hämtas in"].filter(Boolean).join(" · ")));
               x.appendChild(t);
