@@ -1468,6 +1468,7 @@
   window.addEventListener("resize", function () { var b = document.getElementById("fd-alerts"); if (b) placeAlerts(b); });
   window.addEventListener("scroll", function () { var b = document.getElementById("fd-alerts"); if (b) placeAlerts(b); }, { passive: true });
 
+  var LINK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
   var IMPORT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
   var THEME_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4.1-4-7.6-9-7.6Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>';
 
@@ -1610,7 +1611,7 @@
 
   var adminOpen = false;
   try { adminOpen = sessionStorage.getItem("fd-admin-open") === "1"; } catch (e) {}
-  var ADMIN_SUBS = ["fd-menu-users", "fd-menu-conn", "fd-menu-themes", "fd-menu-import", "fd-menu-inbox"];
+  var ADMIN_SUBS = ["fd-menu-users", "fd-menu-conn", "fd-menu-themes", "fd-menu-import", "fd-menu-pmatch", "fd-menu-inbox"];
   function paintAdminGroup() {
     var a = document.getElementById("fd-menu-admin");
     if (!a) return;
@@ -1684,6 +1685,7 @@
       last = adm;
       [["fd-menu-users", "/anvandare", "Användare", USERS_ICON], ["fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON],
        ["fd-menu-themes", "/teman", "Teman", THEME_ICON], ["fd-menu-import", "/importera", "Importera titel", IMPORT_ICON],
+       ["fd-menu-pmatch", "/plex-matchning", "Plex-matchning", LINK_ICON],
        ["fd-menu-inbox", "/meddelanden", "Meddelanden", MAIL_ICON]].forEach(function (d) {
         last = addMenuItem(profile, last, d[0], d[1], d[2], d[3]);
         last.classList.add("fd-menu-sub");

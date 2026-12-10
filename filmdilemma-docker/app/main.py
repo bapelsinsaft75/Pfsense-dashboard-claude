@@ -4078,6 +4078,85 @@ async def admin_import_title(request):
     return ok({"local_id": lid})
 
 
+@route("/api/local/admin/plex-matches", methods=("GET",))
+async def admin_plex_matches(request):
+    """Admin: senast tillagda titlar i Plex och vilken titel på sidan de är kopplade till."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    q = request.query_params
+    typ = "show" if q.get("type") == "show" else "movie"
+    only_bad = q.get("filter") == "unmatched"
+    try:
+        offset = max(0, int(q.get("offset") or 0))
+    except ValueError:
+        offset = 0
+
+    def run():
+        conn = db.connect()
+        bad = "(i.tmdb_id IS NULL OR m.id IS NULL)"
+        counts = conn.execute(f"""SELECT COUNT(*) total, SUM(CASE WHEN {bad} THEN 1 ELSE 0 END) unmatched
+            FROM plex_items i LEFT JOIN movies m ON m.id=i.tmdb_id WHERE i.type=?""", (typ,)).fetchone()
+        rows = conn.execute(f"""SELECT i.rating_key, i.title, i.year, i.thumb, i.added_at, i.tmdb_id, s.title library,
+                m.id mid, m.title mtitle, m.original_title morig, m.year myear, m.poster_path,
+                (SELECT 1 FROM plex_links l WHERE l.rating_key=i.rating_key) manual
+            FROM plex_items i LEFT JOIN plex_sections s ON s.key=i.section_key LEFT JOIN movies m ON m.id=i.tmdb_id
+            WHERE i.type=? {"AND " + bad if only_bad else ""}
+            ORDER BY COALESCE(i.added_at,0) DESC LIMIT 61 OFFSET ?""", (typ, offset)).fetchall()
+        norm = tmdb_import._norm_title
+        out = []
+        for r in rows[:60]:
+            match = None
+            if r["mid"]:
+                warn = None
+                if r["year"] and r["myear"] and abs(int(r["year"]) - int(r["myear"])) > 1:
+                    warn = f"Året skiljer: {r['year']} i Plex, {r['myear']} på sidan"
+                elif norm(r["title"]) not in (norm(r["mtitle"]), norm(r["morig"])):
+                    warn = "Titeln skiljer sig från Plex"
+                match = {"id": r["mid"], "title": r["mtitle"], "year": r["myear"], "poster": poster_url(r["poster_path"]),
+                         "manual": bool(r["manual"]), "warn": warn}
+            out.append({"rating_key": r["rating_key"], "title": r["title"], "year": r["year"], "library": r["library"],
+                        "added_at": r["added_at"], "thumb": f"/api/local/plex/thumb/{r['rating_key']}" if r["thumb"] else None,
+                        "match": match})
+        return {"items": out, "more": len(rows) > 60, "total": counts["total"] or 0, "unmatched": counts["unmatched"] or 0,
+                "last_sync": db.get_meta("plex_last_sync")}
+    return ok(await bg.run_db(run))
+
+
+@route("/api/local/admin/plex-matches/link", methods=("POST",))
+async def admin_plex_match_link(request):
+    """Admin: koppla en Plex-titel till en titel från TMDB (hämtas in om den saknas). Gäller även efter synkar."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    b = await body_json(request)
+    rk = str(b.get("rating_key") or "").strip()
+    media = b.get("media")
+    try:
+        tid = int(b.get("tmdb_id"))
+    except (TypeError, ValueError):
+        return err("Ogiltigt id.", 400)
+    if not plex.valid_rk(rk) or media not in ("movie", "tv"):
+        return err("Välj en titel.", 400)
+    lid = tid + (db.TV_OFFSET if media == "tv" else 0)
+    if not db.connect().execute("SELECT 1 FROM movies WHERE id=?", (lid,)).fetchone():
+        if not tmdb_import.configured():
+            return err("TMDB_TOKEN saknas i containern.", 400)
+        lid = await bg.run_isolated(tmdb_import.admin_import, media, tid)
+        if not lid:
+            return err("Hittade inte titeln hos TMDB.", 404)
+    try:
+        res = await plex.link_item(rk, lid)
+    except ValueError as ex:
+        return err(str(ex), 400)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Koppling till Plex misslyckades: %s", ex)
+        return err("Kunde inte nå Plex just nu.", 502)
+    log.info("%s matchade Plex-titel %s mot %s", u["username"], rk, lid)
+    requests_view.invalidate()
+    return ok({"local_id": lid, "detail": f"{res['title']} är nu kopplad."})
+
+
 MOBILE_THEMES = ("A", "B")
 
 

@@ -2794,7 +2794,7 @@
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
       [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Nytt"], [/^\/slumpa\/?$/, "Slumpa"],
-      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
+      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
     var showAll = false;
@@ -3142,6 +3142,148 @@
   }
 
   // Importera (admin): hämta en film eller serie från TMDB som saknas
+  /* Admin: Plex-matchning – senast tillagda titlar i Plex och vad sidan kopplat dem till; matcha om */
+  async function plexMatchView(root) {
+    root.classList.add("fd-narrow", "pm-compact");
+    document.title = "Plex-matchning | Filmkväll";
+    var head = el("div", "req-head"); head.appendChild(el("h1", null, "Plex-matchning")); root.appendChild(head);
+    root.appendChild(el("p", "lead", "Senast tillagda titlar i Plex och vilken titel på sidan de är kopplade till. " +
+      "Är kopplingen fel, eller saknas den, kan du matcha om. Det du väljer ligger kvar efter kommande synkar."));
+    var type = "movie", filter = "all", offset = 0;
+    try { var sv = JSON.parse(sessionStorage.getItem("fd-pm") || "{}"); type = sv.type === "show" ? "show" : "movie"; filter = sv.filter === "unmatched" ? "unmatched" : "all"; } catch (e) {}
+    var bar = el("div", "pm-bar"); root.appendChild(bar);
+    var tabs = el("nav", "libtabs pm-tabs"); tabs.setAttribute("aria-label", "Typ"); bar.appendChild(tabs);
+    var chips = el("div", "pm-chips"); bar.appendChild(chips);
+    var info = el("p", "small pm-info"); root.appendChild(info);
+    var list = el("ul", "pm-list"); root.appendChild(list);
+    var more = el("button", "btn pm-more", "Visa fler"); more.type = "button"; more.hidden = true; root.appendChild(more);
+    function save() { try { sessionStorage.setItem("fd-pm", JSON.stringify({ type: type, filter: filter })); } catch (e) {} }
+    function paintBar(d) {
+      tabs.innerHTML = ""; chips.innerHTML = "";
+      [["movie", "Filmer"], ["show", "Serier"]].forEach(function (t) {
+        var b = el("button", "tab" + (type === t[0] ? " active" : ""), t[1]); b.type = "button";
+        b.setAttribute("aria-pressed", type === t[0] ? "true" : "false");
+        b.addEventListener("click", function () { if (type !== t[0]) { type = t[0]; save(); load(true); } });
+        tabs.appendChild(b);
+      });
+      [["all", "Senast tillagda"], ["unmatched", "Inte matchade" + (d && d.unmatched ? " · " + d.unmatched : "")]].forEach(function (f) {
+        var b = el("button", "pm-chip" + (filter === f[0] ? " is-on" : ""), f[1]); b.type = "button";
+        b.setAttribute("aria-pressed", filter === f[0] ? "true" : "false");
+        b.addEventListener("click", function () { if (filter !== f[0]) { filter = f[0]; save(); load(true); } });
+        chips.appendChild(b);
+      });
+    }
+    async function load(reset) {
+      if (reset) { offset = 0; list.innerHTML = ""; }
+      more.disabled = true; info.textContent = reset ? "Hämtar …" : info.textContent;
+      try {
+        var d = await api("/api/local/admin/plex-matches?type=" + type + "&filter=" + filter + "&offset=" + offset);
+        paintBar(d);
+        info.textContent = d.total + (type === "show" ? " serier" : " filmer") + " i Plex · " +
+          (d.unmatched ? d.unmatched + " inte matchade" : "alla matchade") + " · senaste synk " + fmtTime(d.last_sync);
+        if (!d.items.length && !offset) list.appendChild(el("li", "pm-empty", filter === "unmatched" ? "Allt är matchat." : "Inget i Plex än."));
+        d.items.forEach(function (it) { list.appendChild(row(it)); });
+        offset += d.items.length; more.hidden = !d.more;
+      } catch (er) { info.className = "small pm-info error"; info.textContent = er.message; }
+      more.disabled = false;
+    }
+    more.addEventListener("click", function () { load(false); });
+    function poster(src, cls) {
+      var w = el("div", cls);
+      if (src) { var im = el("img"); im.src = src; im.alt = ""; im.loading = "lazy"; w.appendChild(im); }
+      return w;
+    }
+    function row(it) {
+      var li = el("li", "pm-row");
+      var main = el("div", "pm-main"); li.appendChild(main);
+      var plexSide = el("div", "pm-side");
+      plexSide.appendChild(poster(it.thumb, "pm-poster"));
+      var pt = el("div", "pm-text");
+      pt.appendChild(el("span", "pm-label", "I Plex"));
+      pt.appendChild(el("strong", null, it.title + (it.year ? " (" + it.year + ")" : "")));
+      pt.appendChild(el("span", "small", [it.library, it.added_at ? "tillagd " + fmtDay(it.added_at) : null].filter(Boolean).join(" · ")));
+      plexSide.appendChild(pt); main.appendChild(plexSide);
+      main.appendChild(el("span", "pm-arrow", "→"));
+      var siteSide = el("div", "pm-side");
+      var m = it.match;
+      if (m) {
+        siteSide.appendChild(poster(m.poster, "pm-poster"));
+        var st = el("div", "pm-text");
+        st.appendChild(el("span", "pm-label", "På sidan" + (m.manual ? " · kopplad för hand" : "")));
+        var a = el("a", "pm-title", m.title + (m.year ? " (" + m.year + ")" : "")); a.href = "/movies/" + m.id;
+        a.addEventListener("click", function (e) { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(a.getAttribute("href")); });
+        st.appendChild(a);
+        if (m.warn) st.appendChild(el("span", "pm-warn", "⚠ " + m.warn));
+        siteSide.appendChild(st);
+      } else {
+        siteSide.appendChild(el("div", "pm-poster pm-none", "?"));
+        var nt = el("div", "pm-text");
+        nt.appendChild(el("span", "pm-label", "På sidan"));
+        nt.appendChild(el("strong", "pm-bad", "Inte matchad"));
+        nt.appendChild(el("span", "small", "Syns i Plex-biblioteket men inte på filmsidan"));
+        siteSide.appendChild(nt);
+      }
+      main.appendChild(siteSide);
+      var btn = el("button", "btn small-btn" + (m && !m.warn ? "" : " primary"), m ? "Matcha om" : "Matcha"); btn.type = "button";
+      main.appendChild(btn);
+      var panel = el("div", "pm-panel"); panel.hidden = true; li.appendChild(panel);
+      btn.addEventListener("click", function () {
+        if (!panel.hidden) { panel.hidden = true; return; }
+        panel.hidden = false; panel.innerHTML = "";
+        var form = el("form", "pm-form");
+        var q = el("input"); q.type = "search"; q.value = it.title + (it.year ? " " + it.year : "");
+        q.placeholder = "Titel, TMDB-länk eller IMDb-id"; q.setAttribute("aria-label", "Sök titel hos TMDB");
+        var b = el("button", "btn small-btn", "Sök"); b.type = "submit";
+        form.appendChild(q); form.appendChild(b); panel.appendChild(form);
+        panel.appendChild(el("p", "small pm-tip", "Söker hos TMDB. Tips: klistra in länken till rätt film från themoviedb.org eller IMDb för en exakt träff."));
+        var res = el("ul", "pm-res"); panel.appendChild(res);
+        async function find() {
+          var v = q.value.trim(); if (!v) return;
+          // Årtal sist i sökningen används inte av TMDB:s namnsökning – det filtrerar bara bort för mycket
+          var plain = v.replace(/\s+(19|20)\d\d$/, "");
+          res.innerHTML = ""; res.appendChild(el("li", "small", "Söker …"));
+          try {
+            var d = await api("/api/local/admin/import/search?q=" + encodeURIComponent(plain));
+            res.innerHTML = "";
+            var want = type === "show" ? "tv" : "movie";
+            var hits = d.results.filter(function (r) { return r.media === want; });
+            if (!hits.length) res.appendChild(el("li", "small", "Inga träffar. Prova ett kortare ord eller klistra in en länk."));
+            hits.forEach(function (r) {
+              var x = el("li", "pm-hit");
+              x.appendChild(poster(r.poster, "pm-poster pm-sm"));
+              var t = el("div", "pm-text");
+              t.appendChild(el("strong", null, r.title + (r.year ? " (" + r.year + ")" : "")));
+              t.appendChild(el("span", "small", ["TMDB " + r.tmdb_id, r.original_title && r.original_title !== r.title ? r.original_title : null,
+                r.votes ? r.votes + " röster" : null, r.local_id ? "finns på sidan" : "hämtas in"].filter(Boolean).join(" · ")));
+              x.appendChild(t);
+              var cur = m && m.id === (r.local_id || -1);
+              if (cur) x.appendChild(el("span", "small pm-cur", "Nuvarande"));
+              else {
+                var pick = el("button", "btn small-btn primary", "Välj"); pick.type = "button";
+                pick.addEventListener("click", async function () {
+                  pick.disabled = true; pick.textContent = "Kopplar …";
+                  try {
+                    var out = await api("/api/local/admin/plex-matches/link", { method: "POST",
+                      body: JSON.stringify({ rating_key: it.rating_key, tmdb_id: r.tmdb_id, media: r.media }) });
+                    it.match = { id: out.local_id, title: r.title, year: r.year, poster: r.poster, manual: true, warn: null };
+                    li.replaceWith(row(it));
+                  } catch (er) { pick.disabled = false; pick.textContent = "Välj"; alert(er.message); }
+                });
+                x.appendChild(pick);
+              }
+              res.appendChild(x);
+            });
+          } catch (er) { res.innerHTML = ""; res.appendChild(el("li", "small error", er.message)); }
+        }
+        form.addEventListener("submit", function (e) { e.preventDefault(); find(); });
+        find(); q.focus();
+      });
+      return li;
+    }
+    paintBar(null);
+    await load(true);
+  }
+
   async function importView(root) {
     root.classList.add("fd-narrow");
     document.title = "Importera | Filmkväll";
@@ -4860,7 +5002,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
   /* Fliktiteln: appens egna sidor har engelska titlar ("Movie Discovery, Ratings & Lists | Filmkväll").
      Där står det bara Filmkväll; våra egna vyer sätter svenska titlar själva och lämnas i fred. */
@@ -4939,6 +5081,7 @@
     else if (p === "/anslutningar") job = connectionsView(root);
     else if (p === "/teman") job = themesView(root);
     else if (p === "/importera") job = importView(root);
+    else if (p === "/plex-matchning") job = plexMatchView(root);
     else if (p === "/kontakt") job = contactView(root);
     else if (p === "/meddelanden") job = inboxView(root);
     else if (p === "/konto") job = accountView(root);
