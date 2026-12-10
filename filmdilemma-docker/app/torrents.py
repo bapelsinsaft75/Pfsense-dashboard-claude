@@ -543,6 +543,12 @@ async def grab_status(user_row):
            " ORDER BY g.created_at DESC LIMIT 60")
     grabs = conn.execute(sql, (since,) if user_row["is_admin"] else (since, user_row["id"])).fetchall()
     tors = await requests_view._qbit_torrents() if grabs else {}
+    reports = {}
+    if grabs:
+        ids = [g["item_id"] for g in grabs]
+        for r in conn.execute("SELECT grab_id, status, reply, created_at FROM messages WHERE grab_id IN (%s) ORDER BY created_at"
+                              % ",".join("?" * len(ids)), ids):
+            reports[r["grab_id"]] = {"status": r["status"] or "open", "reply": r["reply"], "at": r["created_at"]}
     by_name = {_norm(t.get("name")): t for t in tors.values()}
     rows = []
     for g in grabs:
@@ -594,6 +600,9 @@ async def grab_status(user_row):
                             S[k]["state"] = "done"
                         status, text = "done", "Finns i Plex"
                         conn.execute("UPDATE torrent_grabs SET status='done' WHERE item_id=?", (g["item_id"],))
+                        # Felanmälan löser sig själv när filmen/serien finns i Plex
+                        conn.execute("UPDATE messages SET status='fixed', reply_seen=0 WHERE grab_id=? AND COALESCE(status,'open')='open'",
+                                     (g["item_id"],))
                         conn.commit()
                     else:
                         S["plex"]["state"] = "current"
@@ -627,5 +636,20 @@ async def grab_status(user_row):
             "movie_id": m["id"] if m and r["kind"] == "movie" else None,
             "detail": (g["detail"] if g["status"] == "failed" else None) if (user_row["is_admin"] or own) else None,
             "messages": msgs if user_row["is_admin"] else [],
+            "report": reports.get(g["item_id"]),
+            "can_report": status != "done" and (own or bool(user_row["is_admin"])),
         })
     return out
+
+
+def grab_report_title(g):
+    """Namn (och film-id) att visa i felanmälan för en nedladdning."""
+    p = parse_name(g["title"] or "")
+    row = {"id": g["item_id"], "name": p["name"] or g["title"], "year": p.get("year"), "kind": g["kind"] or "movie", "imdb": None}
+    match, _ = _matches([row])
+    m = match.get(g["item_id"])
+    name = m["title"] if m else row["name"]
+    ep = ""
+    if p.get("season") is not None:
+        ep = " S%02d" % p["season"] + ("E%02d" % p["episode"] if p.get("episode") is not None else "")
+    return name + (f" ({row['year']})" if row["year"] and not ep else "") + ep, (m["id"] if m else None)

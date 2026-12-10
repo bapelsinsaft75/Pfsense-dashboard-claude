@@ -1244,3 +1244,12 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .sp-chosen{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .sp-card .btn.primary{align-self:flex-start;margin-top:8px}
 .ml-plex{margin-left:6px}
+
+/* Felanmälan av nedladdning */
+.tg-report{margin-top:8px}
+.tg-rep-btn{opacity:.85}
+.tg-rep-state.open{color:#f5c518}
+.tg-rep-state.fixed{color:#3ecf7a}
+.tg-rep-reply{opacity:.85}
+.tg-rep-form{display:flex;flex-direction:column;gap:6px;max-width:560px}
+.tg-rep-form textarea{width:100%}

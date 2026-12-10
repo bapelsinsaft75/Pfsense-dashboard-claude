@@ -3823,6 +3823,42 @@ async def local_torrent_download(request):
     return ok({"detail": text})
 
 
+@route("/api/local/torrents/downloads/{item_id}/report", methods=("POST",))
+def local_torrent_report(request):
+    """Felanmäl en nedladdning som fastnat (t.ex. i Radarr/Sonarr och behöver importeras för hand). Hamnar hos admin
+    under Meddelanden och som push-notis."""
+    u, e = _require_torrent(request)
+    if e:
+        return e
+    item_id = request.path_params["item_id"]
+    if not re.fullmatch(r"[0-9a-f]{16}", item_id or ""):
+        return err("Okänd nedladdning.", 400)
+    conn = db.connect()
+    g = conn.execute("SELECT * FROM torrent_grabs WHERE item_id=?", (item_id,)).fetchone()
+    if not g or (g["user_id"] != u["id"] and not u["is_admin"]):
+        return err("Nedladdningen finns inte.", 404)
+    if g["status"] == "done":
+        return err("Den finns redan i Plex.", 409)
+    if conn.execute("SELECT 1 FROM messages WHERE grab_id=? AND COALESCE(status,'open')='open'", (item_id,)).fetchone():
+        return err("Den är redan felanmäld – admin tittar på det.", 409)
+    n = conn.execute("SELECT COUNT(*) FROM messages WHERE user_id=? AND created_at>?",
+                     (u["id"], int(time.time()) - 86400)).fetchone()[0]
+    if n >= 10:
+        return err("Du har skickat många rapporter i dag. Försök igen i morgon.", 429)
+    text = str((body_sync(request) or {}).get("body") or "").strip()[:1000]
+    title, mid = torrents.grab_report_title(g)
+    body = PROBLEMS["import"] + "\nNedladdning: " + (g["title"] or "") + (f"\n{text}" if text else "")
+    conn.execute("""INSERT INTO messages(user_id,username,category,body,created_at,movie_id,title,problem,status,grab_id)
+                    VALUES(?,?,?,?,?,?,?,?,'open',?)""",
+                 (u["id"], u["username"], "problem", body, int(time.time()), mid, title, "import", item_id))
+    conn.commit()
+    log.info("Nedladdning felanmäld av %s: %s", u["username"], title)
+    webpush.notify_admins_bg("⚑ Nedladdning har fastnat: " + title,
+                             f"{u['username']}: behöver läggas till för hand" + (f" – {text[:80]}" if text else ""),
+                             "/meddelanden", f"grab-{item_id}")
+    return ok({"report": {"status": "open", "reply": None, "at": int(time.time())}})
+
+
 @route("/api/local/torrents/downloads", methods=("GET",))
 async def local_torrent_downloads(request):
     """Önskemål → Nedladdningar: status för det som laddats ner från Torrents (admin ser alla, andra sina egna)."""
@@ -3878,7 +3914,8 @@ def admin_tour_texts(request):
 MSG_CATEGORIES = {"bug": "Fel på sidan", "idea": "Idé eller önskemål", "question": "Fråga", "other": "Annat"}
 MSG_LABELS = dict(MSG_CATEGORIES, problem="Problem med titel")
 PROBLEMS = {"play": "Spelar inte", "video": "Fel på bilden", "audio": "Fel på ljudet", "subs": "Undertexter saknas eller är fel",
-            "wrong": "Fel film eller avsnitt", "quality": "Dålig kvalitet", "missing": "Avsnitt saknas", "other": "Annat"}
+            "wrong": "Fel film eller avsnitt", "quality": "Dålig kvalitet", "missing": "Avsnitt saknas", "other": "Annat",
+            "import": "Nedladdningen har fastnat – behöver läggas till för hand"}
 REPORT_STATUS = {"open": "Rapporterad", "fixed": "Åtgärdad", "wontfix": "Går inte att åtgärda"}
 
 
@@ -3888,13 +3925,17 @@ def _msg_json(r, admin=False):
          "read": bool(r["read_at"])}
     if r["category"] == "problem":
         st = r["status"] or "open"
-        d.update(movie_id=r["movie_id"], title=r["title"], url=f"/movies/{r['movie_id']}" if r["movie_id"] else None,
+        mid = r["movie_id"]
+        d.update(movie_id=mid, title=r["title"],
+                 url=(f"/tv/{mid - db.TV_OFFSET}" if mid >= db.TV_OFFSET else f"/movies/{mid}") if mid else None,
                  problem=r["problem"], problem_label=PROBLEMS.get(r["problem"], "Annat"), status=st,
                  status_label=REPORT_STATUS.get(st, st))
     if admin:
         d["username"] = r["username"]
         d["user_id"] = r["user_id"]
     else:
+        if r["category"] == "problem" and r["problem"] == "import":     # releasenamnet visas bara för admin
+            d["body"] = "\n".join(x for x in (r["body"] or "").split("\n") if not x.startswith("Nedladdning: "))
         d["reply_new"] = bool(r["reply"] or (r["category"] == "problem" and (r["status"] or "open") != "open")) \
             and not r["reply_seen"]
     return d
@@ -3941,11 +3982,12 @@ def local_reports(request):
     conn = db.connect()
     if request.method == "GET":
         mid = request.query_params.get("movie_id") or ""
+        problems = {k: v for k, v in PROBLEMS.items() if k != "import"}   # nedladdningar rapporteras från Nedladdningar
         if not mid.isdigit():
-            return ok({"problems": PROBLEMS, "reports": []})
+            return ok({"problems": problems, "reports": []})
         rows = conn.execute("""SELECT * FROM messages WHERE user_id=? AND category='problem' AND movie_id=?
                                ORDER BY created_at DESC LIMIT 10""", (u["id"], int(mid))).fetchall()
-        return ok({"problems": PROBLEMS, "reports": [_msg_json(r) for r in rows]})
+        return ok({"problems": problems, "reports": [_msg_json(r) for r in rows]})
     b = body_sync(request)
     rk = str(b.get("rating_key") or "")
     rk = rk if plex.valid_rk(rk) else None
@@ -3963,7 +4005,7 @@ def local_reports(request):
     if not movie and not rk:
         return err("Titeln finns inte.", 404)
     mid = movie["id"] if movie else None
-    problem = b.get("problem") if b.get("problem") in PROBLEMS else None
+    problem = b.get("problem") if b.get("problem") in PROBLEMS and b.get("problem") != "import" else None
     if not problem:
         return err("Välj vad som är fel.", 400)
     text = str(b.get("body") or "").strip()[:1000]

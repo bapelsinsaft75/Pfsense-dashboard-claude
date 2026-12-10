@@ -1361,7 +1361,49 @@
       if (d && d.client) li.appendChild(el("p", "small tg-detail", d.client));
       if (DATA.is_admin && it.kind === "movie" && it.steps[2].state === "done" && it.steps[3].state === "current")
         li.appendChild(syncNowBtn(it.movie_id, function () { load(true); }));
+      li.appendChild(reportBox(it));
       return li;
+    }
+    /* Felanmälan: tills nedladdningen är helt klar (grön) kan den rapporteras till admin, t.ex. när
+       Radarr/Sonarr inte kan importera den av sig själv och någon måste lägga till den för hand. */
+    var formOpen = null;
+    function reportBox(it) {
+      var box = el("div", "tg-report");
+      var r = it.report;
+      if (r && (r.status === "open" || it.status !== "done")) {
+        var lab = r.status === "open" ? "⚑ Felanmäld – admin tittar på det" : r.status === "fixed" ? "✓ Admin har åtgärdat felanmälan" : "Admin: går inte att åtgärda";
+        box.appendChild(el("p", "small tg-rep-state " + r.status, lab));
+        if (r.reply) box.appendChild(el("p", "small tg-rep-reply", "Svar: " + r.reply));
+        if (r.status === "open" || !it.can_report) return box;
+      }
+      if (!it.can_report) return box;
+      if (formOpen !== it.id) {
+        var b = el("button", "btn small-btn tg-rep-btn", r ? "⚑ Felanmäl igen" : "⚑ Rapportera fel"); b.type = "button";
+        b.title = "Säg till admin att nedladdningen har fastnat, så kan den läggas till för hand";
+        b.addEventListener("click", function () { formOpen = it.id; render(); });
+        box.appendChild(b);
+        return box;
+      }
+      var f = el("form", "tg-rep-form");
+      f.appendChild(el("p", "small", "Admin får en notis och kan lägga till " + (it.kind === "tv" ? "serien" : "filmen") + " för hand (till exempel importera den manuellt i " + (it.kind === "tv" ? "Sonarr" : "Radarr") + ")."));
+      var ta = el("textarea"); ta.rows = 2; ta.maxLength = 1000; ta.placeholder = "Vad är fel? (valfritt)"; ta.setAttribute("aria-label", "Vad är fel");
+      f.appendChild(ta);
+      var acts = el("div", "ml-acts");
+      var send = el("button", "btn small-btn primary", "Skicka till admin"); send.type = "submit";
+      var cancel = el("button", "btn small-btn", "Avbryt"); cancel.type = "button";
+      cancel.addEventListener("click", function () { formOpen = null; render(); });
+      acts.appendChild(send); acts.appendChild(cancel); f.appendChild(acts);
+      var m = el("p", "small"); m.setAttribute("role", "status"); f.appendChild(m);
+      f.addEventListener("submit", async function (e) {
+        e.preventDefault(); send.disabled = true; m.className = "small"; m.textContent = "Skickar …";
+        try {
+          var res = await api("/api/local/torrents/downloads/" + it.id + "/report", { method: "POST", body: JSON.stringify({ body: ta.value }) });
+          it.report = res.report; formOpen = null; render();
+        } catch (err) { send.disabled = false; m.className = "small error"; m.textContent = err.message; }
+      });
+      box.appendChild(f);
+      setTimeout(function () { ta.focus(); }, 0);
+      return box;
     }
     function render() {
       list.innerHTML = "";
@@ -1387,7 +1429,7 @@
     await load();
     var timer = setInterval(function () {
       if (!document.body.contains(root)) { clearInterval(timer); return; }
-      if (document.hidden || !DATA || !DATA.items.some(function (i) { return i.status === "active"; })) return;
+      if (document.hidden || formOpen || !DATA || !DATA.items.some(function (i) { return i.status === "active"; })) return;
       load(true);
     }, 10000);
   }
