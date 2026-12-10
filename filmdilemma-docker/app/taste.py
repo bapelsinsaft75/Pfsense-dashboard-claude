@@ -8,7 +8,24 @@ from .riddle import GENRE_SV
 from .serializers import poster_url
 
 TEST_SIZE = 18
-ANSWERS = {"love": 9.0, "like": 7.0}      # betyg som sätts (om man inte redan betygsatt filmen)
+ANSWERS = ("love", "like", "dislike", "skip")
+# Smaktestets svar sparas för sig (inte som betyg eller "sett"), så att Upptäck kan visa förslag
+# "Utifrån smaktestet" och "Baserat på vad du sett" var för sig.
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS taste_answers (
+    user_id INTEGER NOT NULL,
+    movie_id INTEGER NOT NULL,
+    answer TEXT NOT NULL,          -- love | like | dislike | skip
+    created_at INTEGER,
+    PRIMARY KEY (user_id, movie_id)
+);
+"""
+
+
+def init():
+    conn = db.connect()
+    conn.executescript(SCHEMA)
+    conn.commit()
 
 
 def _jl(v):
@@ -22,7 +39,8 @@ def test_cards(user_id, size=TEST_SIZE):
     """Välkända filmer som personen inte betygsatt, sett eller dolt, spridda över genrer och årtionden."""
     conn = db.connect()
     skip = {r[0] for r in conn.execute("""SELECT movie_id FROM ratings WHERE user_id=:u UNION SELECT movie_id FROM watched WHERE user_id=:u
-                                          UNION SELECT movie_id FROM rec_hidden WHERE user_id=:u""", {"u": user_id})}
+                                          UNION SELECT movie_id FROM rec_hidden WHERE user_id=:u
+                                          UNION SELECT movie_id FROM taste_answers WHERE user_id=:u""", {"u": user_id})}
     rows = conn.execute("""SELECT id, title, year, genres, poster_path, overview FROM movies WHERE id < ? AND vote_count >= 3000
                            AND poster_path IS NOT NULL AND year IS NOT NULL ORDER BY vote_count DESC LIMIT 600""",
                         (db.TV_OFFSET,)).fetchall()
@@ -40,7 +58,7 @@ def test_cards(user_id, size=TEST_SIZE):
                     "genres": [GENRE_SV.get(x, x) for x in _jl(r["genres"])[:3]], "overview": (r["overview"] or "")[:220]})
         if len(out) >= size:
             break
-    done = conn.execute("SELECT COUNT(*) FROM ratings WHERE user_id=?", (user_id,)).fetchone()[0]
+    done = conn.execute("SELECT COUNT(*) FROM taste_answers WHERE user_id=? AND answer<>'skip'", (user_id,)).fetchone()[0]
     return {"cards": out, "rated": done}
 
 
@@ -49,15 +67,11 @@ def answer(user_id, movie_id, ans):
     conn = db.connect()
     if not conn.execute("SELECT 1 FROM movies WHERE id=?", (movie_id,)).fetchone():
         raise ValueError("Okänd film.")
-    if ans in ANSWERS:
-        conn.execute("INSERT OR IGNORE INTO ratings(user_id,movie_id,rating) VALUES(?,?,?)", (user_id, movie_id, ANSWERS[ans]))
-        conn.execute("INSERT OR IGNORE INTO watched(user_id,movie_id) VALUES(?,?)", (user_id, movie_id))
-        conn.execute("DELETE FROM rec_hidden WHERE user_id=? AND movie_id=?", (user_id, movie_id))
-    elif ans == "dislike":
-        conn.execute("INSERT OR IGNORE INTO rec_hidden(user_id, movie_id, created_at) VALUES(?,?,?)",
-                     (user_id, movie_id, int(time.time())))
-    elif ans != "skip":
+    if ans not in ANSWERS:
         raise ValueError("Okänt svar.")
+    conn.execute("""INSERT INTO taste_answers(user_id,movie_id,answer,created_at) VALUES(?,?,?,?)
+                    ON CONFLICT(user_id,movie_id) DO UPDATE SET answer=excluded.answer, created_at=excluded.created_at""",
+                 (user_id, movie_id, ans, int(time.time())))
     conn.commit()
     if ans != "skip":
         recs.invalidate(user_id)

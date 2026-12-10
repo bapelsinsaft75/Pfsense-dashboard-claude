@@ -4084,18 +4084,37 @@
     return li;
   }
 
-  async function forYouView(root, embedded) {
+  // Förslag: basis "seen" = bara det du sett, "taste" = bara smaktestet. Källa: Plex, TMDB/IMDb eller båda.
+  var REC_SRC = [["both", "Alla"], ["plex", "Bara Plex"], ["tmdb", "Bara TMDB/IMDb"]];
+  function recSrc() { try { var v = localStorage.getItem("fd-rec-src"); return REC_SRC.some(function (o) { return o[0] === v; }) ? v : "both"; } catch (e) { return "both"; } }
+  async function forYouView(root, embedded, basis) {
+    basis = basis === "taste" ? "taste" : "seen";
     if (!embedded) {
       root.classList.remove("fd-narrow");
       document.title = "För dig | Filmkväll";
       root.appendChild(el("h1", null, "För dig"));
     }
-    var lead = el("p", "lead", "Förslag utifrån det du har sett, betygsatt och bevakat – och vad de som tittar som du har gillat. Ju mer du tittar och betygsätter, desto bättre blir de.");
+    var lead = el("p", "lead", basis === "taste"
+      ? "Förslag utifrån dina svar i smaktestet – inget annat. Filmer du redan sett föreslås inte."
+      : "Förslag utifrån det du har sett – betyg, det du markerat som sett och det du tittat på i Plex – och vad de som tittar som du har gillat.");
     root.appendChild(lead);
-    var loading = el("p", "small", "Letar fram förslag …"); root.appendChild(loading);
-    var d = await api("/api/local/for-dig");
+    var bar = el("div", "rec-src"); bar.setAttribute("role", "group"); bar.setAttribute("aria-label", "Filtrera förslagen");
+    // Filter: bara en ikon – klick öppnar en liten meny (Alla / Bara Plex / Bara TMDB/IMDb)
+    var fic = el("button", "rec-src-ic"); fic.type = "button"; fic.title = "Filtrera förslagen";
+    fic.setAttribute("aria-haspopup", "true"); fic.setAttribute("aria-expanded", "false");
+    fic.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg><i class="rec-src-dot" hidden></i>';
+    var fmenu = el("div", "rec-src-menu"); fmenu.setAttribute("role", "menu"); fmenu.hidden = true;
+    function fclose() { fmenu.hidden = true; fic.setAttribute("aria-expanded", "false"); }
+    fic.addEventListener("click", function (e) { e.stopPropagation(); fmenu.hidden = !fmenu.hidden; fic.setAttribute("aria-expanded", String(!fmenu.hidden)); });
+    document.addEventListener("click", function (e) { if (!bar.contains(e.target)) fclose(); });
+    fmenu.addEventListener("keydown", function (e) { if (e.key === "Escape") { fclose(); fic.focus(); } });
+    bar.appendChild(fic); bar.appendChild(fmenu);
+    root.appendChild(bar);
+    var body = el("div"); root.appendChild(body);
+    var loading = el("p", "small", "Letar fram förslag …"); body.appendChild(loading);
+    var d = await api("/api/local/for-dig" + (basis === "taste" ? "?basis=taste" : ""));
     loading.remove();
-    var undo = el("div", "rec-undo"); undo.hidden = true; root.appendChild(undo);
+    var undo = el("div", "rec-undo"); undo.hidden = true; root.insertBefore(undo, body);
     async function hide(it, li) {
       li.hidden = true;
       try { await api("/api/local/for-dig/hide", { method: "POST", body: JSON.stringify({ movie_id: it.id, hidden: true }) }); }
@@ -4109,25 +4128,55 @@
       });
       undo.appendChild(u);
     }
-    var S = d.sections, any = false;
-    function section(title, sub, items, hideable) {
+    var S = d.sections, any;
+    function section(title, sub, items, hideable, badge) {
       if (!items || !items.length) return;
       any = true;
       var sec = el("section", "rec-sec");
       sec.appendChild(el("h2", "rec-h", title));
       if (sub) sec.appendChild(el("p", "small", sub));
       var ul = el("ul", "pgrid rec-grid");
-      items.forEach(function (it) { ul.appendChild(recCard(it, hideable ? hide : null)); });
-      sec.appendChild(ul); root.appendChild(sec);
+      items.forEach(function (it) {
+        var li = recCard(it, hideable ? hide : null);
+        if (badge && it.rating_key) li.querySelector(".pposter").appendChild(el("span", "rec-inplex", "I Plex"));
+        ul.appendChild(li);
+      });
+      sec.appendChild(ul); body.appendChild(sec);
     }
-    if (d.cold) {
-      lead.textContent = "Vi vet inte så mycket om din smak än. Titta på något, betygsätt filmer du sett eller lägg till på din bevakningslista – så blir förslagen här personliga.";
-      section("Populärt på Filmkväll", "Det andra har tittat på mest den senaste tiden.", S.popular, false);
+    if (d.cold && basis === "taste") {
+      bar.hidden = true;
+      lead.textContent = "Du har inte gjort smaktestet än (eller bara svarat 🤷 Inte sett). Svara på några filmer så dyker förslagen upp här.";
+      var go1 = el("a", "btn primary", "Gör smaktestet"); go1.href = "/smaktest";
+      go1.addEventListener("click", function (e) { e.preventDefault(); go("/smaktest"); });
+      body.appendChild(go1);
+      return;
     }
-    section("Filmer i Plex för dig", "Finns att se direkt.", S.plex_movies, true);
-    section("Serier i Plex för dig", "Finns att se direkt.", S.plex_tv, true);
-    section("Värda att önska", "Finns inte i Plex än – öppna titeln och tryck på Önska.", S.request, true);
-    if (!any) root.appendChild(el("p", "st-empty", "Inga förslag just nu – du verkar ha sett det mesta som passar dig i Plex!"));
+    function paint() {
+      var src = recSrc(); body.innerHTML = ""; any = false;
+      fmenu.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-checked", b.dataset.k === src ? "true" : "false"); });
+      fic.querySelector(".rec-src-dot").hidden = src === "both";
+      fic.setAttribute("aria-label", "Filtrera förslagen – " + REC_SRC.filter(function (o) { return o[0] === src; })[0][1]);
+      if (d.cold) {
+        lead.textContent = "Vi vet inte så mycket om vad du sett än. Titta på något eller betygsätt filmer du sett – så blir förslagen här personliga.";
+        section("Populärt på Filmkväll", "Det andra har tittat på mest den senaste tiden.", S.popular, false);
+      }
+      if (src === "plex") {
+        section("Filmer i Plex för dig", "Finns att se direkt.", S.plex_movies, true);
+        section("Serier i Plex för dig", "Finns att se direkt.", S.plex_tv, true);
+      } else if (src === "tmdb") {
+        section("Från TMDB/IMDb", "Finns inte i Plex än – öppna titeln och tryck på Önska.", S.outside, true);
+      } else {
+        section("Förslag för dig", "Oavsett om de finns i Plex eller inte – ”I Plex” går att se direkt, resten kan du önska.", S.all, true, true);
+      }
+      if (!any) body.appendChild(el("p", "st-empty", src === "plex" ? "Inga förslag i Plex just nu – prova filtret Alla."
+        : "Inga förslag just nu."));
+    }
+    REC_SRC.forEach(function (o) {
+      var b = el("button", "rec-src-b", o[1]); b.type = "button"; b.dataset.k = o[0]; b.setAttribute("role", "menuitemradio");
+      b.addEventListener("click", function () { try { localStorage.setItem("fd-rec-src", o[0]); } catch (e) {} fclose(); paint(); });
+      fmenu.appendChild(b);
+    });
+    paint();
   }
 
   /* ---------- Gemensamt filmval: swipa tillsammans ---------- */
@@ -5374,7 +5423,7 @@
     root.classList.add("fd-narrow");
     document.title = "Smaktest | Filmkväll";
     root.appendChild(el("h1", null, "Smaktest"));
-    root.appendChild(el("p", "lead", "Säg vad du tycker om några välkända filmer, så blir förslagen under Upptäck → För dig bättre direkt."));
+    root.appendChild(el("p", "lead", "Säg vad du tycker om några välkända filmer. Förslagen hamnar under Upptäck → Utifrån smaktestet, skilt från det du sett."));
     var d = await api("/api/local/taste-test");
     var cards = d.cards, i = 0, counts = { love: 0, like: 0, dislike: 0, skip: 0 };
     var prog = el("div", "tt-prog"); var bar = el("div", "ml-bar"), fill = el("i"); bar.appendChild(fill);
@@ -5387,7 +5436,7 @@
       var n = counts.love + counts.like + counts.dislike;
       b.appendChild(el("p", null, n ? "Du svarade på " + n + (n === 1 ? " film" : " filmer") + ". Förslagen räknas om nu." : "Du hoppade över alla – prova igen när du vill."));
       var acts = el("div", "ml-acts");
-      var fy = el("a", "btn primary", "Se dina förslag"); fy.href = "/for-dig"; acts.appendChild(fy);
+      var fy = el("a", "btn primary", "Se förslag utifrån smaktestet"); fy.href = "/discover?fd=smaktest"; acts.appendChild(fy);
       var again = el("button", "btn", "Fler filmer"); again.type = "button"; again.addEventListener("click", function () { root.innerHTML = ""; tasteTestView(root); }); acts.appendChild(again);
       b.appendChild(acts); stage.appendChild(b);
     }
@@ -5414,7 +5463,7 @@
         btns.appendChild(b);
       });
       t.appendChild(btns);
-      t.appendChild(el("p", "small tt-note", "❤️ = betyg 9, 👍 = betyg 7 (om du inte redan betygsatt filmen) · 👎 = Inte intresserad i För dig"));
+      t.appendChild(el("p", "small tt-note", "Svaren används bara till fliken Utifrån smaktestet – de blir inte betyg eller ”sett”."));
       card.appendChild(t); stage.appendChild(card);
     }
     if (!cards.length) { stage.appendChild(el("p", null, "Du har redan betygsatt eller sett alla filmer vi brukar fråga om. Snyggt!")); return; }
@@ -6203,7 +6252,7 @@
   }
 
   // Upptäck-sidan (/discover) visar "Baserat på vad du sett" som första flik
-  window.fdForYou = function (root) { return forYouView(root, true); };
+  window.fdForYou = function (root, basis) { return forYouView(root, true, basis); };
 
   function route() {
     // "För dig" har blivit första fliken på Upptäck

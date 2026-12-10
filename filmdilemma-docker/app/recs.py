@@ -1,6 +1,7 @@
 """Rekommendationer utifrån personen ("För dig").
 
-Smakprofil från betyg, sett (Plex och sidan), tittarhistorik och bevakningslistan. Varje titel beskrivs med
+Två lägen: "seen" = bara det personen sett (betyg, sett på sidan och i Plex, tittarhistorik) och
+"taste" = bara svaren i smaktestet (det man redan sett föreslås inte). Varje titel beskrivs med
 genrer, nyckelord, regissör/manus, de största skådespelarna, filmserie, språk och årtionde. Profilen är den
 viktade summan av det man sett och gillat (negativt för låga betyg). Kandidater poängsätts mot profilen,
 plus "andra som sett samma saker som du såg också …" och lite för hur bra och populär titeln är.
@@ -17,12 +18,16 @@ _cache = {}
 _lock = threading.Lock()
 
 
+MODES = ("seen", "taste")
+
+
 def invalidate(user_id=None):
     with _lock:
         if user_id is None:
             _cache.clear()
         else:
-            _cache.pop(user_id, None)
+            for m in MODES:
+                _cache.pop((user_id, m), None)
 
 
 def _features(conn, ids):
@@ -79,8 +84,20 @@ def _fw(f, idf):
     return w
 
 
+def _taste_seeds(conn, user_id):
+    """Smaktestets svar: ❤️ väger mest, 👍 mindre, 👎 negativt. 🤷 (inte sett) räknas inte."""
+    w, why = {}, {}
+    for r in conn.execute("SELECT movie_id, answer FROM taste_answers WHERE user_id=?", (user_id,)):
+        v = {"love": 2.5, "like": 1.2, "dislike": -1.5}.get(r[1])
+        if v:
+            w[r[0]] = v
+            why[r[0]] = "taste"
+    hidden = {r[0] for r in conn.execute("SELECT movie_id FROM rec_hidden WHERE user_id=?", (user_id,))}
+    return w, why, hidden
+
+
 def _seeds(conn, user_id):
-    """{lid: vikt} och {lid: varför} för det personen sett, gillat eller ogillat."""
+    """{lid: vikt} och {lid: varför} för det personen sett (betyg, sett, tittarhistorik) – inget annat."""
     w = defaultdict(float)
     why = {}
     now = time.time()
@@ -90,9 +107,6 @@ def _seeds(conn, user_id):
     for r in conn.execute("SELECT movie_id FROM watched WHERE user_id=?", (user_id,)):
         w[r[0]] += 1.0
         why.setdefault(r[0], "seen")
-    for r in conn.execute("SELECT movie_id FROM watchlist WHERE user_id=?", (user_id,)):
-        w[r[0]] += 0.6
-        why.setdefault(r[0], "watchlist")
     # Tittarhistorik (statistiken): mycket och nyligen sett väger mer
     accts = [f"u{user_id}"]
     pid = conn.execute("SELECT plex_id FROM users WHERE id=?", (user_id,)).fetchone()
@@ -137,9 +151,14 @@ def _seen_by_users(conn):
     return out
 
 
-def _build(user_id, plex_ids):
+def _build(user_id, plex_ids, mode="seen"):
     conn = db.connect()
-    seeds, why, hidden = _seeds(conn, user_id)
+    if mode == "taste":
+        seeds, why, hidden = _taste_seeds(conn, user_id)
+        seen = {k for k, v in _seeds(conn, user_id)[0].items() if v}     # föreslå inte det man redan sett
+    else:
+        seeds, why, hidden = _seeds(conn, user_id)
+        seen = set()
     pos = {k: v for k, v in seeds.items() if v > 0}
     idf = _idf(conn)
     plex_ids = set(plex_ids)
@@ -157,7 +176,7 @@ def _build(user_id, plex_ids):
 
     # Andra med liknande smak
     users = _seen_by_users(conn)
-    mine = set(pos) | users.get(user_id, set())
+    mine = set(pos) if mode == "taste" else set(pos) | users.get(user_id, set())
     co = Counter()
     if mine:
         for u, s in users.items():
@@ -170,7 +189,7 @@ def _build(user_id, plex_ids):
             for lid in s - mine:
                 co[lid] += sim
 
-    exclude = set(seeds) | hidden
+    exclude = set(seeds) | hidden | seen
     # Kandidater: allt i Plex (som personen ser) + titlar utanför Plex som delar viktiga drag med profilen
     cand = set(plex_ids)
     top_k = [f[2:] for f, _ in sorted(((f, v) for f, v in prof.items() if f[0] == "k" and v > 0),
@@ -216,17 +235,22 @@ def _build(user_id, plex_ids):
                 best, bw = s, v
         if best and bw >= 2.5:
             t = seed_rows[best]["title"]
-            verb = {"liked": "du gillade", "rated": "du betygsatte", "watchlist": "du har bevakat"}.get(why.get(best), "du såg")
+            if why.get(best) == "taste":
+                return f"För att du gillade {t} i smaktestet", best
+            verb = {"liked": "du gillade", "rated": "du betygsatte"}.get(why.get(best), "du såg")
             return f"För att {verb} {t}", best
         if co.get(lid, 0) >= 0.3:
             return "Populärt bland dem som tittar som du", None
         return None, None
 
-    sections = {"plex_movies": [], "plex_tv": [], "request": []}
+    sections = {"plex_movies": [], "plex_tv": [], "request": [], "all": []}
+    for score, lid, in_plex, fs in out[:60]:        # "Hela TMDB/IMDb": bästa förslagen oavsett om de finns i Plex
+        why_txt, because = reason(lid, fs)
+        sections["all"].append({"id": lid, "score": round(score, 2), "reason": why_txt, "because": because, "in_plex": in_plex})
     for score, lid, in_plex, fs in out:
         key = ("plex_tv" if lid >= db.TV_OFFSET else "plex_movies") if in_plex else "request"
         if len(sections[key]) >= 24:
-            if all(len(v) >= 24 for v in sections.values()):
+            if all(len(sections[k]) >= 24 for k in ("plex_movies", "plex_tv", "request")):
                 break
             continue
         why_txt, because = reason(lid, fs)
@@ -234,14 +258,15 @@ def _build(user_id, plex_ids):
     return {"sections": sections, "seeds": len(pos), "cold": not pos}
 
 
-def for_user(user_id, plex_ids):
+def for_user(user_id, plex_ids, mode="seen"):
+    mode = mode if mode in MODES else "seen"
     with _lock:
-        hit = _cache.get(user_id)
+        hit = _cache.get((user_id, mode))
         if hit and time.time() - hit[0] < TTL:
             return hit[1]
-    res = _build(user_id, plex_ids)
+    res = _build(user_id, plex_ids, mode)
     with _lock:
-        _cache[user_id] = (time.time(), res)
+        _cache[(user_id, mode)] = (time.time(), res)
     return res
 
 

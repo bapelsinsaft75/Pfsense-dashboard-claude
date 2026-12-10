@@ -3497,19 +3497,22 @@ async def local_for_you(request):
     if e:
         return e
     lids = await asyncio.to_thread(_plex_lids, u)
-    res = await asyncio.to_thread(recs.for_user, u["id"], lids)
+    mode = "taste" if request.query_params.get("basis") == "taste" else "seen"
+    res = await asyncio.to_thread(recs.for_user, u["id"], lids, mode)
     conn = db.connect()
     st = UserState(u["id"])
-    want = {"plex_movies": 24, "plex_tv": 24, "request": 18}
+    # outside = bara utanför Plex (TMDB/IMDb), all = båda blandat
+    secs = dict(res["sections"], outside=res["sections"]["request"])
+    want = {"plex_movies": 24, "plex_tv": 24, "request": 18, "outside": 30, "all": 36}
     if request.query_params.get("compact"):
-        want = {"plex_movies": 12, "plex_tv": 12, "request": 0}
+        want = {"plex_movies": 12, "plex_tv": 12, "request": 0, "outside": 0, "all": 0}
     out = {}
-    ids = [x["id"] for k, v in res["sections"].items() for x in v[:want[k]]]
-    if res["cold"]:
+    ids = [x["id"] for k, v in secs.items() for x in v[:want[k]]]
+    if res["cold"] and mode == "seen":
         ids += recs.popular(lids)
     rows = {r["id"]: r for r in conn.execute(f"SELECT * FROM movies WHERE id IN ({','.join('?' * len(ids))})", ids)} \
         if ids else {}
-    becs = {x["because"] for v in res["sections"].values() for x in v if x.get("because")}
+    becs = {x["because"] for v in secs.values() for x in v if x.get("because")}
     titles = {r[0]: r[1] for r in conn.execute(
         f"SELECT id, title FROM movies WHERE id IN ({','.join('?' * len(becs))})", list(becs))} if becs else {}
 
@@ -3522,11 +3525,11 @@ async def local_for_you(request):
                  if x.get("because") in titles else None, rating_key=st.plex.get(r["id"]))
         return d
     for k, n in want.items():
-        items = [c for c in (card(x) for x in res["sections"][k][:n]) if c]
+        items = [c for c in (card(x) for x in secs[k][:n]) if c]
         if k == "request":
             items = [c for c in items if accounts.can_request(u, c["media_type"]) and c["id"] not in st.requests]
         out[k] = items
-    if res["cold"]:
+    if res["cold"] and mode == "seen":
         out["popular"] = [c for c in (card({"id": i, "reason": None}) for i in recs.popular(lids)) if c]
     return ok({"sections": out, "cold": res["cold"], "seeds": res["seeds"]})
 
@@ -5824,6 +5827,7 @@ async def lifespan(app):
     plexcoll.init()
     riddle.init()
     prefs.init()
+    taste.init()
     try:
         plex.seal_stored_tokens()
     except Exception as ex:  # noqa: BLE001

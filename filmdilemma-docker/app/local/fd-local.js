@@ -1031,7 +1031,25 @@
     inAppGo(a.getAttribute("href"));
   }, true);
 
+  /* Dator: hemikon (samma som mobilens "Hem") till vänster om "Vad ska jag se?" i toppmenyn */
+  var HOME_SVG = '<svg viewBox="0 -960 960 960" fill="currentColor" width="20" height="20" aria-hidden="true" focusable="false"><path d="M160-180v-390q0-14.25 6.38-27 6.37-12.75 17.62-21l260-195q15.68-12 35.84-12Q500-825 516-813l260 195q11.25 8.25 17.63 21 6.37 12.75 6.37 27v390q0 24.75-17.62 42.37Q764.75-120 740-120H590q-12.75 0-21.37-8.63Q560-137.25 560-150v-220q0-12.75-8.62-21.38Q542.75-400 530-400H430q-12.75 0-21.37 8.62Q400-382.75 400-370v220q0 12.75-8.62 21.37Q382.75-120 370-120H220q-24.75 0-42.37-17.63Q160-155.25 160-180Z"/></svg>';
+  function addHomeIcon() {
+    if (document.getElementById("fd-nav-home")) return;
+    var first = Array.prototype.filter.call(document.querySelectorAll("header nav a"), function (a) {
+      return /^\s*(vad ska jag se\?|dilemma solver)\s*$/i.test(a.textContent || "");
+    })[0];
+    if (!first || !first.parentElement) return;
+    var inLi = first.parentElement.tagName === "LI";
+    var a = makeNavItem(first, "fd-nav-home", "/", "");
+    a.innerHTML = HOME_SVG; a.classList.add("fd-nav-home");
+    a.setAttribute("aria-label", "Startsidan"); a.title = "Startsidan";
+    var node = a;
+    if (inLi) { node = first.parentElement.cloneNode(false); node.appendChild(a); }
+    var ref = inLi ? first.parentElement : first;
+    ref.parentElement.insertBefore(node, ref);
+  }
   function addNavLink() {
+    addHomeIcon();
     if (!token() || document.getElementById("fd-nav-wishes")) return;
     var links = Array.prototype.slice.call(document.querySelectorAll("header a, nav a"));
     var lists = links.filter(function (a) { return a.getAttribute("href") === "/lists"; })[0];
@@ -2087,55 +2105,64 @@
     return n && n.tagName !== "MAIN" ? n : h;
   }
 
-  /* ---------- Upptäck (/discover): första fliken "Baserat på vad du sett" (= gamla För dig) ---------- */
-  var discSeen = null;   // null = inte bestämt än för det här besöket
+  /* ---------- Upptäck (/discover): egna flikar först – "Baserat på vad du sett" och "Utifrån smaktestet" ---------- */
+  // discSel: null = inte bestämt än för det här besöket, "seen"/"taste" = vår flik, "" = en av originalets flikar
+  var discSel = null;
+  var DISC_TABS = [["seen", "✨", "Baserat på vad du sett", "För dig"], ["taste", "🧪", "Utifrån smaktestet", "Smaktest"]];
   function patchDiscover() {
     var sec = document.getElementById("discover-more-section");
-    if (location.pathname !== "/discover" || !sec) { discSeen = null; return; }
+    if (location.pathname !== "/discover" || !sec) { discSel = null; return; }
     var tl = sec.querySelector("[role=tablist]");
     if (!tl) return;
     var q = new URLSearchParams(location.search);
-    if (discSeen === null) discSeen = !(q.get("tab") || q.get("ids") || q.get("id"));
-    var reactTabs = Array.prototype.filter.call(tl.querySelectorAll("button[role=tab]"), function (b) { return b.id !== "fd-disc-seen"; });
+    if (discSel === null) discSel = q.get("fd") === "smaktest" ? "taste" : (q.get("tab") || q.get("ids") || q.get("id")) ? "" : "seen";
+    var reactTabs = Array.prototype.filter.call(tl.querySelectorAll("button[role=tab]"), function (b) { return !b.classList.contains("fd-disc-tab"); });
     if (!reactTabs.length) return;
     var inactive = reactTabs.filter(function (b) { return b.getAttribute("aria-selected") !== "true"; })[0];
     var active = reactTabs.filter(function (b) { return b.getAttribute("aria-selected") === "true"; })[0];
     if (active && !active.dataset.fdCls) active.dataset.fdCls = active.className;
-    var mine = document.getElementById("fd-disc-seen");
-    if (!mine) {
-      var wrap = reactTabs[0].parentElement.cloneNode(false);
-      mine = document.createElement("button");
-      mine.type = "button"; mine.id = "fd-disc-seen"; mine.setAttribute("role", "tab");
-      mine.innerHTML = '<span aria-hidden="true">✨</span><span class="fd-ds-long">Baserat på vad du sett</span><span class="fd-ds-short">För dig</span>';
-      mine.addEventListener("click", function () { discSeen = true; patchDiscover(); });
-      wrap.appendChild(mine);
-      tl.insertBefore(wrap, tl.firstChild);
+    if (!document.getElementById("fd-disc-seen")) {
+      DISC_TABS.slice().reverse().forEach(function (t) {
+        var wrap = reactTabs[0].parentElement.cloneNode(false);
+        var b = document.createElement("button");
+        b.type = "button"; b.id = "fd-disc-" + t[0]; b.setAttribute("role", "tab"); b.dataset.fdk = t[0];
+        b.innerHTML = '<span aria-hidden="true">' + t[1] + '</span><span class="fd-ds-long">' + t[2] + '</span><span class="fd-ds-short">' + t[3] + '</span>';
+        b.addEventListener("click", function () { discSel = t[0]; patchDiscover(); });
+        wrap.appendChild(b);
+        tl.insertBefore(wrap, tl.firstChild);
+      });
       tl.addEventListener("click", function (e) {
         var b = e.target.closest && e.target.closest("button[role=tab]");
-        if (b && b.id !== "fd-disc-seen") { discSeen = false; setTimeout(patchDiscover, 0); }
+        if (b && !b.dataset.fdk) { discSel = ""; setTimeout(patchDiscover, 0); }
       }, true);
     }
     var actCls = (active && active.dataset.fdCls) || (active && active.className) || "";
     var inCls = (inactive && inactive.className) || "";
-    mine.className = discSeen ? actCls : inCls;
-    mine.setAttribute("aria-selected", discSeen ? "true" : "false");
+    DISC_TABS.forEach(function (t) {
+      var b = document.getElementById("fd-disc-" + t[0]); if (!b) return;
+      var on = discSel === t[0], cls = "fd-disc-tab " + (on ? actCls : inCls);
+      if (b.className !== cls) b.className = cls;
+      if (b.getAttribute("aria-selected") !== String(on)) b.setAttribute("aria-selected", String(on));
+    });
     reactTabs.forEach(function (b) {
       if (b.getAttribute("aria-selected") === "true") {
-        if (discSeen) { if (b.className !== inCls && inCls) b.className = inCls; }
+        if (discSel) { if (b.className !== inCls && inCls) b.className = inCls; }
         else if (b.dataset.fdCls && b.className !== b.dataset.fdCls) b.className = b.dataset.fdCls;
       }
     });
-    sec.classList.toggle("fd-seen-on", !!discSeen);
-    var box = document.getElementById("fd-disc-seen-box");
-    if (discSeen && !box) {
-      box = document.createElement("section");
-      box.id = "fd-disc-seen-box"; box.className = "card p-4 sm:p-6 fd-local-root fd-disc-box";
-      sec.querySelector("section").insertAdjacentElement("afterend", box);
-      if (window.fdForYou) window.fdForYou(box).catch(function () {
-        box.appendChild(Object.assign(document.createElement("p"), { className: "msg error", textContent: "Kunde inte hämta förslag." }));
-      });
-    }
-    if (box) box.hidden = !discSeen;
+    sec.classList.toggle("fd-seen-on", !!discSel);
+    DISC_TABS.forEach(function (t) {
+      var id = "fd-disc-" + t[0] + "-box", box = document.getElementById(id);
+      if (discSel === t[0] && !box) {
+        box = document.createElement("section");
+        box.id = id; box.className = "card p-4 sm:p-6 fd-local-root fd-disc-box";
+        sec.querySelector("section").insertAdjacentElement("afterend", box);
+        if (window.fdForYou) window.fdForYou(box, t[0]).catch(function () {
+          box.appendChild(Object.assign(document.createElement("p"), { className: "msg error", textContent: "Kunde inte hämta förslag." }));
+        });
+      }
+      if (box && box.hidden !== (discSel !== t[0])) box.hidden = discSel !== t[0];
+    });
   }
 
   /* Quizet: rubriken ovanför texten visar frågetypen (Citat / Tagline / Handling) */
