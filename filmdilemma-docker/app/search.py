@@ -3,7 +3,7 @@ import json
 import math
 import os
 
-from . import db, awards
+from . import db, awards, userlists
 from .languages import lang_code
 from .serializers import UserState, movie_card
 
@@ -285,6 +285,9 @@ def search(params, user_id=None):
                         ("min_rating", "max_rating", "m.vote_average"),
                         ("runtime_min", "runtime_max", "m.runtime"), ("duration_min", "duration_max", "m.runtime")):
         a, b = _num(params, lo), _num(params, hi)
+        if col == "m.vote_average" and a is not None and a <= 1 and userlists.is_user_list(
+                _num(params, "list_id", int) or _num(params, "user_list_id", int)):
+            a = None      # egen lista: visa även titlar utan betyg (t.ex. kommande filmer) med standardfiltret
         if a is not None and not (col == "m.vote_average" and a <= 0):
             where.append(f"{col} >= ?")
             args.append(a)
@@ -332,9 +335,12 @@ def search(params, user_id=None):
         where.append(aw_sql)
         args += aw_args
 
-    list_id = _num(params, "list_id", int)
+    list_id = _num(params, "list_id", int) or _num(params, "user_list_id", int)   # user_list_id: egen lista (Mina listor)
     if list_id:
-        joins.append("JOIN list_movies lm ON lm.movie_id=m.id AND lm.list_id=%d" % list_id)
+        if userlists.is_user_list(list_id):     # egen lista: bara ägaren, eller alla om den är delad
+            joins.append(userlists.search_join(list_id, user_id))
+        else:
+            joins.append("JOIN list_movies lm ON lm.movie_id=m.id AND lm.list_id=%d" % list_id)
 
     # Bevakningslista, betygsatta och sedda filmer (sidorna /watchlist, /rated, /watched)
     pcol = {"watchlist": ("watchlist", "added_at"), "rated": ("ratings", "created_at"),
@@ -378,7 +384,9 @@ def search(params, user_id=None):
 
     sort_by = params.get("sort_by") or ("rank" if list_id else "popularity")
     order = "ASC" if str(params.get("sort_order", "desc")).lower() == "asc" else "DESC"
-    if sort_by in ("added_at", "rated_at", "watched_at", "date_added") and pcol and user_id:
+    if sort_by in ("added_at", "date_added") and list_id and userlists.is_user_list(list_id):
+        order_sql = "lm.rank ASC"     # egen lista: i den ordning ägaren lagt den (Redigera → ↑ ↓)
+    elif sort_by in ("added_at", "rated_at", "watched_at", "date_added") and pcol and user_id:
         order_sql = f"pc.{pcol[1]} {order}"
     elif sort_by in ("my_rating",) and pcol and pcol[0] == "ratings" and user_id:
         order_sql = f"pc.rating {order}"

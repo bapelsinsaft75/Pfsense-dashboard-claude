@@ -2794,7 +2794,7 @@
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
       [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Torrents"], [/^\/slumpa\/?$/, "Slumpa"],
-      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
+      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera-betyg/, "Importera betyg"], [/^\/mina-listor/, "Mina listor"], [/^\/lists\//, "Lista"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
     var showAll = false;
@@ -4483,6 +4483,276 @@
     return w;
   }
   /* ---------- Nytt i Plex (veckobrevet) ---------- */
+  /* ---------- Mina listor (egna listor) ---------- */
+  function mlChips(opts, cur, onPick) {
+    var w = el("div", "ml-chips");
+    opts.forEach(function (o) {
+      var b = el("button", "ml-chip" + (o[0] === cur ? " on" : ""), o[1]); b.type = "button";
+      b.addEventListener("click", function () {
+        w.querySelectorAll("button").forEach(function (x) { x.classList.toggle("on", x === b); });
+        onPick(o[0]);
+      });
+      w.appendChild(b);
+    });
+    return w;
+  }
+
+  function mlCard(l) {
+    var a = el("a", "ml-card"); a.href = "/lists/" + l.id;
+    var pv = el("div", "ml-prev");
+    for (var i = 0; i < 3; i++) {
+      var src = l.previews[i];
+      if (src) { var im = el("img"); im.src = src; im.alt = ""; im.loading = "lazy"; pv.appendChild(im); }
+      else pv.appendChild(el("span", "ml-ph"));
+    }
+    a.appendChild(pv);
+    var t = el("div", "ml-t");
+    var h = el("strong", null, l.name); t.appendChild(h);
+    if (l.owner) t.appendChild(el("span", "ml-owner", "av " + l.owner));
+    var bits = [l.count + (l.count === 1 ? " titel" : " titlar")];
+    if (l.count) bits.push(l.plex_count + " i Plex");
+    if (l.mine) bits.push(l.shared ? "👥 Delad med alla" : "🔒 Bara jag");
+    t.appendChild(el("span", "small", bits.join(" · ")));
+    if (l.description) t.appendChild(el("span", "ml-desc", l.description));
+    a.appendChild(t);
+    if (l.mine) {
+      var ed = el("a", "btn ml-edit", "Redigera"); ed.href = "/mina-listor/" + l.id;
+      ed.addEventListener("click", function (e) { e.stopPropagation(); });
+      a.appendChild(ed);
+    }
+    return a;
+  }
+
+  async function myListsView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Mina listor | Filmkväll";
+    var head = el("div", "req-head ml-head"); head.appendChild(el("h1", null, "Mina listor"));
+    var acts = el("div", "ml-acts");
+    var imp = el("a", "btn", "⬆ Importera betyg"); imp.href = "/importera-betyg";
+    var nb = el("button", "btn primary ml-new", "+ Ny lista"); nb.type = "button";
+    acts.appendChild(imp); acts.appendChild(nb); head.appendChild(acts); root.appendChild(head);
+    root.appendChild(el("p", "lead", "Samla filmer och serier i egna listor. En lista är antingen bara din eller delad med alla på Filmkväll. Lägg till titlar med ”+ Lägg i lista” på film- och seriesidorna."));
+    var form = el("form", "adm-card ml-form"); form.hidden = true;
+    var name = el("input"); name.maxLength = 80; name.placeholder = "Namn, t.ex. Julfilmer med barnen"; name.setAttribute("aria-label", "Listans namn");
+    var shared = false;
+    var vis = mlChips([[false, "🔒 Bara jag"], [true, "👥 Alla på Filmkväll"]], false, function (v) { shared = v; });
+    var save = el("button", "btn primary", "Skapa lista"); save.type = "submit";
+    var fm = el("p", "msg"); fm.setAttribute("role", "status");
+    form.appendChild(name); form.appendChild(el("span", "small", "Vem ser listan?")); form.appendChild(vis); form.appendChild(save); form.appendChild(fm);
+    root.appendChild(form);
+    nb.addEventListener("click", function () { form.hidden = !form.hidden; if (!form.hidden) name.focus(); });
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      save.disabled = true; fm.className = "msg"; fm.textContent = "";
+      try {
+        var r = await api("/api/local/my-lists", { method: "POST", body: JSON.stringify({ name: name.value, shared: shared }) });
+        go("/mina-listor/" + r.id);
+      } catch (err) { fm.className = "msg error"; fm.textContent = err.message; save.disabled = false; }
+    });
+    var d = await api("/api/local/my-lists");
+    var tab = "mine";
+    var tabs = mlChips([["mine", "Mina (" + d.mine.length + ")"], ["shared", "Delade med mig (" + d.shared.length + ")"]], tab,
+      function (v) { tab = v; draw(); });
+    tabs.classList.add("ml-tabs");
+    root.appendChild(tabs);
+    var list = el("div", "ml-list"); root.appendChild(list);
+    function draw() {
+      list.innerHTML = "";
+      var arr = d[tab];
+      if (!arr.length) {
+        list.appendChild(el("p", "small", tab === "mine" ? "Du har inga listor än. Tryck på ”+ Ny lista”, eller ”+ Lägg i lista” på en filmsida." :
+          "Ingen har delat någon lista än."));
+      }
+      arr.forEach(function (l) { list.appendChild(mlCard(l)); });
+    }
+    draw();
+  }
+
+  async function myListEditView(root, id) {
+    root.classList.add("fd-narrow");
+    document.title = "Redigera lista | Filmkväll";
+    var d = await api("/api/local/my-lists/" + id);
+    if (!d.mine) { go("/lists/" + id); return; }
+    var back = el("a", "ml-back", "← Mina listor"); back.href = "/mina-listor"; root.appendChild(back);
+    var head = el("div", "req-head"); var h1 = el("h1", null, d.name); head.appendChild(h1);
+    var open = el("a", "btn", "Öppna listan"); open.href = "/lists/" + d.id; head.appendChild(open);
+    root.appendChild(head);
+    var card = el("form", "adm-card ml-form");
+    var name = el("input"); name.maxLength = 80; name.value = d.name; name.setAttribute("aria-label", "Namn");
+    var desc = el("textarea"); desc.rows = 2; desc.maxLength = 500; desc.value = d.description || ""; desc.placeholder = "Beskrivning (valfritt)"; desc.setAttribute("aria-label", "Beskrivning");
+    var shared = d.shared;
+    var vis = mlChips([[false, "🔒 Bara jag"], [true, "👥 Alla på Filmkväll"]], d.shared, function (v) { shared = v; });
+    var save = el("button", "btn primary", "Spara"); save.type = "submit";
+    var fm = el("p", "msg"); fm.setAttribute("role", "status");
+    card.appendChild(el("span", "small", "Namn")); card.appendChild(name);
+    card.appendChild(el("span", "small", "Beskrivning")); card.appendChild(desc);
+    card.appendChild(el("span", "small", "Vem ser listan?")); card.appendChild(vis);
+    card.appendChild(save); card.appendChild(fm);
+    root.appendChild(card);
+    card.addEventListener("submit", async function (e) {
+      e.preventDefault(); save.disabled = true; fm.className = "msg"; fm.textContent = "Sparar …";
+      try {
+        d = await api("/api/local/my-lists/" + id, { method: "PATCH", body: JSON.stringify({ name: name.value, description: desc.value, shared: shared }) });
+        h1.textContent = d.name; fm.textContent = "Sparat.";
+      } catch (err) { fm.className = "msg error"; fm.textContent = err.message; }
+      save.disabled = false;
+    });
+    var ih = el("h2", "adm-h2", ""); root.appendChild(ih);
+    var list = el("ol", "ml-items"); root.appendChild(list);
+    function draw() {
+      ih.textContent = d.items.length + (d.items.length === 1 ? " titel" : " titlar") + (d.items.length ? " · " + d.plex_count + " i Plex" : "");
+      list.innerHTML = "";
+      if (!d.items.length) list.appendChild(el("p", "small", "Listan är tom. Gå till en film- eller seriesida och tryck på ”+ Lägg i lista”."));
+      d.items.forEach(function (it, i) {
+        var li = el("li", "ml-item");
+        var im = el(it.poster ? "img" : "span", it.poster ? null : "ml-ph"); if (it.poster) { im.src = it.poster; im.alt = ""; im.loading = "lazy"; }
+        li.appendChild(im);
+        var a = el("a", "ml-it", it.title + (it.year ? " (" + it.year + ")" : "")); a.href = (it.tv ? "/tv/" : "/movies/") + (it.tv ? it.id - 1000000000 : it.id);
+        var t = el("div", "ml-t"); t.appendChild(a);
+        t.appendChild(el("span", "small", [it.tv ? "Serie" : "Film", it.on_plex ? "Finns i Plex" : null].filter(Boolean).join(" · ")));
+        li.appendChild(t);
+        function mv(delta) {
+          var ids = d.items.map(function (x) { return x.id; });
+          var j = i + delta; if (j < 0 || j >= ids.length) return;
+          ids.splice(j, 0, ids.splice(i, 1)[0]);
+          var moved = d.items.splice(i, 1)[0]; d.items.splice(j, 0, moved); draw();
+          api("/api/local/my-lists/" + id, { method: "PATCH", body: JSON.stringify({ order: ids }) }).catch(function (err) { alert(err.message); });
+        }
+        var up = el("button", "ml-ib", "↑"); up.type = "button"; up.title = "Flytta upp"; up.disabled = i === 0; up.addEventListener("click", function () { mv(-1); });
+        var dn = el("button", "ml-ib", "↓"); dn.type = "button"; dn.title = "Flytta ner"; dn.disabled = i === d.items.length - 1; dn.addEventListener("click", function () { mv(1); });
+        var rm = el("button", "ml-ib ml-rm", "✕"); rm.type = "button"; rm.title = "Ta bort ur listan";
+        rm.addEventListener("click", async function () {
+          rm.disabled = true;
+          try { await api("/api/local/my-lists/" + id + "/movies/" + it.id, { method: "DELETE" }); d.items.splice(d.items.indexOf(it), 1); d.plex_count -= it.on_plex ? 1 : 0; draw(); }
+          catch (err) { rm.disabled = false; alert(err.message); }
+        });
+        [up, dn, rm].forEach(function (b) { li.appendChild(b); });
+        list.appendChild(li);
+      });
+    }
+    draw();
+    var del = el("button", "btn ml-del", "Ta bort listan"); del.type = "button";
+    del.addEventListener("click", async function () {
+      if (!confirm("Ta bort listan ”" + d.name + "”? Titlarna finns kvar på sidan.")) return;
+      try { await api("/api/local/my-lists/" + id, { method: "DELETE" }); go("/mina-listor"); } catch (err) { alert(err.message); }
+    });
+    root.appendChild(del);
+  }
+
+  /* ---------- Importera betyg (IMDb, Letterboxd) ---------- */
+  async function ratingImportView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Importera betyg | Filmkväll";
+    var back = el("a", "ml-back", "← Mina listor"); back.href = "/mina-listor"; root.appendChild(back);
+    root.appendChild(el("h1", null, "Importera betyg och listor"));
+    root.appendChild(el("p", "lead", "Ta med dina betyg, sedda filmer och bevakningslista från IMDb eller Letterboxd. Då blir förslagen under ”För dig” bättre direkt. Filen läses bara för importen och sparas inte."));
+    var source = "imdb";
+    var help = el("p", "small ml-help");
+    var HELP = {
+      imdb: "IMDb: gå till Your ratings (eller din Watchlist), tryck på ⋯ och välj Export. Du får en CSV-fil via e-post eller under Exports.",
+      letterboxd: "Letterboxd: Settings → Data → Export your data. Släpp hela zip-filen här (eller ratings.csv, watched.csv eller watchlist.csv)."
+    };
+    var card = el("div", "adm-card ml-imp");
+    card.appendChild(mlChips([["imdb", "IMDb"], ["letterboxd", "Letterboxd"]], source, function (v) { source = v; help.textContent = HELP[v]; }));
+    help.textContent = HELP[source];
+    var drop = el("label", "ml-drop");
+    var file = el("input"); file.type = "file"; file.accept = ".csv,.zip,text/csv,application/zip";
+    drop.appendChild(el("span", "ml-drop-i", "📄"));
+    drop.appendChild(el("strong", null, "Släpp filen här"));
+    drop.appendChild(el("span", "small", "eller klicka för att välja (CSV eller zip, högst 15 MB)"));
+    drop.appendChild(file);
+    card.appendChild(drop); card.appendChild(help);
+    var st = el("div", "ml-status"); st.setAttribute("role", "status"); card.appendChild(st);
+    root.appendChild(card);
+    ["dragenter", "dragover"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("on"); }); });
+    ["dragleave", "drop"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("on"); }); });
+    drop.addEventListener("drop", function (e) { if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); });
+    file.addEventListener("change", function () { if (file.files[0]) upload(file.files[0]); });
+
+    async function upload(f) {
+      st.innerHTML = "";
+      if (f.size > 15 * 1024 * 1024) { st.appendChild(el("p", "msg error", "Filen är för stor (högst 15 MB).")); return; }
+      st.appendChild(el("p", "msg", "Läser " + f.name + " …"));
+      var r, d;
+      try {
+        r = await fetch("/api/local/import-ratings?source=" + source + "&name=" + encodeURIComponent(f.name),
+          { method: "POST", body: f, headers: { "Authorization": "Bearer " + (token() || "") } });
+        d = await r.json().catch(function () { return null; });
+      } catch (e) { r = null; }
+      if (!r || !r.ok) { st.innerHTML = ""; st.appendChild(el("p", "msg error", (d && d.detail) || "Det gick inte att ladda upp filen.")); return; }
+      poll(d.job);
+    }
+
+    async function poll(job) {
+      var bar = el("div", "ml-bar"), fill = el("i"); bar.appendChild(fill);
+      var txt = el("p", "msg", "Letar upp titlarna …");
+      st.innerHTML = ""; st.appendChild(txt); st.appendChild(bar);
+      while (true) {
+        var s;
+        try { s = await api("/api/local/import-ratings/" + job); } catch (e) { txt.className = "msg error"; txt.textContent = e.message; return; }
+        if (s.status === "error") { txt.className = "msg error"; txt.textContent = s.error || "Importen misslyckades."; return; }
+        fill.style.width = (s.total ? Math.round(100 * s.done / s.total) : 0) + "%";
+        txt.textContent = "Letar upp titlarna … " + s.done + " av " + s.total;
+        if (s.status === "ready") { preview(job, s); return; }
+        await new Promise(function (ok) { setTimeout(ok, 1200); });
+      }
+    }
+
+    function preview(job, s) {
+      var c = s.counts;
+      st.innerHTML = "";
+      st.appendChild(el("h2", "adm-h2", "Förhandsvisning"));
+      var opts = { ratings: c.ratings > 0, watched: (c.watched + c.ratings) > 0, watchlist: c.watchlist > 0, overwrite: false };
+      var tb = el("table", "ml-tbl");
+      function row(key, label, n, note) {
+        var tr = el("tr");
+        var td0 = el("td"); var cb = el("input"); cb.type = "checkbox"; cb.checked = !!opts[key] && n > 0; cb.disabled = !n;
+        cb.addEventListener("change", function () { opts[key] = cb.checked; total(); });
+        var lab = el("label"); lab.appendChild(cb); lab.appendChild(document.createTextNode(" " + label)); td0.appendChild(lab);
+        tr.appendChild(td0); tr.appendChild(el("td", "ml-n", String(n))); tr.appendChild(el("td", "small", note || ""));
+        tb.appendChild(tr);
+      }
+      row("ratings", "Betyg", c.ratings, c.ratings ? "räknas också som sedda" : "");
+      row("watched", "Sedda utan betyg", c.watched, c.watched_new + " nya");
+      row("watchlist", "Bevakningslista", c.watchlist, c.watchlist_new + " nya");
+      st.appendChild(tb);
+      if (c.ratings_conflict) {
+        var cf = el("div", "ml-conf");
+        cf.appendChild(el("span", "small", c.ratings_conflict + " titlar har redan ett annat betyg här:"));
+        cf.appendChild(mlChips([[false, "Behåll mina"], [true, "Skriv över"]], false, function (v) { opts.overwrite = v; }));
+        st.appendChild(cf);
+      }
+      if (c.not_found) {
+        var det = el("details", "ml-nf");
+        det.appendChild(el("summary", null, c.not_found + " av " + c.total + " titlar hittades inte"));
+        var ul = el("ul");
+        s.not_found.forEach(function (x) { ul.appendChild(el("li", null, x.title + (x.year ? " (" + x.year + ")" : ""))); });
+        det.appendChild(ul); st.appendChild(det);
+      }
+      var go_ = el("button", "btn primary ml-go"); go_.type = "button";
+      var msg = el("p", "msg"); msg.setAttribute("role", "status");
+      function total() {
+        var n = (opts.ratings ? c.ratings : 0) + (opts.watched ? c.watched : 0) + (opts.watchlist ? c.watchlist : 0);
+        go_.textContent = "Importera " + n + (n === 1 ? " titel" : " titlar"); go_.disabled = !n;
+      }
+      total();
+      go_.addEventListener("click", async function () {
+        go_.disabled = true; msg.className = "msg"; msg.textContent = "Sparar …";
+        try {
+          var r = await api("/api/local/import-ratings/" + job + "/apply", { method: "POST", body: JSON.stringify(opts) });
+          st.innerHTML = "";
+          var done = el("div", "ml-done");
+          done.appendChild(el("strong", null, "Klart!"));
+          done.appendChild(el("span", null, [r.ratings + " betyg", r.watched + " sedda", r.watchlist + " på bevakningslistan"].join(" · ") + " sparades."));
+          var fd = el("a", "btn", "Se förslag under För dig"); fd.href = "/discover";
+          done.appendChild(fd);
+          st.appendChild(done);
+        } catch (err) { msg.className = "msg error"; msg.textContent = err.message; go_.disabled = false; }
+      });
+      st.appendChild(go_); st.appendChild(msg);
+    }
+  }
+
   async function newsView(root) {
     root.classList.remove("fd-narrow");
     document.title = "Nytt i Plex | Filmkväll";
@@ -5112,7 +5382,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
   /* Fliktiteln: appens egna sidor har engelska titlar ("Movie Discovery, Ratings & Lists | Filmkväll").
      Där står det bara Filmkväll; våra egna vyer sätter svenska titlar själva och lämnas i fred. */
@@ -5164,6 +5434,9 @@
     }
     // Originalets Contact-sida skickar ingenstans – använd vårt eget kontaktformulär
     if (/^\/contact\/?$/.test(location.pathname)) history.replaceState(history.state, "", "/kontakt");
+    // Originalets egna listor (/my-lists) och import (/import) använder vår egen version
+    if (/^\/my-lists\/?$/.test(location.pathname)) history.replaceState(history.state, "", "/mina-listor");
+    if (/^\/import\/?$/.test(location.pathname)) history.replaceState(history.state, "", "/importera-betyg");
     var root = ensureRoot();
     if (!root) { rendered = null; return; }
     // Håll appens "sidan finns inte"-innehåll dolt även om den ritar om
@@ -5200,6 +5473,9 @@
     else if (p === "/nytt-i-plex") job = newsView(root);
     else if (p === "/nytt") job = torrentView(root);
     else if (p === "/slumpa") job = slumpaView(root);
+    else if (p === "/mina-listor") job = myListsView(root);
+    else if ((m = /^\/mina-listor\/(\d+)$/.exec(p))) job = myListEditView(root, m[1]);
+    else if (p === "/importera-betyg") job = ratingImportView(root);
     else if (p === "/swipe") job = swipeView(root, null);
     else if ((m = /^\/swipe\/([A-Za-z0-9]{4,8})$/.exec(p))) job = swipeView(root, m[1].toUpperCase());
     else if ((m = /^\/senaste\/([^/]+)$/.exec(p))) job = latestView(root, m[1]);

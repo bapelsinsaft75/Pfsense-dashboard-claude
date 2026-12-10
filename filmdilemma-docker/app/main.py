@@ -36,7 +36,7 @@ from . import swipe
 from . import newsletter
 from . import torrents
 from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv
-from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import
+from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -2615,8 +2615,17 @@ def lists_random(request):
 @route("/api/v1/lists/by-movie-id/{mid:int}", methods=("GET",))
 def lists_by_movie(request):
     mid = request.path_params["mid"]
-    return ok(_lists_query("WHERE l.id IN (SELECT list_id FROM list_movies WHERE movie_id=?)", (mid,),
-                           "l.popularity DESC", 30))
+    me = uid(request)
+    own = []
+    if me:   # egna listor och listor andra delat som har titeln visas först
+        for (lid,) in db.connect().execute("""SELECT l.id FROM user_lists l JOIN user_list_movies ul ON ul.list_id=l.id
+                WHERE ul.movie_id=? AND (l.user_id=? OR l.shared=1) ORDER BY l.user_id != ?, l.updated_at DESC LIMIT 10""",
+                                           (mid, me, me)):
+            d = userlists.api_list(userlists.BASE + lid, me)
+            if d:
+                own.append(d)
+    return ok(own + _lists_query("WHERE l.id IN (SELECT list_id FROM list_movies WHERE movie_id=?)", (mid,),
+                                 "l.popularity DESC", 30))
 
 
 # ------------------------------------------------------------------ collections (startsidan)
@@ -2672,10 +2681,21 @@ def collections_admin_one(request):
     return ok({"enabled": curated.config().get("enabled", True), "items": curated.items(True)})
 
 
+@route("/api/v1/user-lists/{lid:int}", methods=("GET",))
 @route("/api/v1/lists/{lid:int}", methods=("GET",))
 def list_get(request):
     lid = request.path_params["lid"]
     conn = db.connect()
+    if userlists.is_user_list(lid):          # egen lista (Mina listor)
+        d = userlists.api_list(lid, uid(request))
+        if not d:
+            return err("The requested resource was not found.", 404)
+        rows = conn.execute("""SELECT m.*, lm.rank FROM user_list_movies lm JOIN movies m ON m.id=lm.movie_id
+            WHERE lm.list_id=? ORDER BY lm.rank""", (lid - userlists.BASE,)).fetchall()
+        st = UserState(uid(request))
+        movies = [dict(movie_card(r, st), rank=r["rank"], list_order=r["rank"]) for r in rows]
+        d.update({"movies": movies, "items": movies})
+        return ok(d)
     row = conn.execute("SELECT l.*, (SELECT COUNT(*) FROM list_movies WHERE list_id=l.id) movie_count FROM lists l "
                        "WHERE id=?", (lid,)).fetchone()
     if not row:
@@ -4231,6 +4251,125 @@ async def admin_plex_match_link(request):
     return ok({"local_id": lid, "also": also, "detail": f"{res['title']} är nu kopplad."})
 
 
+# ------------------------------------------------------------------ Mina listor (egna listor)
+
+def _ul_call(fn, *args):
+    try:
+        return ok(fn(*args) or {"ok": True})
+    except userlists.ListError as ex:
+        return err(str(ex), ex.status)
+
+
+@route("/api/local/my-lists", methods=("GET", "POST"))
+def my_lists(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    if request.method == "GET":
+        return ok(userlists.overview(u["id"]))
+    if rate_limited(request, "my-lists", 60, 3600):
+        return err("Du har skapat många listor på kort tid. Vänta en stund.", 429)
+    b = body_sync(request)
+    try:
+        pid = userlists.create(u["id"], b.get("name"), b.get("description"), bool(b.get("shared")), b.get("movie_id"))
+    except userlists.ListError as ex:
+        return err(str(ex), ex.status)
+    return ok({"id": pid, "list": userlists.detail(pid, u["id"])})
+
+
+@route("/api/local/my-lists/for-movie/{mid:int}", methods=("GET",))
+def my_lists_for_movie(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    return ok({"lists": userlists.for_movie(u["id"], request.path_params["mid"])})
+
+
+@route("/api/local/my-lists/{lid:int}", methods=("GET", "PATCH", "DELETE"))
+def my_list_one(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    lid = request.path_params["lid"]
+    if request.method == "GET":
+        return _ul_call(userlists.detail, lid, u["id"])
+    if request.method == "DELETE":
+        return _ul_call(userlists.delete, lid, u["id"])
+    try:
+        userlists.update(lid, u["id"], body_sync(request) or {})
+    except userlists.ListError as ex:
+        return err(str(ex), ex.status)
+    return ok(userlists.detail(lid, u["id"]))
+
+
+@route("/api/local/my-lists/{lid:int}/movies", methods=("POST",))
+def my_list_add(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        mid = int((body_sync(request) or {}).get("movie_id") or 0)
+    except (TypeError, ValueError):
+        mid = 0
+    if not mid:
+        return err("movie_id krävs.")
+    return _ul_call(userlists.add, request.path_params["lid"], u["id"], mid)
+
+
+@route("/api/local/my-lists/{lid:int}/movies/{mid:int}", methods=("DELETE",))
+def my_list_remove(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    return _ul_call(userlists.remove, request.path_params["lid"], u["id"], request.path_params["mid"])
+
+
+# ------------------------------------------------------------------ import av betyg (IMDb, Letterboxd)
+
+@route("/api/local/import-ratings", methods=("POST",))
+async def import_ratings_start(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    if int(request.headers.get("content-length") or 0) > rating_import.MAX_BYTES:
+        return err("Filen är för stor (högst 15 MB).", 413)
+    if rate_limited(request, "import-ratings", 10, 3600):
+        return err("Du har importerat många gånger på kort tid. Vänta en stund.", 429)
+    raw = await request.body()
+    if len(raw) > rating_import.MAX_BYTES:
+        return err("Filen är för stor (högst 15 MB).", 413)
+    if not raw:
+        return err("Välj en fil.")
+    qp = request.query_params
+    try:
+        token = await asyncio.to_thread(rating_import.start, u["id"], raw, qp.get("source") or "", (qp.get("name") or "")[:200])
+    except rating_import.RatingImportError as ex:
+        return err(str(ex))
+    return ok({"job": token})
+
+
+@route("/api/local/import-ratings/{job}", methods=("GET",))
+def import_ratings_status(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        return ok(rating_import.status(request.path_params["job"], u["id"]))
+    except rating_import.RatingImportError as ex:
+        return err(str(ex), 404)
+
+
+@route("/api/local/import-ratings/{job}/apply", methods=("POST",))
+def import_ratings_apply(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        return ok(rating_import.apply(request.path_params["job"], u["id"], body_sync(request) or {}))
+    except rating_import.RatingImportError as ex:
+        return err(str(ex))
+
+
 MOBILE_THEMES = ("A", "B")
 
 
@@ -5371,6 +5510,7 @@ async def lifespan(app):
     bg.set_main_loop()
     db.init()
     accounts.migrate_limits()
+    userlists.init()
     try:
         plex.seal_stored_tokens()
     except Exception as ex:  # noqa: BLE001

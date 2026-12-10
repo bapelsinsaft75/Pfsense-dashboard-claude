@@ -584,6 +584,11 @@
       }
     }
     if (!children.fdLinks) linkBadges(st, children);
+    if (st.logged_in && !extraClass) {
+      var al = el("button", { type: "button", class: "fd-plex-link fd-addlist-open", text: "+ Lägg i lista" });
+      al.addEventListener("click", function () { openAddToList(mid); });
+      children.push(al);
+    }
     if (st.is_admin && st.logged_in) {
       // Admin: koppla titeln för hand när Plex har matchat filmen fel eller inte alls
       var lk = el("button", { type: "button", class: "fd-plex-link fd-plink-open",
@@ -593,6 +598,65 @@
     }
     return el("div", { id: id, class: "fd-plex-box " + (extraClass || ""), "data-mid": String(mid),
                        "data-state": JSON.stringify(st) }, children);
+  }
+
+  /* Lägg titeln i en egen lista (Mina listor) */
+  function openAddToList(mid) {
+    var old = document.getElementById("fd-plink"); if (old) old.remove();
+    var title = ((document.querySelector("main h1") || {}).textContent || "").trim();
+    var bg = el("div", { id: "fd-plink", class: "fd-plink-bg" });
+    var box = el("div", { class: "fd-plink fd-addlist", role: "dialog", "aria-modal": "true", "aria-label": "Lägg i lista" });
+    bg.appendChild(box);
+    function close() { bg.remove(); document.removeEventListener("keydown", onKey); }
+    function onKey(e) { if (e.key === "Escape") close(); }
+    document.addEventListener("keydown", onKey);
+    bg.addEventListener("click", function (e) { if (e.target === bg) close(); });
+    var head = el("div", { class: "fd-plink-h" }, [el("strong", { text: "Lägg i lista" })]);
+    var x = el("button", { type: "button", class: "fd-plink-x", "aria-label": "Stäng", text: "✕" });
+    x.addEventListener("click", close); head.appendChild(x); box.appendChild(head);
+    if (title) box.appendChild(el("p", { class: "fd-plink-tip", text: title }));
+    var list = el("ul", { class: "fd-addlist-list" }); box.appendChild(list);
+    var form = el("form", { class: "fd-plink-form" });
+    var inp = el("input", { type: "text", maxlength: "80", placeholder: "Ny lista …", "aria-label": "Namn på ny lista" });
+    var mk = el("button", { type: "submit", class: "fd-plex-btn", text: "Skapa" });
+    form.appendChild(inp); form.appendChild(mk); box.appendChild(form);
+    var msg = el("p", { class: "fd-plink-msg", role: "status" }); box.appendChild(msg);
+    box.appendChild(el("a", { class: "fd-plex-link fd-addlist-all", href: "/mina-listor", text: "Mina listor →" }));
+    document.body.appendChild(bg);
+    function draw(lists) {
+      list.innerHTML = "";
+      if (!lists.length) list.appendChild(el("li", { class: "fd-addlist-empty", text: "Du har inga listor än. Skriv ett namn nedan." }));
+      lists.forEach(function (l) {
+        var cb = el("input", { type: "checkbox" }); cb.checked = l.has;
+        var lab = el("label", {}, [cb, el("span", { text: l.name }), el("small", { text: (l.shared ? "👥 " : "🔒 ") + l.count })]);
+        cb.addEventListener("change", async function () {
+          cb.disabled = true;
+          var r = cb.checked ? await api("/api/local/my-lists/" + l.id + "/movies", { method: "POST", body: { movie_id: mid } })
+                             : await api("/api/local/my-lists/" + l.id + "/movies/" + mid, { method: "DELETE" });
+          cb.disabled = false;
+          if (!r.ok) { cb.checked = !cb.checked; msg.textContent = (r.data && r.data.detail) || "Det gick inte att ändra listan."; return; }
+          l.count += cb.checked ? 1 : -1; lab.lastChild.textContent = (l.shared ? "👥 " : "🔒 ") + l.count;
+          msg.textContent = cb.checked ? "Tillagd i " + l.name + "." : "Borttagen ur " + l.name + ".";
+        });
+        list.appendChild(el("li", {}, [lab]));
+      });
+    }
+    async function load() {
+      msg.textContent = "Hämtar dina listor …";
+      var r = await api("/api/local/my-lists/for-movie/" + mid);
+      if (!r.ok) { msg.textContent = (r.data && r.data.detail) || "Det gick inte att hämta listorna."; return; }
+      msg.textContent = ""; draw(r.data.lists);
+    }
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      var name = inp.value.trim(); if (!name) { inp.focus(); return; }
+      mk.disabled = true;
+      var r = await api("/api/local/my-lists", { method: "POST", body: { name: name, movie_id: mid } });
+      mk.disabled = false;
+      if (!r.ok) { msg.textContent = (r.data && r.data.detail) || "Det gick inte att skapa listan."; return; }
+      inp.value = ""; await load(); msg.textContent = "Skapade " + name + " och lade till titeln.";
+    });
+    load();
   }
 
   /* Admin: sök i Plex-biblioteken och koppla titeln på sidan till rätt Plex-titel */
@@ -1077,6 +1141,7 @@
      Tema A: snabbval (Vad ska jag se? · Önskemål · Plex · Randomizer) i en rad under sidhuvudet.
      Tema B: samma snabbval överst i profilmenyn. Admin väljer under Teman. */
   var CAL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
+  var MYLIST_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h8M3 6h.01M3 12h.01M3 18h.01M19 16v6M16 19h6"/></svg>';
   var SWIPE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="16" rx="2" transform="rotate(-8 12 11)"/><path d="M9 21h8"/></svg>';
   var NEWS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h13a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
   var SPARK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>';
@@ -1667,6 +1732,7 @@
     var oldFr = document.getElementById("fd-menu-franchises"); if (oldFr) oldFr.remove();
     // "För dig" finns redan i toppmenyn (dator) och flikraden (mobil) – inte en gång till här
     var oldFy = document.getElementById("fd-menu-foryou"); if (oldFy) oldFy.remove();
+    last = addMenuItem(profile, last, "fd-menu-mylists", "/mina-listor", "Mina listor", MYLIST_ICON);
     last = addMenuItem(profile, last, "fd-menu-swipe", "/swipe", "Filmval tillsammans", SWIPE_ICON);
     last = addMenuItem(profile, last, "fd-menu-cal", "/kalender", "Kalender", CAL_ICON);
     // Nytt (torrentflödet): bara administratörer och konton med behörigheten torrent
