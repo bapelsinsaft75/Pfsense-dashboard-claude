@@ -595,6 +595,71 @@ async def _resolve_ids(raw):
         await t.close()
 
 
+async def _match_by_title(raw):
+    """Plex-titlar utan något id alls (lokal agent, osäker matchning i Plex): kopplas på titel och år.
+    Först mot titlarna på sidan, annars via en sökning i TMDB. Bara säkra träffar (samma titel, år ±1)."""
+    from . import tmdb_import
+    norm = tmdb_import._norm_title
+    todo = [r for r in raw if not r["tmdb"] and r["title"] and r["title"] != "?"]
+    if not todo:
+        return 0
+    conn = db.connect()
+    found = 0
+
+    def local(r):
+        want_tv = r["type"] != "movie"
+        rows = conn.execute(
+            "SELECT id, title, original_title, year FROM movies WHERE (title=? COLLATE NOCASE OR original_title=? COLLATE NOCASE) "
+            "AND (? IS NULL OR year BETWEEN ?-1 AND ?+1) AND (id > ?) = ?",
+            (r["title"], r["title"], r["year"], r["year"], r["year"], db.TV_OFFSET, 1 if want_tv else 0)).fetchall()
+        if len(rows) == 1:
+            return rows[0]["id"] - db.TV_OFFSET if want_tv else rows[0]["id"]
+        return None
+
+    rest = []
+    for r in todo:
+        tid = local(r)
+        if tid:
+            r["tmdb"] = tid
+            found += 1
+        else:
+            rest.append(r)
+    if rest and tmdb_import.configured():
+        t = tmdb_import.Tmdb()
+        try:
+            async def one(r):
+                media = "movie" if r["type"] == "movie" else "tv"
+                key = f"title:{media}:{norm(r['title'])}:{r['year'] or ''}"
+                row = conn.execute("SELECT tmdb_id FROM tmdb_find WHERE ext_key=?", (key,)).fetchone()
+                if row:
+                    return row["tmdb_id"]
+                params = {"query": r["title"], "include_adult": "false"}
+                if r["year"]:
+                    params["year" if media == "movie" else "first_air_date_year"] = r["year"]
+                d = await t.get(f"/search/{media}", **params)
+                tid = None
+                for m in (d or {}).get("results", [])[:5]:
+                    names = {norm(m.get(k)) for k in ("title", "original_title", "name", "original_name")}
+                    y = (m.get("release_date") or m.get("first_air_date") or "")[:4]
+                    if norm(r["title"]) in names and (not r["year"] or not y or abs(int(y) - int(r["year"])) <= 1):
+                        tid = m["id"]
+                        break
+                conn.execute("INSERT OR REPLACE INTO tmdb_find(ext_key,tmdb_id,media) VALUES(?,?,?)", (key, tid, media))
+                return tid
+            for start in range(0, len(rest), 50):
+                batch = rest[start:start + 50]
+                for r, tid in zip(batch, await asyncio.gather(*(one(r) for r in batch), return_exceptions=True)):
+                    if isinstance(tid, int) and tid:
+                        r["tmdb"] = tid
+                        found += 1
+            conn.commit()
+        finally:
+            await t.close()
+    if found:
+        log.info("Plex: %d titlar utan id kopplades på titel och år", found)
+    return found
+
+
 async def sync_library():
     """Hämtar alla film- och seriebibliotek med innehåll (med admin-token) och kopplar dem till TMDB."""
     if not configured():
@@ -631,6 +696,10 @@ async def sync_library():
                             "tvdb": ids.get("tvdb"), "added": it.get("addedAt"), "episodes": it.get("leafCount"),
                             "seasons": it.get("childCount"), "summary": (it.get("summary") or "")[:500]})
     await _resolve_ids(raw)
+    try:
+        await _match_by_title(raw)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Plex: matchning på titel misslyckades: %s", e)
 
     links = manual_links()
 
