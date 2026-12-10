@@ -4862,6 +4862,24 @@
 
   var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
+  /* Fliktiteln: appens egna sidor har engelska titlar ("Movie Discovery, Ratings & Lists | Filmkväll").
+     Där står det bara Filmkväll; våra egna vyer sätter svenska titlar själva och lämnas i fred. */
+  function fixTitle() {
+    if (VIEW_PATH.test(location.pathname)) return;
+    if (document.title !== "Filmkväll") document.title = "Filmkväll";
+  }
+  (function watchTitle() {
+    fixTitle();
+    var t = document.querySelector("head > title");
+    if (!t) { t = document.createElement("title"); document.head.appendChild(t); }
+    new MutationObserver(fixTitle).observe(t, { childList: true, characterData: true, subtree: true });
+    new MutationObserver(function () {
+      var n = document.querySelector("head > title");
+      if (n && n !== t) { t = n; fixTitle(); new MutationObserver(fixTitle).observe(t, { childList: true, characterData: true, subtree: true }); }
+    }).observe(document.head, { childList: true });
+    window.addEventListener("popstate", function () { setTimeout(fixTitle, 0); });
+  })();
+
   /* Appen visar sin "sidan finns inte"-sida (med sidhuvud) på våra adresser.
      Vi gömmer dess innehåll och lägger vyn i samma <main>. */
   function ensureRoot() {

@@ -190,6 +190,9 @@ BRAND_REPLACEMENTS = [
     ("What are you in the mood for?", "Vad är du sugen på?"),
     ("Dilemma Solver", "Vad ska jag se?"),
     ("Film Dilemma", "Filmkväll"),
+    # Fliktiteln innan appen har startat (sidorna sätter sedan bara "Filmkväll", se views.js)
+    ("<title>Movie Discovery, Ratings &amp; Lists | Filmkväll</title>", "<title>Filmkväll</title>"),
+    ("<title>Movie Discovery, Ratings & Lists | Filmkväll</title>", "<title>Filmkväll</title>"),
     # Nya sidor: TV-shows (samma som Movies) och TV-förslag (samma som Vad ska jag se?)
     ('(0,S.jsx)(u.qh,{path:"/movies",element:(0,S.jsx)(T,{children:(0,S.jsx)(Ke,{})})}),',
      '(0,S.jsx)(u.qh,{path:"/movies",element:(0,S.jsx)(T,{children:(0,S.jsx)(Ke,{})})}),'
