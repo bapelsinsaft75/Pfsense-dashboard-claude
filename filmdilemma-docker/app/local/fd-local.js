@@ -1755,8 +1755,6 @@
     if (!profile) return;
     var menu = profile.parentElement && profile.parentElement.parentElement;
     var u = me(), last = profile;
-    // Franchises och My library visas inte i profilmenyn
-    var oldFr = document.getElementById("fd-menu-franchises"); if (oldFr) oldFr.remove();
     // "För dig" finns redan i toppmenyn (dator) och flikraden (mobil) – inte en gång till här
     var oldFy = document.getElementById("fd-menu-foryou"); if (oldFy) oldFy.remove();
     last = addMenuItem(profile, last, "fd-menu-mylists", "/mina-listor", "Mina listor", MYLIST_ICON);
