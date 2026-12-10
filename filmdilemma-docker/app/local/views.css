@@ -1171,3 +1171,14 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .fd-local-root .tl-t strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fd-local-root .tl-v{color:var(--accent);font-weight:600;text-align:right;font-size:14px;white-space:nowrap}
 @media (max-width:600px){.fd-local-root .cp-post{width:110px}.fd-local-root .cp-tbl th{width:80px}.fd-local-root .tl-v{white-space:normal;max-width:45%}.fd-local-root .fs-items{grid-template-columns:repeat(2,1fr)}}
+
+/* Skicka till Plex (samlingar) */
+.pc-box{margin:10px 0 14px;padding:10px 12px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(255,255,255,.03)}
+.pc-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pc-msg{margin:6px 0 0}
+.pc-msg a{margin-right:6px}
+.pc-hint{margin:6px 0 0;opacity:.8}
+.pc-del{background:none;border:0;color:inherit;text-decoration:underline;opacity:.75;cursor:pointer}
+.mr-card .pc-box{margin:12px 0 0;grid-column:1/-1}
+.sw-coll{margin:14px 0}
+.sw-coll-off{display:none}

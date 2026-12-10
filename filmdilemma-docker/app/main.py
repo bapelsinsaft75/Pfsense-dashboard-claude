@@ -36,7 +36,7 @@ from . import swipe
 from . import newsletter
 from . import torrents
 from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv
-from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import, explore
+from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import, explore, plexcoll
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url, profile_url)
 
@@ -1348,6 +1348,8 @@ async def admin_user(request):
                                     bool(b["site_perms"]) if "site_perms" in b else None)
             if "torrent" in b:
                 accounts.set_torrent(uid, bool(b["torrent"]))
+            if "plex_coll" in b:
+                plexcoll.set_perm(uid, bool(b["plex_coll"]))
             if "req_limit" in b:            # None = standardgränsen, annars 0–100 (0 = obegränsat)
                 accounts.set_req_limit(uid, b["req_limit"])
     except accounts.AccountError as ex:
@@ -4295,7 +4297,12 @@ def my_list_one(request):
     if request.method == "GET":
         return _ul_call(userlists.detail, lid, u["id"])
     if request.method == "DELETE":
-        return _ul_call(userlists.delete, lid, u["id"])
+        res = _ul_call(userlists.delete, lid, u["id"])
+        if res.status_code == 200:
+            job = plexcoll.forget("lista", lid)
+            if job:
+                bg.spawn(_safe(job))
+        return res
     try:
         userlists.update(lid, u["id"], body_sync(request) or {})
     except userlists.ListError as ex:
@@ -4455,6 +4462,33 @@ def toplists_get(request):
     if rows is None:
         return err("Okänd topplista.", 404)
     return ok({"kind": kind, "lists": [{"key": k, "label": l, "info": i} for k, l, i in explore.TOPLISTS], "rows": rows})
+
+
+@route("/api/local/plex-collection/{source}/{sid}", methods=("GET", "POST", "DELETE"))
+async def plex_collection(request):
+    """Skicka en egen lista, en filmserie (maratonplan) eller ett gemensamt filmval till Plex som samling."""
+    u, e = require_user(request)
+    if e:
+        return e
+    source, sid = request.path_params["source"], request.path_params["sid"]
+    if source not in plexcoll.SOURCES or not re.fullmatch(r"[A-Za-z0-9]{1,24}", sid):
+        return err("Finns inte.", 404)
+    try:
+        if request.method == "GET":
+            if not plexcoll.can_use(u):
+                return ok({"allowed": False})
+            await bg.run_db(plexcoll._source, source, sid, u)
+            return ok({"allowed": True, **plexcoll.status(source, sid)})
+        if rate_limited(request, "plex-coll", 20, 600):
+            return err("För många försök. Vänta en stund.", 429)
+        if request.method == "DELETE":
+            return ok({"allowed": True, **await plexcoll.remove(source, sid, u)})
+        return ok({"allowed": True, **await asyncio.wait_for(plexcoll.send(source, sid, u), 120)})
+    except plexcoll.CollError as ex:
+        return err(str(ex), ex.status)
+    except (httpx.HTTPError, asyncio.TimeoutError, KeyError, ValueError) as ex:
+        log.warning("Plex-samling %s/%s misslyckades: %r", source, sid, ex)
+        return err("Plex svarade inte som väntat. Försök igen om en stund.", 502)
 
 
 MOBILE_THEMES = ("A", "B")
@@ -5599,6 +5633,7 @@ async def lifespan(app):
     accounts.migrate_limits()
     userlists.init()
     explore.init()
+    plexcoll.init()
     try:
         plex.seal_stored_tokens()
     except Exception as ex:  # noqa: BLE001

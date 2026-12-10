@@ -2238,11 +2238,14 @@
     function limText(n) { return n ? n + " per 7 dagar" : "obegränsat"; }
     function torrentPicker(u) {
       var box = el("fieldset", "adm-secs adm-torrent");
-      box.appendChild(el("legend", null, "Torrent"));
+      box.appendChild(el("legend", null, "Torrent och Plex-samlingar"));
       var l = el("label", "adm-check"); var c = el("input"); c.type = "checkbox"; c.checked = !!u.torrent;
       l.appendChild(c); l.appendChild(el("span", null, "Ser Torrents i profilmenyn och kan ladda ner därifrån (administratörer ser det alltid)"));
       box.appendChild(l);
-      return { node: box, value: function () { return c.checked; } };
+      var l2 = el("label", "adm-check"); var c2 = el("input"); c2.type = "checkbox"; c2.checked = !!u.plex_coll;
+      l2.appendChild(c2); l2.appendChild(el("span", null, "Plex-samlingar: kan skicka egna listor, maratonplaner och filmval till Plex som samlingar (syns för alla med tillgång till biblioteket)"));
+      box.appendChild(l2);
+      return { node: box, value: function () { return c.checked; }, coll: function () { return c2.checked; } };
     }
     function requestText(u) {
       if (u.is_admin) return "Får önska allt";
@@ -2455,7 +2458,7 @@
           : (u.sections == null ? "Alla bibliotek" : secNames(u.sections));
         who.appendChild(el("div", "small", (u.email || "") + " · " + secTxt + " · Senast inloggad " + (u.last_login ? fmtDate(u.last_login) : "aldrig")
           + " · " + (u.sessions || 0) + (u.sessions === 1 ? " inloggad enhet" : " inloggade enheter")));
-        who.appendChild(el("div", "small adm-reqtxt", requestText(u) + (u.torrent && !u.is_admin ? " · Torrent" : "")));
+        who.appendChild(el("div", "small adm-reqtxt", requestText(u) + (u.torrent && !u.is_admin ? " · Torrent" : "") + (u.plex_coll && !u.is_admin ? " · Plex-samlingar" : "")));
         li.appendChild(who);
         var common = el("div", "adm-acts");
         // Blockera/avblockera (alla konton utom ditt eget och Plex-serverns ägare)
@@ -2568,7 +2571,7 @@
                 if (adminChk.checked && !u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
                 body.is_admin = adminChk.checked;
               }
-              body.sections = secPk.value(); body.requests = reqPk.value(); body.torrent = trPk.value(); body.req_limit = lmPk.value();
+              body.sections = secPk.value(); body.requests = reqPk.value(); body.torrent = trPk.value(); body.plex_coll = trPk.coll(); body.req_limit = lmPk.value();
               save.disabled = true; emsg.className = "msg"; emsg.textContent = "Sparar …";
               try {
                 var d = await api("/api/local/admin/users/" + u.id, json("PATCH", body));
@@ -2650,7 +2653,7 @@
         foot.appendChild(emsg); foot.appendChild(btnRow); box.appendChild(foot);
         cancel.addEventListener("click", function () { box.remove(); editBtn.textContent = "Redigera"; });
         save.addEventListener("click", async function () {
-          var body = { site_perms: rSite.checked, torrent: trPk.value(), req_limit: lmPk.value() };
+          var body = { site_perms: rSite.checked, torrent: trPk.value(), plex_coll: trPk.coll(), req_limit: lmPk.value() };
           if (!adminChk.disabled) {
             if (adminChk.checked && !u.is_admin && !confirm(u.name + " blir administratör och kan skapa, ändra och ta bort konton. Fortsätta?")) return;
             body.is_admin = adminChk.checked;
@@ -4133,6 +4136,9 @@
     ctrls.appendChild(no); ctrls.appendChild(yes); root.appendChild(ctrls);
     var hint = el("p", "small sw-hint", "Swipa höger om du vill se den, vänster om inte. Eller tryck ♥ / ✕ (piltangenterna funkar också)."); root.appendChild(hint);
     var mWrap = el("section", "sw-matches"); root.appendChild(mWrap);
+    var collBox = plexCollBox("swipe", d.code, { idle: "Skicka matchningarna (vinnaren först) till Plex som en samling.",
+      hint: "Titta tillsammans: öppna samlingen i Plex-appen, välj filmen och tryck ⋯ → Titta tillsammans (Watch Together) och bjud in de andra. Samlingen tas bort automatiskt efter tre dagar." });
+    collBox.classList.add("sw-coll"); root.appendChild(collBox);
     var cards = d.deck, byId = {};
     cards.forEach(function (c) { byId[c.id] = c; });
     var mine = d.mine || {};
@@ -4313,6 +4319,7 @@
     }
     function paintMatches(fresh) {
       mWrap.innerHTML = "";
+      collBox.classList.toggle("sw-coll-off", !((state.matches && state.matches.length) || (state.almost && state.almost.length) || (state.night && state.night.winner)));
       if (state.members.length >= 2 || state.matches.length) {
         mWrap.appendChild(el("h2", "rec-h", state.matches.length ? "🎉 Alla vill se" : "Matchningar"));
         if (!state.matches.length) mWrap.appendChild(el("p", "small", "Inga än – när alla har sagt ja till samma titel dyker den upp här."));
@@ -4568,6 +4575,49 @@
     draw();
   }
 
+  /* "Skicka till Plex": skapar/uppdaterar en samling (Collection) i Plex med samma titlar och ordning.
+     Syns bara för administratörer och konton med behörigheten Plex-samlingar. */
+  function plexCollBox(source, id, opts) {
+    opts = opts || {};
+    var box = el("div", "pc-box"); box.hidden = true;
+    var row = el("div", "pc-row");
+    var send = el("button", "btn", "📤 Skicka till Plex"); send.type = "button";
+    var del = el("button", "btn link-btn pc-del", "Ta bort från Plex"); del.type = "button"; del.hidden = true;
+    var msg = el("p", "small pc-msg"); msg.setAttribute("role", "status");
+    row.appendChild(send); row.appendChild(del); box.appendChild(row); box.appendChild(msg);
+    if (opts.hint) box.appendChild(el("p", "small pc-hint", opts.hint));
+    var url = "/api/local/plex-collection/" + source + "/" + encodeURIComponent(id);
+    function show(d) {
+      box.hidden = !d.allowed;
+      del.hidden = !d.sent;
+      send.textContent = d.sent ? "↻ Uppdatera i Plex" : "📤 Skicka till Plex";
+      msg.innerHTML = "";
+      if (d.sent) {
+        var when = d.synced_at ? new Date(d.synced_at * 1000).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+        msg.appendChild(document.createTextNode("Finns i Plex som samlingen ”" + d.title + "” (" + d.items + (d.items === 1 ? " titel" : " titlar") +
+          (d.missing ? ", " + d.missing + " finns inte i Plex" : "") + (when ? ", uppdaterad " + when : "") + "). "));
+        (d.links || []).forEach(function (l, i) {
+          var a = el("a", null, d.links.length > 1 ? (l.typ === "show" ? "Serierna" : "Filmerna") + " i Plex ›" : "Öppna i Plex ›"); a.href = l.url; a.target = "_blank"; a.rel = "noopener";
+          msg.appendChild(a); msg.appendChild(document.createTextNode(" "));
+        });
+      } else if (opts.idle) msg.textContent = opts.idle;
+    }
+    api(url).then(show).catch(function () {});
+    send.addEventListener("click", async function () {
+      send.disabled = true; del.disabled = true; msg.textContent = "Skickar till Plex …";
+      try { show(await api(url, { method: "POST", body: "{}" })); }
+      catch (err) { msg.textContent = err.message; }
+      send.disabled = false; del.disabled = false;
+    });
+    del.addEventListener("click", async function () {
+      if (!confirm("Ta bort samlingen i Plex? Filmerna finns kvar, bara samlingen försvinner.")) return;
+      del.disabled = true;
+      try { show(await api(url, { method: "DELETE" })); } catch (err) { msg.textContent = err.message; }
+      del.disabled = false;
+    });
+    return box;
+  }
+
   async function myListEditView(root, id) {
     root.classList.add("fd-narrow");
     document.title = "Redigera lista | Filmkväll";
@@ -4579,6 +4629,7 @@
     var mar = el("a", "btn", "🏁 Maratonplan"); mar.href = "/maraton/lista/" + d.id; hb.appendChild(mar);
     var open = el("a", "btn", "Öppna listan"); open.href = "/lists/" + d.id; hb.appendChild(open); head.appendChild(hb);
     root.appendChild(head);
+    root.appendChild(plexCollBox("lista", d.id, { idle: "Gör listan till en samling i Plex, i samma ordning. Tryck Uppdatera i Plex när du ändrat listan." }));
     var card = el("form", "adm-card ml-form");
     var name = el("input"); name.maxLength = 80; name.value = d.name; name.setAttribute("aria-label", "Namn");
     var desc = el("textarea"); desc.rows = 2; desc.maxLength = 500; desc.value = d.description || ""; desc.placeholder = "Beskrivning (valfritt)"; desc.setAttribute("aria-label", "Beskrivning");
@@ -4853,6 +4904,7 @@
       catch (err) { sv.disabled = false; alert(err.message); }
     });
     acts.appendChild(mar); acts.appendChild(sv); head.appendChild(acts); root.appendChild(head);
+    root.appendChild(plexCollBox("serie", cid, { idle: "Skapar samlingen ”🏁 " + d.name + "” i Plex med delarna i ordning (bara de som finns i Plex)." }));
     var sum = el("p", "fs-sum"); root.appendChild(sum);
     var grid = el("div", "fs-items"); root.appendChild(grid);
     function draw() {
@@ -4890,6 +4942,7 @@
     var prog = el("div", "mr-prog"); card.appendChild(prog);
     var acts = el("div", "ml-acts mr-acts"); card.appendChild(acts);
     root.appendChild(card);
+    card.appendChild(plexCollBox(kind, id, { idle: "Lägg maratonet som en samling i Plex, i den här ordningen, så hittar ni det på tv:n." }));
     var plan = el("div", "mr-plan"); root.appendChild(plan);
     var nights = [];
     function split(items) {

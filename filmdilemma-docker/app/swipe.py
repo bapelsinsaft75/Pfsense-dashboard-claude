@@ -438,6 +438,8 @@ async def loop():
         try:
             from . import bg
             await bg.run_isolated(run_due)  # egen tråd och anslutning, så att appen aldrig väntar på skrivlåset
+            from . import plexcoll
+            await bg.run_isolated(plexcoll.cleanup)
         except Exception as ex:  # noqa: BLE001
             log.warning("Filmkvällsjobbet misslyckades: %s", ex)
         await asyncio.sleep(120)

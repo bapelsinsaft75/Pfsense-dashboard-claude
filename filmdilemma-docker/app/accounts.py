@@ -383,6 +383,7 @@ def list_users():
                     "news_email": bool(r["news_email"]) if "news_email" in r.keys() else False,
                     "news_push": bool(r["news_push"]) if "news_push" in r.keys() else False,
                     "torrent": bool(r["torrent"]) if "torrent" in r.keys() else False,
+                    "plex_coll": bool(r["plex_coll"]) if "plex_coll" in r.keys() else False,
                     "requests": {"movies": bool(r["req_movies"]), "tv": bool(r["req_tv"]),
                                  "per_week": effective_limit(r), "own_limit": r["req_week_limit"],
                                  **quota(r)}})
