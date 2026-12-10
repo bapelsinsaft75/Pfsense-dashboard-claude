@@ -2097,7 +2097,8 @@
     });
     // Startsidan: originalets AI-funktion och rundtur
     document.querySelectorAll("main button, main a").forEach(function (b) {
-      if (/^\s*(describe your dilemma|watch the tour|take the tour)\s*$/i.test(b.textContent || "")) hide(b);
+      // (texten kan redan vara översatt: "Se rundturen" / "Beskriv ditt filmdilemma")
+      if (/^\s*(describe your dilemma|beskriv ditt filmdilemma|watch the tour|take the tour|se rundturen|videorundtur)\s*$/i.test(b.textContent || "")) hide(b);
     });
     // Originalets eget betyg ("Film Dilemma: 6/10")
     document.querySelectorAll("main span").forEach(function (sp) {
