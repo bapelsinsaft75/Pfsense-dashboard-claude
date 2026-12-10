@@ -6048,13 +6048,91 @@ class SecurityMiddleware:
             else:
                 resp = Response(status_code=401)
             return await resp(scope, receive, send_with_headers)
+        scope["fd_uid"] = user["id"] if user else None
         return await self.app(scope, receive, send_with_headers)
+
+
+class DedupeMiddleware:
+    """Originalappen (färdigbyggd) frågar ofta efter exakt samma sak flera gånger när en sida laddas, t.ex.
+    söklistan upp till fem gånger på /movies. Identiska GET-anrop till /api/v1/ från samma användare som
+    kommer samtidigt (eller inom WINDOW sekunder) räknas bara ut en gång – de andra får samma svar.
+    Allt som ändrar något (POST/PUT/PATCH/DELETE) från användaren tömmer användarens sparade svar direkt."""
+    WINDOW = 1.5
+    MAX_BODY = 4 * 1024 * 1024
+
+    def __init__(self, app):
+        self.app = app
+        self.entries = {}          # (uid, path, query) -> (tid, future med [meddelanden] eller None)
+
+    def _drop(self, uid):
+        for k in [k for k in self.entries if k[0] == uid]:
+            self.entries.pop(k, None)
+
+    def _prune(self, now):
+        if len(self.entries) > 300:
+            for k, (t, f) in list(self.entries.items()):
+                if f.done() and now - t > self.WINDOW:
+                    self.entries.pop(k, None)
+
+    @staticmethod
+    async def _replay(msgs, send):
+        for m in msgs:
+            await send(dict(m, headers=list(m["headers"])) if "headers" in m else dict(m))
+
+    async def __call__(self, scope, receive, send):
+        uid = scope.get("fd_uid") if scope["type"] == "http" else None
+        if uid is None or not scope["path"].startswith("/api/v1/"):
+            return await self.app(scope, receive, send)
+        if scope["method"] != "GET":
+            self._drop(uid)
+            try:
+                return await self.app(scope, receive, send)
+            finally:
+                self._drop(uid)    # GET som startade under ändringen kan ha gammal data
+        key = (uid, scope["path"], scope.get("query_string", b""))
+        now = time.monotonic()
+        hit = self.entries.get(key)
+        if hit and (not hit[1].done() or now - hit[0] < self.WINDOW):
+            try:
+                msgs = await asyncio.shield(hit[1])
+            except Exception:  # noqa: BLE001
+                msgs = None
+            if msgs:
+                return await self._replay(msgs, send)
+        fut = asyncio.get_running_loop().create_future()
+        entry = (now, fut)
+        self.entries[key] = entry
+        self._prune(now)
+        msgs, size, ok_ = [], 0, True
+
+        async def capture(m):
+            nonlocal size, ok_
+            if ok_:
+                if m["type"] == "http.response.start":
+                    hdrs = list(m.get("headers") or [])
+                    if m.get("status") != 200 or any(h[0].lower() == b"set-cookie" for h in hdrs):
+                        ok_ = False
+                    msgs.append({"type": m["type"], "status": m.get("status", 200), "headers": hdrs})
+                elif m["type"] == "http.response.body":
+                    size += len(m.get("body", b""))
+                    ok_ = size <= self.MAX_BODY
+                    msgs.append({"type": m["type"], "body": m.get("body", b""), "more_body": m.get("more_body", False)})
+            await send(m)
+
+        try:
+            await self.app(scope, receive, capture)
+        finally:
+            good = ok_ and msgs and not msgs[-1].get("more_body")
+            if not fut.done():
+                fut.set_result(msgs if good else None)
+            if not good and self.entries.get(key) is entry:
+                self.entries.pop(key, None)
 
 
 ROUTES.append(Route("/{path:path}", spa, methods=["GET", "POST", "PUT", "PATCH", "DELETE"]))
 # GZip i farten för allt som inte redan är komprimerat (API-svar m.m.); bilder, video och typsnitt hoppas över
 app = Starlette(routes=ROUTES, lifespan=lifespan,
-                middleware=[Middleware(GZipMiddleware, minimum_size=1000, compresslevel=6), Middleware(SecurityMiddleware)])
+                middleware=[Middleware(GZipMiddleware, minimum_size=1000, compresslevel=6), Middleware(SecurityMiddleware), Middleware(DedupeMiddleware)])
 
 
 def main():

@@ -346,7 +346,7 @@
 
   var patchQueued = false;
   function runPatches() {
-    patchQueued = false;
+    patchQueued = false; backDirty = true;
     patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileChrome(); hideExtraLinks(); patchLogo(); addDilemmaScope();
     addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections(); hidePicks();
   }
@@ -2264,9 +2264,16 @@
         else if (window.fdLocalGo) window.fdLocalGo("/"); else location.href = "/";
       });
       document.body.appendChild(btn);
+      backDirty = true;
     }
-    placeBack(btn);
+    // Räkna bara om platsen när något har ändrats (DOM, storlek, scroll, sidbyte) – inte var 0,8:e sekund
+    if (backDirty || btn.dataset.fdPath !== location.pathname) {
+      backDirty = false; btn.dataset.fdPath = location.pathname;
+      placeBack(btn);
+    }
   }
+  var backDirty = true;
+  window.addEventListener("scroll", function () { backDirty = true; }, { passive: true });
   // Nere till vänster: ovanför mobilens menyrad och ovanför årskavalkadens ruta när de finns
   // Knappen flyttar sig förbi det som ligger fast i nederkanten (bottenmeny, listrad, Ditt filmår m.m.)
   // och förbi en fast sidopanel till vänster (t.ex. filterpanelen på filmsidan).
