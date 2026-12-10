@@ -3802,7 +3802,7 @@ async def local_torrent_download(request):
 
 @route("/api/local/torrents/downloads", methods=("GET",))
 async def local_torrent_downloads(request):
-    """Önskemål → Nedladdningar: status för det som laddats ner från Nytt (admin ser alla, andra sina egna)."""
+    """Önskemål → Nedladdningar: status för det som laddats ner från Torrents (admin ser alla, andra sina egna)."""
     u, e = _require_torrent(request)
     if e:
         return e

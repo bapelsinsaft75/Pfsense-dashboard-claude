@@ -1281,7 +1281,7 @@
     return wrap;
   }
 
-  /* Flikarna på Önskemål. Nedladdningar (från Nytt) syns för admin och konton med behörigheten torrent. */
+  /* Flikarna på Önskemål. Nedladdningar (från Torrents) syns för admin och konton med behörigheten torrent. */
   function canTorrent() {
     try { var u = JSON.parse(localStorage.getItem("user") || "null") || {}; return !!(u.is_admin || u.can_torrent); }
     catch (e) { return false; }
@@ -1293,13 +1293,13 @@
     return t;
   }
 
-  /* Önskemål → Nedladdningar: det som skickats från Nytt, steg för steg till Plex. */
+  /* Önskemål → Nedladdningar: det som skickats från Torrents, steg för steg till Plex. */
   async function torrentStatusView(root) {
     root.classList.add("fd-narrow", "rq-root");
     document.title = "Nedladdningar | Filmkväll";
     var head = el("div", "req-head");
     head.appendChild(el("h1", null, "Önskemål"));
-    var lead = el("p", "lead", "Det du har laddat ner från Nytt: skickad, laddas ner, packas upp och i Plex.");
+    var lead = el("p", "lead", "Det du har laddat ner från Torrents: skickad, laddas ner, packas upp och i Plex.");
     var nav = el("nav", "libtabs"); nav.setAttribute("aria-label", "Visa");
     var note = el("p", "msg"); note.setAttribute("role", "status");
     var list = el("ul", "rq-list rq-a tg-list");
@@ -1380,7 +1380,7 @@
           if (o[0] === "torrents") a.setAttribute("aria-current", "page");
           nav.appendChild(a);
         });
-        if (DATA.is_admin) lead.textContent = "Allt som laddats ner från Nytt de senaste 30 dagarna, steg för steg till Plex.";
+        if (DATA.is_admin) lead.textContent = "Allt som laddats ner från Torrents de senaste 30 dagarna, steg för steg till Plex.";
       }
       render();
     }
@@ -2240,7 +2240,7 @@
       var box = el("fieldset", "adm-secs adm-torrent");
       box.appendChild(el("legend", null, "Torrent"));
       var l = el("label", "adm-check"); var c = el("input"); c.type = "checkbox"; c.checked = !!u.torrent;
-      l.appendChild(c); l.appendChild(el("span", null, "Ser Nytt i profilmenyn och kan ladda ner därifrån (administratörer ser det alltid)"));
+      l.appendChild(c); l.appendChild(el("span", null, "Ser Torrents i profilmenyn och kan ladda ner därifrån (administratörer ser det alltid)"));
       box.appendChild(l);
       return { node: box, value: function () { return c.checked; } };
     }
@@ -2793,7 +2793,7 @@
     var playBox = el("div", "on-playing"); pI.appendChild(playBox);
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
-      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Nytt"], [/^\/slumpa\/?$/, "Slumpa"],
+      [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Torrents"], [/^\/slumpa\/?$/, "Slumpa"],
       [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
@@ -4934,8 +4934,8 @@
 
   /* ---------- Nytt (torrentflödet, behörigheten torrent) ---------- */
   async function torrentView(root) {
-    document.title = "Nytt | Filmkväll";
-    root.appendChild(el("h1", null, "Nytt"));
+    document.title = "Torrents | Filmkväll";
+    root.appendChild(el("h1", null, "Torrents"));
     root.appendChild(el("p", "lead", "Det senaste från flödena. Ladda ner skickar till qBittorrent – sedan lägger Radarr (filmer) eller Sonarr (serier) in det i Plex när det är klart."));
     var bar = el("div", "tr-bar");
     var q = el("input", "tr-q"); q.type = "search"; q.placeholder = "Sök i flödet"; q.setAttribute("aria-label", "Sök i flödet");

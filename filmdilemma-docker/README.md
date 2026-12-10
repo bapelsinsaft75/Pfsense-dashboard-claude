@@ -204,7 +204,7 @@ Gör så här:
 | `NIGHTLY_HOUR` / `TZ` | `3` / `Europe/Stockholm` | Nattlig kontroll mot Plex: nya Plex-konton hämtas, konton som tagits bort i Plex märks **Finns inte längre i Plex** (tas inte bort) och åtkomsten kontrolleras för alla som loggat in |
 | `QBITTORRENT_URL` / `QBITTORRENT_USERNAME` / `QBITTORRENT_PASSWORD` | – | Valfritt. Visar nedladdningen på Önskemål direkt från qBittorrent: procent, hastighet, tid kvar, antal källor och om den står still. Utan detta används Seerrs uppgifter (procent och tid kvar) |
 | `QBITTORRENT2_URL` / `_USERNAME` / `_PASSWORD` | – | Valfritt. En andra qBittorrent; båda kontrolleras och Önskemål visar vilken som laddar ner. `QBITTORRENT_NAME` / `QBITTORRENT2_NAME` ger egna visningsnamn. Varje qBittorrent har en egen testknapp under **Anslutningar** |
-| `TORRENT_RSS_URL` / `TORRENT_RSS2_URL` | – | Valfritt. RSS-flöden (med din passkey) som visas ihop under **Nytt**. Upp till `TORRENT_RSS5_URL`. Adresserna skickas aldrig till webbläsaren och loggas inte |
+| `TORRENT_RSS_URL` / `TORRENT_RSS2_URL` | – | Valfritt. RSS-flöden (med din passkey) som visas ihop under **Torrents**. Upp till `TORRENT_RSS5_URL`. Adresserna skickas aldrig till webbläsaren och loggas inte |
 | `TORRENT_RSS_NAME` / `TORRENT_RSS2_NAME` | Flöde 1 / Flöde 2 | Namn på flödena som visas vid varje inlägg |
 | `TORRENT_QBITTORRENT` | första | Vilken qBittorrent Ladda ner använder: `qbittorrent` (den första) eller `qbittorrent2` |
 | `TORRENT_CATEGORY_MOVIES` / `TORRENT_CATEGORY_TV` | `radarr` / `sonarr` | Kategori i qBittorrent för filmer och serier. Ska vara samma som kategorin i Radarrs och Sonarrs download client. Kategorin skapas i qBittorrent om den saknas |

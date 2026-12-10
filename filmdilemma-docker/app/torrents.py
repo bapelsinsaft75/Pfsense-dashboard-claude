@@ -533,7 +533,7 @@ def _norm(t):
 
 
 async def grab_status(user_row):
-    """Nedladdningar från Nytt de senaste 30 dagarna med steg och förlopp. Admin ser alla, andra sina egna."""
+    """Nedladdningar från Torrents de senaste 30 dagarna med steg och förlopp. Admin ser alla, andra sina egna."""
     from . import requests_view
     from .serializers import poster_url
     conn = db.connect()
