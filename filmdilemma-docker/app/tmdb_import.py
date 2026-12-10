@@ -332,6 +332,26 @@ def _norm_title(t):
     return "".join(c for c in t if c.isalnum() and not unicodedata.combining(c))
 
 
+def _imdb_candidates(conn, query, limit=5):
+    """IMDb-id att slå upp: ur en länk/ett tt-id i sökningen, annars titlar i den lokala IMDb-datan
+    (titel, originaltitel eller svensk titel) som ännu inte finns bland filmerna."""
+    m = re.search(r"\b(tt\d{6,10})\b", query or "")
+    if m:
+        return [m.group(1)]
+    q = (query or "").strip()
+    if len(q) < 3:
+        return []
+    like = f"%{q}%"
+    try:
+        rows = conn.execute(
+            """SELECT tconst FROM imdb_titles WHERE (title LIKE ? OR original_title LIKE ? OR sv_title LIKE ?)
+               AND tconst NOT IN (SELECT imdb_id FROM movies WHERE imdb_id IS NOT NULL)
+               ORDER BY votes DESC LIMIT ?""", (like, like, like, limit)).fetchall()
+    except Exception:  # noqa: BLE001 – IMDb-datan är avstängd eller inte hämtad än
+        return []
+    return [r[0] for r in rows]
+
+
 async def search_ids(query, limit=10):
     """Söker direkt i TMDB och hämtar in träffar som saknas lokalt (t.ex. nya eller ovanliga filmer).
     Returnerar de lokala id:na för träffarna i TMDB:s ordning, så att de kan visas även när titeln
@@ -362,6 +382,18 @@ async def search_ids(query, limit=10):
         movies = [m for m in (dm or {}).get("results", []) if not m.get("adult") and keep(m)][:limit]
         shows = [m for m in (dt or {}).get("results", [])
                  if keep(m) and not set(m.get("genre_ids") or []) & {10763, 10764, 10766, 10767}][:max(3, limit // 2)]
+        # IMDb: en klistrad IMDb-länk/tt-id, eller titlar i IMDb-datan (även svenska titlar) som TMDB-sökningen
+        # inte gav – slås upp i TMDB via IMDb-id och hämtas in på samma sätt
+        if len(movies) + len(shows) < 3:
+            seen_m, seen_t = {m["id"] for m in movies}, {m["id"] for m in shows}
+            for tconst in _imdb_candidates(conn, query):
+                tid, media = await find_by_external(t, "imdb", tconst)
+                if not tid:
+                    continue
+                if media == "tv" and tid not in seen_t:
+                    seen_t.add(tid); shows.append({"id": tid, "popularity": 0})
+                elif media == "movie" and tid not in seen_m:
+                    seen_m.add(tid); movies.append({"id": tid, "popularity": 0})
         await import_ids(t, [m["id"] for m in movies], conn)
         await import_tv_ids(t, [m["id"] for m in shows], conn)
         # Filmer först i TMDB:s ordning, sedan serier – men en serie som är mer populär än filmerna
