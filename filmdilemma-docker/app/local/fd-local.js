@@ -349,7 +349,7 @@
     patchQueued = false; backDirty = true;
     patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileChrome(); hideExtraLinks(); patchLogo(); addDilemmaScope();
     addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections(); hidePicks(); hideWatchBox();
-    markPlexPosters();
+    markPlexPosters(); hideCardWatchlist();
   }
   new MutationObserver(function () {
     // Högst en gång per bildruta – tidigare kördes ~17 funktioner för varje enskild DOM-ändring
@@ -1408,6 +1408,17 @@
   }
 
   /* Titelsidornas "Watch/Shop"-ruta (JustWatch, Amazon) behövs inte – allt finns i Plex */
+  /* Bevakningsknappen nere till höger på affischerna i översikterna tas bort (finns i detaljvyn) */
+  var CARD_WL = ["Add to Watchlist", "Remove from Watchlist", "Lägg till i bevakningslistan", "Ta bort från bevakningslistan"];
+  function hideCardWatchlist() {
+    document.querySelectorAll("main button[title], main button[aria-label]").forEach(function (b) {
+      if (b.hasAttribute("data-fd-hidden") || b.closest(".fd-local-root")) return;
+      var t = b.getAttribute("title") || b.getAttribute("aria-label") || "";
+      if (CARD_WL.indexOf(t) < 0 || !b.closest(".group, a")) return;
+      b.style.display = "none"; b.setAttribute("data-fd-hidden", "wl");
+    });
+  }
+
   function hideWatchBox() {
     document.querySelectorAll('main a[href="https://www.justwatch.com"]').forEach(function (a) {
       if (a.closest(".fd-local-root")) return;
