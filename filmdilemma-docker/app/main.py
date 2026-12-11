@@ -36,7 +36,7 @@ from . import swipe
 from . import newsletter
 from . import torrents
 from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv
-from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import, explore, plexcoll, riddle, prefs, taste
+from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import, list_import, explore, plexcoll, riddle, prefs, taste
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url)
 
@@ -4614,6 +4614,58 @@ def import_ratings_apply(request):
     try:
         return ok(rating_import.apply(request.path_params["job"], u["id"], body_sync(request) or {}))
     except rating_import.RatingImportError as ex:
+        return err(str(ex))
+
+
+# ------------------------------------------------------------------ importera lista (IMDb, Letterboxd)
+
+@route("/api/local/import-list", methods=("POST",))
+async def import_list_start(request):
+    """Länk i JSON ({"url": …}) eller IMDb:s CSV-export som filinnehåll (?name=filnamn)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    if int(request.headers.get("content-length") or 0) > rating_import.MAX_BYTES:
+        return err("Filen är för stor (högst 15 MB).", 413)
+    if rate_limited(request, "import-list", 15, 3600):
+        return err("Du har importerat många listor på kort tid. Vänta en stund.", 429)
+    raw = await request.body()
+    ctype = request.headers.get("content-type") or ""
+    try:
+        if "json" in ctype:
+            try:
+                b = json.loads(raw or b"{}")
+            except ValueError:
+                b = {}
+            token = await asyncio.to_thread(list_import.start, u["id"], (b.get("url") if isinstance(b, dict) else "") or "")
+        else:
+            if not raw:
+                return err("Välj en fil.")
+            token = await asyncio.to_thread(list_import.start, u["id"], None, raw, (request.query_params.get("name") or "")[:200])
+    except list_import.ListImportError as ex:
+        return err(str(ex))
+    return ok({"job": token})
+
+
+@route("/api/local/import-list/{job}", methods=("GET",))
+def import_list_status(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        return ok(list_import.status(request.path_params["job"], u["id"]))
+    except list_import.ListImportError as ex:
+        return err(str(ex), 404)
+
+
+@route("/api/local/import-list/{job}/apply", methods=("POST",))
+def import_list_apply(request):
+    u, e = require_user(request)
+    if e:
+        return e
+    try:
+        return ok(list_import.apply(request.path_params["job"], u["id"], body_sync(request) or {}))
+    except (list_import.ListImportError, userlists.ListError) as ex:
         return err(str(ex))
 
 

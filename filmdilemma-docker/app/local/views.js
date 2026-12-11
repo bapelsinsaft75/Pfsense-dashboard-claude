@@ -4798,6 +4798,84 @@
     return a;
   }
 
+  /* Importera en lista från IMDb eller Letterboxd (länk, eller IMDb:s CSV-export om IMDb stoppar hämtningen) */
+  function listImportCard() {
+    var card = el("div", "adm-card ml-form li-card");
+    card.appendChild(el("h2", "adm-h2", "Importera lista från IMDb eller Letterboxd"));
+    var f = el("form", "li-row"); f.noValidate = true;
+    var url = el("input"); url.type = "url"; url.placeholder = "https://letterboxd.com/…/list/… eller https://www.imdb.com/list/ls…";
+    url.setAttribute("aria-label", "Länk till listan");
+    var go_ = el("button", "btn primary", "Hämta"); go_.type = "submit";
+    f.appendChild(url); f.appendChild(go_); card.appendChild(f);
+    var alt = el("p", "small li-alt");
+    alt.appendChild(document.createTextNode("Stoppar IMDb hämtningen? Exportera listan på IMDb (⋯ → Exportera) och "));
+    var pick = el("a", null, "ladda upp CSV-filen"); pick.href = "#";
+    var file = el("input"); file.type = "file"; file.accept = ".csv,text/csv"; file.hidden = true;
+    alt.appendChild(pick); alt.appendChild(document.createTextNode(".")); alt.appendChild(file); card.appendChild(alt);
+    var st = el("div", "li-st"); card.appendChild(st);
+    pick.addEventListener("click", function (e) { e.preventDefault(); file.click(); });
+    function msg(t, bad) { st.innerHTML = ""; st.appendChild(el("p", "msg" + (bad ? " error" : ""), t)); }
+    f.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      if (!url.value.trim()) { msg("Klistra in en länk till listan.", true); return; }
+      go_.disabled = true; msg("Hämtar listan …");
+      try { var d = await api("/api/local/import-list", { method: "POST", body: JSON.stringify({ url: url.value.trim() }) }); poll(d.job); }
+      catch (err) { msg(err.message, true); go_.disabled = false; }
+    });
+    file.addEventListener("change", async function () {
+      var fl = file.files[0]; if (!fl) return;
+      if (fl.size > 15 * 1024 * 1024) { msg("Filen är för stor (högst 15 MB).", true); return; }
+      msg("Läser " + fl.name + " …");
+      var r, d;
+      try {
+        r = await fetch("/api/local/import-list?name=" + encodeURIComponent(fl.name), { method: "POST", body: fl, headers: { "Content-Type": "text/csv", "Authorization": "Bearer " + (token() || "") } });
+        d = await r.json().catch(function () { return null; });
+      } catch (e) { r = null; }
+      file.value = "";
+      if (!r || !r.ok) { msg((d && d.detail) || "Det gick inte att ladda upp filen.", true); return; }
+      poll(d.job);
+    });
+    async function poll(job) {
+      var bar = el("div", "ml-bar"), fill = el("i"); bar.appendChild(fill);
+      var txt = el("p", "msg", "Hämtar listan …");
+      st.innerHTML = ""; st.appendChild(txt); st.appendChild(bar);
+      while (true) {
+        var s;
+        try { s = await api("/api/local/import-list/" + job); } catch (e) { msg(e.message, true); go_.disabled = false; return; }
+        if (s.status === "error") { msg(s.error || "Importen misslyckades.", true); go_.disabled = false; return; }
+        if (s.status === "fetching") { txt.textContent = "Hämtar listan … " + s.fetched + " titlar"; fill.style.width = "5%"; }
+        else { fill.style.width = (s.total ? Math.round(100 * s.done / s.total) : 0) + "%"; txt.textContent = "Letar upp titlarna … " + s.done + " av " + s.total; }
+        if (s.status === "ready") { preview(job, s); return; }
+        await new Promise(function (ok) { setTimeout(ok, 1200); });
+      }
+    }
+    function preview(job, s) {
+      st.innerHTML = ""; go_.disabled = false;
+      var nm = el("input"); nm.maxLength = 80; nm.value = s.name || ""; nm.setAttribute("aria-label", "Listans namn");
+      st.appendChild(el("span", "small", "Namn på listan")); st.appendChild(nm);
+      var shared = false;
+      st.appendChild(el("span", "small", "Vem ser listan?"));
+      st.appendChild(mlChips([[false, "🔒 Bara jag"], [true, "👥 Alla på Filmkväll"]], false, function (v) { shared = v; }));
+      st.appendChild(el("p", "msg", s.found + " av " + s.total + " titlar hittades."));
+      if (s.not_found && s.not_found.length) {
+        var det = el("details", "ml-nf");
+        det.appendChild(el("summary", null, (s.total - s.found) + " titlar hittades inte"));
+        var ul = el("ul");
+        s.not_found.forEach(function (x) { ul.appendChild(el("li", null, x.title + (x.year ? " (" + x.year + ")" : ""))); });
+        det.appendChild(ul); st.appendChild(det);
+      }
+      var mk = el("button", "btn primary ml-go", "Skapa lista med " + s.found + " titlar"); mk.type = "button"; mk.disabled = !s.found;
+      var m2 = el("p", "msg"); m2.setAttribute("role", "status");
+      mk.addEventListener("click", async function () {
+        mk.disabled = true; m2.className = "msg"; m2.textContent = "Skapar listan …";
+        try { var r = await api("/api/local/import-list/" + job + "/apply", { method: "POST", body: JSON.stringify({ name: nm.value, shared: shared }) }); go("/mina-listor/" + r.id); }
+        catch (err) { m2.className = "msg error"; m2.textContent = err.message; mk.disabled = false; }
+      });
+      st.appendChild(mk); st.appendChild(m2);
+    }
+    return card;
+  }
+
   async function myListsView(root) {
     root.classList.add("fd-narrow");
     document.title = "Mina listor | Filmkväll";
@@ -4805,7 +4883,8 @@
     var acts = el("div", "ml-acts");
     var imp = el("a", "btn", "⬆ Importera betyg"); imp.href = "/importera-betyg";
     var nb = el("button", "btn primary ml-new", "+ Ny lista"); nb.type = "button";
-    acts.appendChild(imp); acts.appendChild(nb); head.appendChild(acts); root.appendChild(head);
+    var lib = el("button", "btn ml-imp", "⬇ Importera lista"); lib.type = "button";
+    acts.appendChild(imp); acts.appendChild(lib); acts.appendChild(nb); head.appendChild(acts); root.appendChild(head);
     root.appendChild(el("p", "lead", "Samla filmer och serier i egna listor. En lista är antingen bara din eller delad med alla på Filmkväll. Lägg till titlar med ”+ Lägg till i lista” på film- och seriesidorna."));
     var form = el("form", "adm-card ml-form"); form.hidden = true;
     var name = el("input"); name.maxLength = 80; name.placeholder = "Namn, t.ex. Julfilmer med barnen"; name.setAttribute("aria-label", "Listans namn");
@@ -4816,6 +4895,8 @@
     form.appendChild(name); form.appendChild(el("span", "small", "Vem ser listan?")); form.appendChild(vis); form.appendChild(save); form.appendChild(fm);
     root.appendChild(form);
     nb.addEventListener("click", function () { form.hidden = !form.hidden; if (!form.hidden) name.focus(); });
+    var impCard = listImportCard(); impCard.hidden = true; root.appendChild(impCard);
+    lib.addEventListener("click", function () { impCard.hidden = !impCard.hidden; form.hidden = true; if (!impCard.hidden) { var i = impCard.querySelector("input[type=url]"); if (i) i.focus(); } });
     form.addEventListener("submit", async function (e) {
       e.preventDefault();
       save.disabled = true; fm.className = "msg"; fm.textContent = "";
