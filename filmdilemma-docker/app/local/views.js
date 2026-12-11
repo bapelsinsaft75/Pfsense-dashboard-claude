@@ -4808,9 +4808,9 @@
     var go_ = el("button", "btn primary", "Hämta"); go_.type = "submit";
     f.appendChild(url); f.appendChild(go_); card.appendChild(f);
     var alt = el("p", "small li-alt");
-    alt.appendChild(document.createTextNode("Stoppar IMDb hämtningen? Exportera listan på IMDb (⋯ → Exportera) och "));
-    var pick = el("a", null, "ladda upp CSV-filen"); pick.href = "#";
-    var file = el("input"); file.type = "file"; file.accept = ".csv,text/csv"; file.hidden = true;
+    alt.appendChild(document.createTextNode("IMDb stoppar oftast hämtningen. Öppna då listan på imdb.com, spara sidan (Ctrl+S, ”Webbsida, endast HTML”) eller exportera listan som CSV, och "));
+    var pick = el("a", null, "ladda upp filen"); pick.href = "#";
+    var file = el("input"); file.type = "file"; file.accept = ".csv,.html,.htm,text/csv,text/html"; file.hidden = true;
     alt.appendChild(pick); alt.appendChild(document.createTextNode(".")); alt.appendChild(file); card.appendChild(alt);
     var st = el("div", "li-st"); card.appendChild(st);
     pick.addEventListener("click", function (e) { e.preventDefault(); file.click(); });
@@ -4828,7 +4828,7 @@
       msg("Läser " + fl.name + " …");
       var r, d;
       try {
-        r = await fetch("/api/local/import-list?name=" + encodeURIComponent(fl.name), { method: "POST", body: fl, headers: { "Content-Type": "text/csv", "Authorization": "Bearer " + (token() || "") } });
+        r = await fetch("/api/local/import-list?name=" + encodeURIComponent(fl.name), { method: "POST", body: fl, headers: { "Content-Type": "application/octet-stream", "Authorization": "Bearer " + (token() || "") } });
         d = await r.json().catch(function () { return null; });
       } catch (e) { r = null; }
       file.value = "";

@@ -2,8 +2,8 @@
 
 * Letterboxd: länk till en lista (letterboxd.com/<användare>/list/<namn>/) eller en bevakningslista
   (letterboxd.com/<användare>/watchlist/). Sidorna läses en i taget (100 titlar per sida).
-* IMDb: länk till en lista (imdb.com/list/ls…/). IMDb stoppar ibland automatiska hämtningar – då kan
-  listans CSV-export laddas upp i stället (IMDb: listan → Exportera).
+* IMDb: länk till en lista (imdb.com/list/ls…/). IMDb stoppar ofta automatiska hämtningar – då kan
+  listans CSV-export (IMDb: listan → Exportera) eller den sparade sidan (Ctrl+S) laddas upp i stället.
 
 Bara de här adresserna hämtas (adressen byggs om av id:t i länken). Titlarna matchas mot sidan
 (IMDb-id, annars titel och år); det som saknas hämtas från TMDB. Användaren ser resultatet först
@@ -139,8 +139,8 @@ async def _imdb(c, lid, job):
         text = await _get(c, "https://www.imdb.com/list/%s/%s" % (lid, "" if page == 1 else "?page=%d" % page))
         if text is None:
             if page == 1:
-                raise ListImportError("IMDb stoppade hämtningen. Exportera listan från IMDb (Exportera i listans meny) "
-                                      "och ladda upp CSV-filen här i stället.")
+                raise ListImportError("IMDb stoppade hämtningen. Öppna listan på imdb.com, spara sidan (Ctrl+S) "
+                                      "och ladda upp filen här i stället – eller ladda upp listans CSV-export.")
             break
         if page == 1:
             name = re.sub(r"\s*[-|]\s*IMDb\s*$", "", _meta(text, "og:title")) or lid
@@ -157,6 +157,18 @@ async def _imdb(c, lid, job):
             break
         await asyncio.sleep(0.4)
     return name, desc, items
+
+
+def parse_html(raw):
+    """En IMDb-lista sparad från webbläsaren (Spara sida som … eller källkoden via Ctrl+U)."""
+    text = rating_import._decode(raw)
+    if 'id="viewsource"' in text[:3000]:          # Firefox källkodsvy: koden ligger som text i sidan
+        text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    ids = _imdb_ids(text)
+    if not ids:
+        raise ListImportError("Hittade ingen IMDb-lista i filen. Spara listans sida från imdb.com (Ctrl+S) och försök igen.")
+    name = re.sub(r"\s*[-|]\s*IMDb\s*$", "", _meta(text, "og:title"))
+    return name, [{"imdb": tt, "title": nm or tt, "year": None} for tt, nm in ids]
 
 
 def parse_csv(raw):
@@ -275,10 +287,15 @@ def start(user_id, url=None, raw=None, filename=""):
     if any(j["user_id"] == user_id and j["status"] in ("fetching", "matching") for j in _jobs.values()):
         raise ListImportError("En import håller redan på. Vänta tills den är klar.")
     if raw is not None:
-        items = parse_csv(raw)
+        head = raw[:4000].lstrip().lower()
+        if head.startswith((b"<!doctype", b"<html")) or b"<head" in head:
+            name, items = parse_html(raw)
+        else:
+            items = parse_csv(raw)
+            name = re.sub(r"\.csv$", "", filename or "", flags=re.I).strip()
         if not items:
             raise ListImportError("Hittade inga titlar i filen.")
-        name = re.sub(r"\.csv$", "", filename or "", flags=re.I).strip() or "Lista från IMDb"
+        name = name or "Lista från IMDb"
         source, path = "imdb", None
     else:
         source, path = parse_url(url)
