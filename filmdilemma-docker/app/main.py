@@ -710,6 +710,37 @@ def _require_admin(request):
     return u, None
 
 
+@route("/api/local/streamforge", methods=("GET",))
+async def local_streamforge(request):
+    """Admin: adress till StreamForge och om den svarar / får visas inbäddad på Filmkväll."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    url = config.STREAMFORGE_URL
+    if not url:
+        return ok({"configured": False})
+    up, embeddable = None, None
+    try:
+        async with httpx.AsyncClient(timeout=6, follow_redirects=True) as c:
+            r = await c.get(url + "/")
+        up = r.status_code < 500
+        xfo = (r.headers.get("x-frame-options") or "").lower()
+        csp = (r.headers.get("content-security-policy") or "").lower()
+        fa = re.search(r"frame-ancestors([^;]*)", csp)
+        site = re.sub(r"^https?://", "", config.PUBLIC_URL.lower()).split("/")[0]
+        if fa:
+            srcs = fa.group(1).split()
+            embeddable = "*" in srcs or any(site and site in x for x in srcs) or \
+                any(x.startswith(("https://*.", "*.")) and site.endswith(x.split("*.", 1)[1]) for x in srcs)
+        elif xfo in ("deny", "sameorigin"):
+            embeddable = False
+        else:
+            embeddable = True
+    except (httpx.HTTPError, ValueError):
+        up = None        # servern når den kanske inte inifrån – webbläsaren får försöka ändå
+    return ok({"configured": True, "url": url, "up": up, "embeddable": embeddable})
+
+
 @route("/api/local/admin/update", methods=("GET",))
 def admin_update_status(request):
     """Uppdatera Filmkväll: status (bara Plex-ägaren ser knappen)."""
@@ -5994,6 +6025,12 @@ def _inline_script_hashes(path):
     return out
 
 
+def _sf_frame_src():
+    """StreamForge får visas i en ram på adminsidan /streamforge."""
+    m = re.match(r"(https?://[^/]+)", config.STREAMFORGE_URL or "")
+    return " " + m.group(1) if m else ""
+
+
 def content_security_policy():
     """Regler för vad webbläsaren får ladda och köra (räknas ut en gång efter att sidan förberetts)."""
     global _CSP
@@ -6010,7 +6047,7 @@ def content_security_policy():
             "media-src 'self' blob:",
             "connect-src 'self'",
             "font-src 'self' data:",
-            "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+            "frame-src https://www.youtube.com https://www.youtube-nocookie.com" + _sf_frame_src(),
             "worker-src 'self' blob:",
             "manifest-src 'self'",
             "object-src 'none'",

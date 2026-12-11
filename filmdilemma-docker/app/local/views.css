@@ -1253,3 +1253,31 @@ main:has(> #fd-local-root){display:block!important;min-height:60vh;align-items:i
 .tg-rep-reply{opacity:.85}
 .tg-rep-form{display:flex;flex-direction:column;gap:6px;max-width:560px}
 .tg-rep-form textarea{width:100%}
+
+/* ---------- StreamForge (admin): toppmenyn kvar, StreamForge fyller ytan under ---------- */
+html.fd-sf-page, html.fd-sf-page body{overflow:hidden}
+html.fd-sf-page footer, html.fd-sf-page #fd-back{display:none !important}
+.fd-local-root.fd-sf-root{position:fixed;left:0;right:0;top:64px;bottom:0;z-index:40;max-width:none;width:auto;margin:0;padding:0;
+  display:flex;flex-direction:column;background:#0e0e11}
+.fd-sf-bar{flex:none;height:36px;display:flex;align-items:center;gap:10px;padding:0 14px;background:#141418;border-bottom:1px solid #26262c;font-size:13px;color:#aaa}
+.fd-sf-name{color:#ddd;font-weight:600}
+.fd-sf-state{font-size:12px;opacity:.8}
+.fd-sf-sp{flex:1}
+.fd-sf-dot{width:8px;height:8px;border-radius:50%;background:#777;flex:none}
+.fd-sf-dot.up{background:#3ecf7a}.fd-sf-dot.down{background:#f05a5a}.fd-sf-dot.wait{background:#f5c518}.fd-sf-dot.off{background:#666}
+.fd-sf-btn{border:1px solid #444;border-radius:999px;padding:3px 11px;color:#ddd;background:none;font:inherit;font-size:12.5px;cursor:pointer;text-decoration:none;white-space:nowrap}
+.fd-sf-btn:hover{border-color:#ffcc00;color:#fff}
+.fd-sf-btn[hidden]{display:none}
+.fd-sf-area{flex:1;min-height:0;position:relative}
+.fd-sf-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#0e0e11}
+.fd-sf-empty{height:100%;display:grid;place-items:center;padding:16px;overflow:auto}
+.fd-sf-card{background:#18181d;border:1px solid #2c2c33;border-radius:14px;padding:26px 28px;max-width:520px;text-align:center}
+.fd-sf-card h2{margin:0 0 8px;font-size:22px}
+.fd-sf-card p{color:#bbb;font-size:14px;line-height:1.5;margin:0 0 14px;overflow-wrap:anywhere}
+.fd-sf-acts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+@media (max-width:767px){
+  .fd-sf-bar{padding:0 10px}
+  .fd-sf-bar .fd-sf-btn:not(:last-child){display:none}
+  .fd-sf-bar a.fd-sf-btn{font-size:0;padding:3px 9px}
+  .fd-sf-bar a.fd-sf-btn::before{content:"↗";font-size:13px}
+}

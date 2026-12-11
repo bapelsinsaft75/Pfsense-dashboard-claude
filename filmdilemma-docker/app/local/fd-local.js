@@ -1182,6 +1182,7 @@
   var LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></svg>';
   var CONN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7H6a5 5 0 0 0 0 10h3"/><path d="M15 7h3a5 5 0 0 1 0 10h-3"/><path d="M8 12h8"/></svg>';
   var GUIDE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17.5h.01"/></svg>';
+  var SF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m7 12 3-3 2 2 4-4"/></svg>';
   var ADMIN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/></svg>';
   var USERS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg>';
 
@@ -1742,7 +1743,7 @@
 
   var adminOpen = false;
   try { adminOpen = sessionStorage.getItem("fd-admin-open") === "1"; } catch (e) {}
-  var ADMIN_SUBS = ["fd-menu-users", "fd-menu-conn", "fd-menu-themes", "fd-menu-import", "fd-menu-pmatch", "fd-menu-inbox"];
+  var ADMIN_SUBS = ["fd-menu-users", "fd-menu-conn", "fd-menu-themes", "fd-menu-import", "fd-menu-pmatch", "fd-menu-inbox", "fd-menu-sf"];
   function paintAdminGroup() {
     var a = document.getElementById("fd-menu-admin");
     if (!a) return;
@@ -1821,7 +1822,8 @@
       [["fd-menu-users", "/anvandare", "Användare", USERS_ICON], ["fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON],
        ["fd-menu-themes", "/teman", "Teman", THEME_ICON], ["fd-menu-import", "/importera", "Importera titel", IMPORT_ICON],
        ["fd-menu-pmatch", "/plex-matchning", "Plex-matchning", LINK_ICON],
-       ["fd-menu-inbox", "/meddelanden", "Meddelanden", MAIL_ICON]].forEach(function (d) {
+       ["fd-menu-inbox", "/meddelanden", "Meddelanden", MAIL_ICON],
+       ["fd-menu-sf", "/streamforge", "StreamForge", SF_ICON]].forEach(function (d) {
         last = addMenuItem(profile, last, d[0], d[1], d[2], d[3]);
         last.classList.add("fd-menu-sub");
       });

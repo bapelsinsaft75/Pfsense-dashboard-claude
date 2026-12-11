@@ -1,5 +1,6 @@
 """Inställningar som läses från miljövariabler."""
 import os
+import re
 import secrets
 
 from . import db
@@ -45,6 +46,10 @@ UPDATE_IMAGE = env("UPDATE_IMAGE", "ghcr.io/bapelsinsaft75/filmdilemma")
 APP_BUILD = env("APP_BUILD", "dev")
 
 PFSENSE_URL = env("PFSENSE_URL").rstrip("/")
+# StreamForge (adminsidan /streamforge visar den inbäddad). Bara http(s)-adresser godtas.
+STREAMFORGE_URL = env("STREAMFORGE_URL").strip().rstrip("/")
+if not re.fullmatch(r"https?://[A-Za-z0-9.\-]+(:\d+)?(/[^\s\"'<>]*)?", STREAMFORGE_URL or ""):
+    STREAMFORGE_URL = ""
 # Nattlig kontroll av Plex-konton (lokal tid i TZ, standard Europe/Stockholm): timme 0–23
 TZ = env("TZ", "Europe/Stockholm") or "Europe/Stockholm"
 NIGHTLY_HOUR = int(env("NIGHTLY_HOUR", "3") or 3)
