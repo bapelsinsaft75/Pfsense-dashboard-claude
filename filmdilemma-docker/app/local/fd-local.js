@@ -348,7 +348,7 @@
   function runPatches() {
     patchQueued = false; backDirty = true;
     patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileChrome(); hideExtraLinks(); patchLogo(); addDilemmaScope();
-    addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections(); hidePicks();
+    addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections(); hidePicks(); hideWatchBox();
   }
   new MutationObserver(function () {
     // Högst en gång per bildruta – tidigare kördes ~17 funktioner för varje enskild DOM-ändring
@@ -1358,6 +1358,18 @@
     document.querySelectorAll('section[aria-label="Collections"] .no-scrollbar > a:not(.fd-coll)').forEach(function (a) {
       var t = a.querySelector("span.min-w-0");
       if (t && PICKS_RE.test((t.textContent || "").trim()) && a.style.display !== "none") a.style.display = "none";
+    });
+  }
+
+  /* Titelsidornas "Watch/Shop"-ruta (JustWatch, Amazon) behövs inte – allt finns i Plex */
+  function hideWatchBox() {
+    document.querySelectorAll('main a[href="https://www.justwatch.com"]').forEach(function (a) {
+      if (a.closest(".fd-local-root")) return;
+      var grid = a.closest("div.grid");
+      var box = grid && grid.parentElement;
+      if (box && box.children.length <= 3 && !box.hasAttribute("data-fd-hidden")) {
+        box.style.display = "none"; box.setAttribute("data-fd-hidden", "watch");
+      }
     });
   }
 
