@@ -1145,7 +1145,7 @@
     '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>';
 
   // Vem är inloggad (från inloggningen; uppdateras en gång per sidvisning)
-  var canUpdate = false;   // från /api/local/config (React-appen skriver över "user" i localStorage)
+  var canUpdate = false, adminHere = null;   // från /api/local/config (React-appen skriver över "user" i localStorage)
   function me() { try { return JSON.parse(localStorage.getItem("user") || "null") || {}; } catch (e) { return {}; } }
   // Ett enda /api/local/config-anrop per sidvisning, delas av refreshMe, cfg nedan och tour.js
   window.fdConfig = api("/api/local/config").catch(function () { return { ok: false, data: null }; });
@@ -1153,7 +1153,7 @@
     try {
       var r = await window.fdConfig;
       if (r.ok && r.data && r.data.user) {
-        var usr = r.data.user; usr.admin_here = !!r.data.admin_here; usr.can_update = !!r.data.can_update; canUpdate = usr.can_update;
+        var usr = r.data.user; usr.admin_here = !!r.data.admin_here; usr.can_update = !!r.data.can_update; canUpdate = usr.can_update; adminHere = usr.admin_here;
         localStorage.setItem("user", JSON.stringify(usr));
         if (r.data.mobile_theme && r.data.mobile_theme !== mobileTheme()) window.fdSetMobileTheme(r.data.mobile_theme);
         if (r.data.news_prompted === false) setTimeout(function () { newsBanner(usr); }, 6000);
@@ -1887,7 +1887,11 @@
     last = addMenuItem(profile, last, "fd-menu-kontakt", "/kontakt", "Kontakt", MAIL_ICON);
     // Adminsidorna går bara att använda hemifrån (ADMIN_NETWORKS) – visa dem bara där
     // Allt som bara admins ser samlas under "Admins" (fälls ut i menyn)
-    if (u.is_admin && u.admin_here !== false) {
+    var here = adminHere !== null ? adminHere : u.admin_here !== false;
+    if (u.is_admin && !here) {   // utanför hemnätet: ta bort adminsidorna som inte går att använda där
+      ADMIN_SUBS.forEach(function (id) { var it = document.getElementById(id); if (it && id !== "fd-menu-update") it.remove(); });
+    }
+    if (u.is_admin && here) {
       var adm = addMenuItem(profile, last, "fd-menu-admin", "#admin", "Admins", ADMIN_ICON);
       last = adm;
       [["fd-menu-users", "/anvandare", "Användare", USERS_ICON], ["fd-menu-conn", "/anslutningar", "Anslutningar", CONN_ICON],
