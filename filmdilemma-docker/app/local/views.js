@@ -6397,23 +6397,32 @@
     if (d.poster_url) { var img = el("img"); img.src = d.poster_url; img.alt = ""; pw.appendChild(img); }
     var seenB = el("button", "dv-pbtn dv-seen" + (d.watched ? " on" : ""), "👁"); seenB.type = "button";
     var wlB = el("button", "dv-pbtn dv-wl" + (d.in_watchlist ? " on" : ""), "🔖"); wlB.type = "button";
-    function pTitles() { seenB.title = d.watched ? "Sedd – tryck för att ta bort" : "Markera som sedd"; wlB.title = d.in_watchlist ? "På din bevakningslista – tryck för att ta bort" : "Lägg på bevakningslistan"; seenB.setAttribute("aria-label", seenB.title); wlB.setAttribute("aria-label", wlB.title); }
+    var seenC = null, wlC = null;   // samma knappar som chips bredvid Dela (visas i mobilvyn)
+    function pTitles() {
+      seenB.title = d.watched ? "Sedd – tryck för att ta bort" : "Markera som sedd"; wlB.title = d.in_watchlist ? "På din bevakningslista – tryck för att ta bort" : "Lägg på bevakningslistan";
+      seenB.setAttribute("aria-label", seenB.title); wlB.setAttribute("aria-label", wlB.title);
+      seenB.classList.toggle("on", !!d.watched); wlB.classList.toggle("on", !!d.in_watchlist);
+      if (seenC) { seenC.textContent = d.watched ? "👁 Sedd ✓" : "👁 Sedd"; seenC.title = seenB.title; seenC.classList.toggle("on", !!d.watched); }
+      if (wlC) { wlC.textContent = d.in_watchlist ? "🔖 Sparad ✓" : "🔖 Spara"; wlC.title = wlB.title; wlC.classList.toggle("on", !!d.in_watchlist); }
+    }
     pTitles();
-    seenB.addEventListener("click", async function () {
-      seenB.disabled = true;
-      try { await api("/api/v1/me/watched/" + mid, { method: d.watched ? "DELETE" : "POST" }); d.watched = !d.watched; seenB.classList.toggle("on", d.watched); pTitles(); }
+    async function toggleSeen(btn) {
+      btn.disabled = true;
+      try { await api("/api/v1/me/watched/" + mid, { method: d.watched ? "DELETE" : "POST" }); d.watched = !d.watched; pTitles(); }
       catch (e) { alert(e.message); }
-      seenB.disabled = false;
-    });
-    wlB.addEventListener("click", async function () {
-      wlB.disabled = true;
+      btn.disabled = false;
+    }
+    async function toggleWl(btn) {
+      btn.disabled = true;
       try {
         if (d.in_watchlist) await api("/api/v1/user-lists/me/watchlist/movies/" + mid, { method: "DELETE" });
         else await api("/api/v1/user-lists/me/watchlist/movies", { method: "POST", body: JSON.stringify({ movie_id: mid }) });
-        d.in_watchlist = !d.in_watchlist; wlB.classList.toggle("on", d.in_watchlist); pTitles();
+        d.in_watchlist = !d.in_watchlist; pTitles();
       } catch (e) { alert(e.message); }
-      wlB.disabled = false;
-    });
+      btn.disabled = false;
+    }
+    seenB.addEventListener("click", function () { toggleSeen(seenB); });
+    wlB.addEventListener("click", function () { toggleWl(wlB); });
     pw.appendChild(seenB); pw.appendChild(wlB);
     hin.appendChild(pw);
 
@@ -6565,6 +6574,11 @@
         try { if (navigator.share) await navigator.share({ title: d.title, url: url }); else { await navigator.clipboard.writeText(url); sh.textContent = "✓ Länk kopierad"; setTimeout(function () { sh.textContent = "⧉ Dela"; }, 2500); } } catch (e) {}
       });
       box.appendChild(sh);
+      seenC = el("button", "fd-plex-link dv-mchip dv-mseen", ""); seenC.type = "button";
+      wlC = el("button", "fd-plex-link dv-mchip dv-mwl", ""); wlC.type = "button";
+      seenC.addEventListener("click", function () { toggleSeen(seenC); });
+      wlC.addEventListener("click", function () { toggleWl(wlC); });
+      box.appendChild(seenC); box.appendChild(wlC); pTitles();
       void first;
       plexStatus(st);
     };

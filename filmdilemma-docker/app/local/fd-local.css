@@ -656,3 +656,7 @@ button[aria-label="Minimize The Fixer"]:not(.fixed)::before, button[aria-label="
 #fd-nav-home { display: inline-flex; align-items: center; justify-content: center; }
 #fd-nav-home svg { width: 20px; height: 20px; display: block; }
 @media (max-width: 1199px) { #fd-nav-home { display: none !important; } }   /* smalare: krockar med loggan (loggan leder ändå hem) */
+
+/* Plex-märket på affischerna (samma stil som "Finns i Plex" i detaljvyn) */
+.fd-poster-plex{position:absolute;left:5px;bottom:5px;z-index:21;pointer-events:none;font:700 11px/1 "Source Sans 3",system-ui,sans-serif;
+  letter-spacing:.04em;text-transform:uppercase;color:#3ecf7a;border:1px solid #2b7a4e;background:rgba(10,22,15,.88);border-radius:6px;padding:4px 6px}

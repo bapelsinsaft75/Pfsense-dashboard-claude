@@ -5029,6 +5029,16 @@ def _fmt_ms(ms):
     return f"{h}h {m}m" if h else f"{m}m"
 
 
+@route("/api/local/plex/have", methods=("GET",))
+def local_plex_have(request):
+    """Id:n på allt som finns i Plex – för Plex-märket på affischerna i översikterna."""
+    u, e = require_user(request)
+    if e:
+        return e
+    from .serializers import UserState
+    return ok({"ids": [i for i in UserState(u["id"]).plex if i is not None]})
+
+
 @route("/api/local/plex/items/{rk}", methods=("GET",))
 async def local_plex_item(request):
     u, e = require_user(request)

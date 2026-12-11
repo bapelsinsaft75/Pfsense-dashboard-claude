@@ -349,6 +349,7 @@
     patchQueued = false; backDirty = true;
     patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileChrome(); hideExtraLinks(); patchLogo(); addDilemmaScope();
     addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections(); hidePicks(); hideWatchBox();
+    markPlexPosters();
   }
   new MutationObserver(function () {
     // Högst en gång per bildruta – tidigare kördes ~17 funktioner för varje enskild DOM-ändring
@@ -1369,6 +1370,40 @@
     document.querySelectorAll('section[aria-label="Collections"] .no-scrollbar > a:not(.fd-coll)').forEach(function (a) {
       var t = a.querySelector("span.min-w-0");
       if (t && PICKS_RE.test((t.textContent || "").trim()) && a.style.display !== "none") a.style.display = "none";
+    });
+  }
+
+  /* Plex-märke nere till vänster på affischerna i översikterna (Movies & TV, Upptäck, listor m.m.) */
+  var plexHave = null, plexHaveAt = 0, plexHaveLoading = false;
+  function loadPlexHave() {
+    if (plexHaveLoading || !token() || Date.now() - plexHaveAt < 600000) return;
+    plexHaveLoading = true;
+    api("/api/local/plex/have").then(function (r) {
+      plexHaveLoading = false; plexHaveAt = Date.now();
+      if (r.ok && r.data && Array.isArray(r.data.ids)) {
+        plexHave = new Set(r.data.ids);
+        document.querySelectorAll(".fd-poster-plex").forEach(function (n) { n.remove(); });
+        document.querySelectorAll("[data-fd-plexmark]").forEach(function (n) { n.removeAttribute("data-fd-plexmark"); });
+        markPlexPosters();
+      }
+    }).catch(function () { plexHaveLoading = false; plexHaveAt = Date.now() - 540000; });
+  }
+  function markPlexPosters() {
+    loadPlexHave();
+    if (!plexHave) return;
+    document.querySelectorAll('a[href^="/movies/"] img').forEach(function (img) {
+      var a = img.closest('a[href^="/movies/"]');
+      if (!a || a.closest(".fd-local-root, .fd-plex-box, header, nav")) return;
+      var box = img.parentElement;
+      var m = /^\/movies\/(\d+)/.exec(a.getAttribute("href") || "");
+      var key = m ? m[1] : "";
+      if (!box || box.getAttribute("data-fd-plexmark") === key) return;
+      box.setAttribute("data-fd-plexmark", key);
+      var old = box.querySelector(":scope > .fd-poster-plex"); if (old) old.remove();
+      if (!m || !plexHave.has(Number(m[1]))) return;
+      if (box.getBoundingClientRect().width < 60) return;   // små miniatyrer (sök, menyer)
+      if (getComputedStyle(box).position === "static") box.style.position = "relative";
+      box.appendChild(el("span", { class: "fd-poster-plex", text: "Plex", title: "Finns i Plex" }));
     });
   }
 
