@@ -1341,7 +1341,8 @@ html.fd-sf-page footer, html.fd-sf-page #fd-back{display:none !important}
 .dv-kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:9px 12px;font-size:13.5px}
 .dv-kv>span:nth-child(odd){color:#8d8d95;text-transform:uppercase;font-size:11px;letter-spacing:.06em;padding-top:2px}
 .dv-kv a{color:#e9e9ec;text-decoration:none}.dv-kv a:hover{color:#ffcc00}
-.dv-tags span{display:inline-block;border:1px solid #33333a;border-radius:8px;padding:3px 10px;margin:0 6px 6px 0;font-size:12.5px;color:#cfcfd4}
+.fd-dv .dv-tags a{color:#cfcfd4;text-decoration:none}.fd-dv .dv-tags a:hover{border-color:#ffcc00;color:#fff}
+.dv-tags a,.dv-tags span{display:inline-block;border:1px solid #33333a;border-radius:8px;padding:3px 10px;margin:0 6px 6px 0;font-size:12.5px;color:#cfcfd4}
 .dv-prow{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid #222228;font-size:13.5px}
 .dv-card h3+.dv-prow{border-top:0}
 .dv-prow small{margin-left:auto;color:#8d8d95;text-align:right}

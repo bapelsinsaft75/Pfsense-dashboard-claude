@@ -6541,7 +6541,9 @@
     if (d.keywords && d.keywords.length) {
       var tc = dvCard("Teman", "#");
       var tags = el("div", "dv-tags");
-      d.keywords.slice(0, 18).forEach(function (k) { tags.appendChild(el("span", null, k)); });
+      d.keywords.slice(0, 18).forEach(function (k) {
+        var a = el("a", null, k); a.href = "/movies?keywords=" + encodeURIComponent(k); a.title = "Fler titlar med " + k; tags.appendChild(a);
+      });
       tc.appendChild(tags); right.appendChild(tc);
     }
 
