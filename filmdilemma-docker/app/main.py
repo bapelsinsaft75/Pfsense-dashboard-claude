@@ -3320,7 +3320,8 @@ async def local_requests_view(request):
     if e:
         return e
     data = await requests_view.build(u, request.query_params.get("scope", "mine"))
-    return ok(dict(data, reports=await bg.run_db(_request_reports, u, data["items"])))
+    return ok(dict(data, reports=await bg.run_db(_request_reports, u, data["items"]),
+                   downloads_tab=accounts.can_torrent(u) or _has_grab_shares(u["id"])))
 
 
 def _request_reports(u, items):
@@ -3986,11 +3987,69 @@ def local_torrent_report(request):
 
 @route("/api/local/torrents/downloads", methods=("GET",))
 async def local_torrent_downloads(request):
-    """Önskemål → Nedladdningar: status för det som laddats ner från Torrents (admin ser alla, andra sina egna)."""
-    u, e = _require_torrent(request)
+    """Önskemål → Nedladdningar: status för det som laddats ner från Torrents (admin ser alla, andra sina egna
+    och de som admin visat för dem)."""
+    u, e = require_user(request)
     if e:
         return e
+    if not accounts.can_torrent(u) and not _has_grab_shares(u["id"]):
+        return err("Du har inte behörighet till Nytt.", 403)
     return ok({"items": await torrents.grab_status(u), "is_admin": bool(u["is_admin"])})
+
+
+def _has_grab_shares(user_id):
+    return db.connect().execute("SELECT 1 FROM request_shares WHERE item_key LIKE 'grab:%' AND user_id=? LIMIT 1",
+                                (user_id,)).fetchone() is not None
+
+
+def _grab_row(item_id):
+    return db.connect().execute("SELECT * FROM torrent_grabs WHERE item_id=?", (item_id,)).fetchone()
+
+
+@route("/api/local/torrents/downloads/{item_id}", methods=("DELETE",))
+def local_torrent_download_delete(request):
+    """Ta bort en nedladdning ur listan (den som skickade den, eller admin). Filen ligger kvar i Plex/qBittorrent."""
+    u, e = require_user(request)
+    if e:
+        return e
+    g = _grab_row(request.path_params["item_id"])
+    if not g or not (u["is_admin"] or g["user_id"] == u["id"]):
+        return err("Hittar inte nedladdningen.", 404)
+    conn = db.connect()
+    with conn:
+        conn.execute("DELETE FROM torrent_grabs WHERE item_id=?", (g["item_id"],))
+        conn.execute("DELETE FROM request_shares WHERE item_key=?", ("grab:" + g["item_id"],))
+    log.info("%s tog bort nedladdningen %s ur listan", u["username"], g["title"])
+    return ok({"detail": "Borttagen ur listan."})
+
+
+@route("/api/local/torrents/downloads/{item_id}/share", methods=("POST",))
+async def local_torrent_download_share(request):
+    """Admin: visa en nedladdning för andra användare (under deras Önskemål → Nedladdningar).
+    body: {"user_ids": [..]} – ersätter listan."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    g = _grab_row(request.path_params["item_id"])
+    if not g:
+        return err("Hittar inte nedladdningen.", 404)
+    b = await body_json(request)
+    ids = b.get("user_ids")
+    if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids) or len(ids) > 200:
+        return err("Välj användare.", 400)
+    conn = db.connect()
+    valid = {r[0] for r in conn.execute("SELECT id FROM users WHERE COALESCE(disabled,0)=0")}
+    ids = sorted({i for i in ids if i in valid and i != u["id"] and i != g["user_id"]})
+    key, now = "grab:" + g["item_id"], int(time.time())
+    with conn:
+        conn.execute("DELETE FROM request_shares WHERE item_key=?" + (
+            f" AND user_id NOT IN ({','.join('?' * len(ids))})" if ids else ""), (key, *ids))
+        conn.executemany("INSERT OR IGNORE INTO request_shares(item_key, user_id, created_by, created_at) VALUES(?,?,?,?)",
+                         [(key, i, u["id"], now) for i in ids])
+    sw = [{"id": r[0], "name": r[1]} for r in conn.execute(
+        f"SELECT id, username FROM users WHERE id IN ({','.join('?' * len(ids))}) ORDER BY LOWER(username)", ids)] if ids else []
+    log.info("%s visar nedladdningen %s för: %s", u["username"], g["title"], ", ".join(x["name"] for x in sw) or "ingen")
+    return ok({"shared_with": sw})
 
 
 TOUR_STEPS = ("welcome", "dilemma", "movies", "tv", "lists", "requests", "plex", "foryou", "random", "search", "profile",

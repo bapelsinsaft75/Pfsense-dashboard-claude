@@ -1281,6 +1281,7 @@
       if (!keepNote) { note.className = "msg"; note.textContent = DATA ? "" : "Hämtar status …"; }
       var data = await api("/api/local/requests/view?scope=" + encodeURIComponent(scope || "all"));
       DATA = data;
+      if (data.downloads_tab != null) rqDownloadsTab = !!data.downloads_tab;
       scopeNav.hidden = false;
       scopeNav.innerHTML = "";
       rqScopes(data.is_admin).forEach(function (o) {
@@ -1340,10 +1341,11 @@
     try { var u = JSON.parse(localStorage.getItem("user") || "null") || {}; return !!(u.is_admin || u.can_torrent); }
     catch (e) { return false; }
   }
+  var rqDownloadsTab = null;   // sätts av /api/local/requests: behörighet torrent eller nedladdningar som admin visat
   function rqScopes(isAdmin) {
     var t = isAdmin ? [["all", "Alla användare"], ["mine", "Mina"], ["wanted", "Mest önskat"]]
                     : [["mine", "Mina"], ["wanted", "Mest önskat"]];
-    if (isAdmin || canTorrent()) t.push(["torrents", "Nedladdningar"]);
+    if (isAdmin || canTorrent() || rqDownloadsTab) t.push(["torrents", "Nedladdningar"]);
     return t;
   }
 
@@ -1415,8 +1417,106 @@
       if (d && d.client) li.appendChild(el("p", "small tg-detail", d.client));
       if (DATA.is_admin && it.kind === "movie" && it.steps[2].state === "done" && it.steps[3].state === "current")
         li.appendChild(syncNowBtn(it.movie_id, function () { load(true); }));
+      if (it.plex) li.appendChild(plexRows(it));
       li.appendChild(reportBox(it));
+      var acts = el("div", "rq-actions tg-acts");
+      if (DATA.is_admin && it.lid && window.fdPlexLink) {
+        var lk = el("button", "btn small-btn", it.status === "done" ? "Fel titel? Koppla om" : "🔗 Koppla till titel i Plex"); lk.type = "button";
+        lk.addEventListener("click", function () { window.fdPlexLink(it.lid, { title: it.name, onDone: function () { load(true); } }); });
+        acts.appendChild(lk);
+      }
+      if (it.deletable) {
+        var del = el("button", "btn small-btn rq-btn-del", "Ta bort"); del.type = "button";
+        del.addEventListener("click", async function () {
+          if (!confirm("Ta bort " + it.name + " ur listan?\n\nDet som redan laddats ner ligger kvar i Plex – bara raden här tas bort.")) return;
+          del.disabled = true; del.textContent = "Tar bort …";
+          try { await api("/api/local/torrents/downloads/" + encodeURIComponent(it.id), { method: "DELETE" }); load(true); }
+          catch (er) { del.disabled = false; del.textContent = "Ta bort"; alert(er.message); }
+        });
+        acts.appendChild(del);
+      }
+      if (DATA.is_admin) li.appendChild(shareBox(it, acts));
+      else if (acts.children.length) li.appendChild(acts);
+      if (!it.mine && !DATA.is_admin) li.appendChild(el("p", "small tg-detail", "Admin visar den här för dig."));
       return li;
+    }
+    // I Plex: server, bibliotek, kvalitet och Spela här / Spela i Plex (samma som under Mina)
+    function plexRows(it) {
+      var p = it.plex, box = el("div", "rq-detail-box rq-green tg-plex");
+      box.appendChild(el("h4", null, "I Plex"));
+      var q = el("span", null, it.quality || "…");
+      box.appendChild(rqRows([["Server", p.server || "Plex"], ["Bibliotek", p.library || "–"], ["Kvalitet", q],
+                              ["I Plex sedan", p.at ? rqLong(p.at) : null]]));
+      var btns = el("div", "rq-actions");
+      if (p.rating_key && window.fdPlay) {
+        var play = el("button", "btn small-btn primary", "▶ Spela här"); play.type = "button";
+        play.addEventListener("click", function () { window.fdPlay(p.rating_key, { title: it.name }); });
+        btns.appendChild(play);
+      }
+      if (p.open_url) {
+        var a = el("a", "btn small-btn", "▶ Spela i Plex"); a.href = p.open_url; a.target = "_blank"; a.rel = "noopener";
+        btns.appendChild(a);
+      }
+      box.appendChild(btns);
+      if (p.rating_key) api("/api/local/plex/items/" + encodeURIComponent(p.rating_key)).then(function (d) {
+        q.textContent = [d.video, d.duration].filter(Boolean).join(" · ") || it.quality || "–";
+      }).catch(function () { q.textContent = it.quality || "–"; });
+      return box;
+    }
+    // Admin: visa nedladdningen för andra (de ser den under Önskemål → Nedladdningar)
+    var shareUsers = null;
+    function shareBox(it, row) {
+      var wrap = el("div", "rq-share");
+      var b = el("button", "btn small-btn", "👥 Visa för …"); b.type = "button"; row.appendChild(b);
+      wrap.appendChild(row);
+      var who = el("p", "small rq-share-who"); wrap.appendChild(who);
+      function paintWho() {
+        who.textContent = it.shared_with.length ? "Visas även för: " + it.shared_with.map(function (x) { return x.name; }).join(", ") : "";
+        who.hidden = !it.shared_with.length;
+      }
+      paintWho();
+      var panel = el("div", "rq-share-panel"); panel.hidden = true; wrap.appendChild(panel);
+      async function open() {
+        formOpen = "share"; panel.hidden = false; panel.textContent = "Hämtar användare …";
+        try { shareUsers = shareUsers || await api("/api/local/requests/share-users"); }
+        catch (er) { panel.textContent = er.message; return; }
+        panel.textContent = "";
+        panel.appendChild(el("p", "small", "Nedladdningen visas under deras Önskemål → Nedladdningar. De kan följa den men inte ta bort den."));
+        var q = el("input", "rq-share-q"); q.type = "search"; q.placeholder = "Sök namn eller e-post"; panel.appendChild(q);
+        var list = el("div", "rq-share-list"); panel.appendChild(list);
+        var chosen = {}; it.shared_with.forEach(function (x) { chosen[x.id] = true; });
+        shareUsers.forEach(function (x) {
+          var lab = el("label", "rq-share-item");
+          var cb = el("input"); cb.type = "checkbox"; cb.checked = !!chosen[x.id];
+          cb.addEventListener("change", function () { chosen[x.id] = cb.checked; });
+          lab.appendChild(cb);
+          var tx = el("span", null, x.name); if (x.email) tx.appendChild(el("small", null, x.email));
+          lab.appendChild(tx);
+          lab.dataset.s = (x.name + " " + (x.email || "")).toLowerCase();
+          list.appendChild(lab);
+        });
+        q.addEventListener("input", function () {
+          var v = q.value.trim().toLowerCase();
+          Array.prototype.forEach.call(list.children, function (l) { l.hidden = v && l.dataset.s.indexOf(v) < 0; });
+        });
+        var bar = el("div", "rq-actions");
+        var save = el("button", "btn small-btn primary", "Spara"); save.type = "button";
+        var cancel = el("button", "btn small-btn", "Avbryt"); cancel.type = "button";
+        var msg = el("p", "small"); msg.hidden = true;
+        bar.appendChild(save); bar.appendChild(cancel); panel.appendChild(bar); panel.appendChild(msg);
+        cancel.addEventListener("click", function () { formOpen = null; panel.hidden = true; });
+        save.addEventListener("click", async function () {
+          save.disabled = true;
+          var ids = shareUsers.filter(function (x) { return chosen[x.id]; }).map(function (x) { return x.id; });
+          try {
+            var r = await api("/api/local/torrents/downloads/" + encodeURIComponent(it.id) + "/share", { method: "POST", body: JSON.stringify({ user_ids: ids }) });
+            it.shared_with = r.shared_with; paintWho(); formOpen = null; panel.hidden = true;
+          } catch (er) { msg.hidden = false; msg.className = "small error"; msg.textContent = er.message; save.disabled = false; }
+        });
+        q.focus();
+      }
+      b.addEventListener("click", function () { if (panel.hidden) open(); else { formOpen = null; panel.hidden = true; } });
+      return wrap;
     }
     /* Felanmälan: tills nedladdningen är helt klar (grön) kan den rapporteras till admin, t.ex. när
        Radarr/Sonarr inte kan importera den av sig själv och någon måste lägga till den för hand. */
@@ -1466,7 +1566,7 @@
     }
     async function load(quiet) {
       if (!quiet) { note.className = "msg"; note.textContent = DATA ? "" : "Hämtar status …"; }
-      try { DATA = await api("/api/local/torrents/downloads"); note.textContent = ""; }
+      try { DATA = await api("/api/local/torrents/downloads"); note.textContent = ""; rqDownloadsTab = true; }
       catch (e) { note.className = "msg error"; note.textContent = e.message; return; }
       if (!navDone) {
         navDone = true;
@@ -6667,6 +6767,9 @@
     if (/^\/my-lists\/?$/.test(location.pathname)) history.replaceState(history.state, "", "/mina-listor");
     if (/^\/import\/?$/.test(location.pathname)) history.replaceState(history.state, "", "/importera-betyg");
     if (/^\/franchises\/?$/.test(location.pathname)) history.replaceState(history.state, "", "/filmserier");
+    // Seriesidor med TMDB:s eget id (/tv/1396) → vår detaljvy (/movies/<id + TV-förskjutning>)
+    var tvm = /^\/tv\/(\d+)(?:-[^/]*)?\/?$/.exec(location.pathname);
+    if (tvm) history.replaceState(history.state, "", "/movies/" + (Number(tvm[1]) + 1000000000));
     if (/^\/(vs|rankings)\/?$/.test(location.pathname)) history.replaceState(history.state, "", location.pathname.indexOf("vs") > 0 ? "/jamfor" : "/topplistor");
     var root = ensureRoot();
     if (!root) { rendered = null; return; }

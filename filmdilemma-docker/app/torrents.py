@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 
 import httpx
 
-from . import arr, config, conncheck, db, plex
+from . import accounts, arr, config, conncheck, db, plex
 
 log = logging.getLogger("torrents")
 
@@ -538,10 +538,13 @@ async def grab_status(user_row):
     from .serializers import poster_url
     conn = db.connect()
     since = int(time.time()) - 30 * 86400
+    # Andra än admin ser sina egna och de som admin visat för dem ("Visa för …")
     sql = ("SELECT g.*, u.username FROM torrent_grabs g LEFT JOIN users u ON u.id=g.user_id "
-           "WHERE g.created_at>=?" + ("" if user_row["is_admin"] else " AND g.user_id=?") +
+           "WHERE g.created_at>=?" + ("" if user_row["is_admin"] else
+                                     " AND (g.user_id=? OR g.item_id IN (SELECT substr(item_key, 6) FROM request_shares "
+                                     "WHERE item_key LIKE 'grab:%' AND user_id=?))") +
            " ORDER BY g.created_at DESC LIMIT 60")
-    grabs = conn.execute(sql, (since,) if user_row["is_admin"] else (since, user_row["id"])).fetchall()
+    grabs = conn.execute(sql, (since,) if user_row["is_admin"] else (since, user_row["id"], user_row["id"])).fetchall()
     tors = await requests_view._qbit_torrents() if grabs else {}
     reports = {}
     if grabs:
@@ -556,6 +559,16 @@ async def grab_status(user_row):
         rows.append({"id": g["item_id"], "name": p["name"] or g["title"], "year": p.get("year"),
                      "kind": g["kind"] or "movie", "imdb": None})
     match, in_plex = await asyncio.to_thread(_matches, rows) if rows else ({}, set())
+    lids = {m["id"] for m in match.values() if m and m["id"] in in_plex}
+    pinfo = requests_view._plex_info(conn, lids) if lids else {}
+    shares = {}
+    if grabs and user_row["is_admin"]:
+        for r in conn.execute("""SELECT s.item_key, u.id, u.username FROM request_shares s JOIN users u ON u.id=s.user_id
+                                 WHERE s.item_key IN (%s) ORDER BY LOWER(u.username)""" % ",".join("?" * len(grabs)),
+                              ["grab:" + g["item_id"] for g in grabs]):
+            shares.setdefault(r[0][5:], []).append({"id": r[1], "name": r[2]})
+    local_user = accounts.is_local(user_row)
+    sname = await requests_view.server_name() if pinfo else None
     out = []
     for g, r in zip(grabs, rows):
         p = parse_name(g["title"] or "")
@@ -638,6 +651,15 @@ async def grab_status(user_row):
             "messages": msgs if user_row["is_admin"] else [],
             "report": reports.get(g["item_id"]),
             "can_report": status != "done" and (own or bool(user_row["is_admin"])),
+            "lid": m["id"] if m else None,
+            "mine": own,
+            "deletable": own or bool(user_row["is_admin"]),
+            "shared_with": shares.get(g["item_id"], []) if user_row["is_admin"] else [],
+            "plex": ({"server": sname,
+                      "library": pinfo[m["id"]].get("library"), "rating_key": pinfo[m["id"]].get("rk"),
+                      "at": pinfo[m["id"]].get("at"),
+                      "open_url": None if local_user else config.plex_web_url(pinfo[m["id"]].get("rk"))}
+                     if m and m["id"] in pinfo and status == "done" else None),
         })
     return out
 

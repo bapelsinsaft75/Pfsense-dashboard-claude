@@ -699,9 +699,11 @@
   }
 
   /* Admin: sök i Plex-biblioteken och koppla titeln på sidan till rätt Plex-titel */
-  function openPlexLink(mid, st) {
+  window.fdPlexLink = function (mid, opts) { openPlexLink(mid, null, opts); };   // Önskemål → Nedladdningar
+  function openPlexLink(mid, st, opts) {
+    opts = opts || {};
     var old = document.getElementById("fd-plink"); if (old) old.remove();
-    var title = ((document.querySelector("main h1") || {}).textContent || "").trim();
+    var title = opts.title || ((document.querySelector("main h1") || {}).textContent || "").trim();
     var bg = el("div", { id: "fd-plink", class: "fd-plink-bg" });
     var box = el("div", { class: "fd-plink", role: "dialog", "aria-modal": "true", "aria-label": "Koppla till titel i Plex" });
     bg.appendChild(box);
@@ -743,6 +745,7 @@
             if (!res.ok) { b.disabled = false; b.textContent = "Koppla"; msg.textContent = (res.data && res.data.detail) || "Det gick inte att koppla."; return; }
             delete statusCache[mid];
             close(); refreshBox(true);
+            if (opts.onDone) opts.onDone();
           });
           li.appendChild(b);
         }
