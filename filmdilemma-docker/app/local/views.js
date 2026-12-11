@@ -6280,7 +6280,7 @@
     root.appendChild(bar); root.appendChild(area);
 
     function place() {
-      if (!root.isConnected) { stop(); return; }
+      if (!root.isConnected || !root.classList.contains("fd-sf-root")) { stop(); return; }
       var h = document.querySelector("header.logo-container");
       var top = h ? Math.max(0, h.getBoundingClientRect().bottom) : 64;
       var nav = Array.prototype.filter.call(document.querySelectorAll("nav.fixed.bottom-0"), function (n) { return n.offsetHeight > 0; })[0];
@@ -6426,6 +6426,10 @@
     }
     START_HASH = "";
     root.innerHTML = "";
+    // Ny vy: släpp klasser och inline-lägen från förra vyn (t.ex. StreamForge-sidans fasta ruta)
+    root.className = "fd-local-root";
+    root.removeAttribute("style");
+    document.documentElement.classList.remove("fd-sf-page");
     if (!token()) { location.replace("/plex-login?next=" + encodeURIComponent(location.pathname + location.search + (location.hash || START_HASH))); return; }
     var p = location.pathname.replace(/\/+$/, "");
     var m;
