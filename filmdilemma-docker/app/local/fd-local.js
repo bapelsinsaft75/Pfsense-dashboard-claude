@@ -495,8 +495,7 @@
       return;
     }
     links.forEach(function (l) {
-      var t = (st.on_plex ? "" : (l.site === "tmdb" ? "Endast " : "")) + l.label +
-        (l.rating ? " ★ " + String(l.rating).replace(".", ",") : "") + " ↗";
+      var t = (st.on_plex ? "" : (l.site === "tmdb" ? "Endast " : "")) + l.label + " ↗";
       children.push(el("a", { class: "fd-plex-badge fd-ext-link fd-ext-" + l.site, href: l.url, target: "_blank",
         rel: "noopener noreferrer", text: t,
         title: l.votes ? "Öppna på IMDb (" + l.votes.toLocaleString("sv-SE") + " röster)" : "Öppna på " + l.label }));
@@ -509,7 +508,7 @@
     if (st.on_plex) {
       if (window.fdPlay && st.plex_rating_key) {
         var w = el("button", { class: "fd-plex-btn fd-plex-primary", type: "button" },
-          [el("span", { class: "fd-plex-icon", text: "▶" }), el("span", { text: "Watch" })]);
+          [el("span", { class: "fd-plex-icon", text: "▶" }), el("span", { text: "Spela" })]);
         w.addEventListener("click", function () { window.fdPlay(st.plex_rating_key); });
         children.push(w);
       }
@@ -517,7 +516,7 @@
         children.push(el("a", {
           class: "fd-plex-btn" + (window.fdPlay && st.plex_rating_key ? "" : " fd-plex-primary"),
           href: st.plex_url, target: "_blank", rel: "noopener"
-        }, [el("span", { text: "Watch on Plex" })]));
+        }, [el("span", { text: "Öppna i Plex" })]));
       }
       children.push(el("span", { class: "fd-plex-badge fd-plex-src-plex", text: "Finns i Plex" }));
       if (st.watched) children.push(el("span", { class: "fd-plex-badge fd-plex-seen", text: "✓ Sedd" }));
@@ -766,6 +765,14 @@
     if (upToDate(old, mid, st)) return;
     if (old) old.remove();
     if (!st || !st.plex_configured) return;
+    // Egen detaljvy (views.js): rutan hamnar i vyns knappfält
+    var slot = document.querySelector(".fd-dv-slot");
+    if (slot) {
+      var box = buildPlexBox(mid, st, "fd-plex-box");
+      slot.innerHTML = ""; slot.appendChild(box);
+      if (window.fdDvDecorate) window.fdDvDecorate(box, st);
+      return;
+    }
     var anchor = findAnchor();
     if (!anchor) return;
     anchor.insertAdjacentElement("afterend", buildPlexBox(mid, st, "fd-plex-box"));
@@ -821,6 +828,7 @@
     });
   }
 
+  window.fdRefreshBox = function (force) { return refreshBox(force); };
   async function refreshBox(force) {
     var onDilemma = /^\/(ka\/)?(dilemma|tv-forslag)(\/|$)/.test(location.pathname);
     var mid = onDilemma ? dilemmaPick() : movieIdFromPath();

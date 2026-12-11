@@ -6262,6 +6262,263 @@
     await load(false);
   }
 
+  /* ---------- Detaljvy för film och serie (ersätter originalets filmsida) ---------- */
+  var DV_GENRE = { "Action": "Action", "Adventure": "Äventyr", "Animation": "Animerat", "Comedy": "Komedi", "Crime": "Kriminal",
+    "Documentary": "Dokumentär", "Drama": "Drama", "Family": "Familj", "Fantasy": "Fantasy", "History": "Historia", "Horror": "Skräck",
+    "Music": "Musik", "Mystery": "Mysterium", "Romance": "Romantik", "Science Fiction": "Science fiction", "Thriller": "Thriller",
+    "War": "Krig", "Western": "Western", "TV Movie": "TV-film", "Action & Adventure": "Action & äventyr", "Kids": "Barn",
+    "News": "Nyheter", "Reality": "Reality", "Sci-Fi & Fantasy": "Sci-fi & fantasy", "Soap": "Såpa", "Talk": "Talkshow",
+    "War & Politics": "Krig & politik" };
+  function dvMoney(n) { return n ? (n >= 1e9 ? (n / 1e9).toLocaleString("sv-SE", { maximumFractionDigits: 1 }) + " md USD" : Math.round(n / 1e6) + " mn USD") : null; }
+  function dvRuntime(min) { if (!min) return null; var h = Math.floor(min / 60), m = min % 60; return h ? h + " h" + (m ? " " + m + " min" : "") : m + " min"; }
+  function dvCard(title, icon, sub) {
+    var c = el("section", "dv-card");
+    var h = el("h3"); h.appendChild(el("i", null, icon)); h.appendChild(document.createTextNode(title)); c.appendChild(h);
+    if (sub) c.appendChild(el("div", "dv-sub", sub));
+    return c;
+  }
+  function dvPerson(name, role) {
+    return "/" + (role || "actors") + "/" + encodeURIComponent(name) + "/movies";
+  }
+
+  async function detailView(root, mid) {
+    root.classList.add("fd-dv");
+    var loading = el("p", "msg", "Hämtar …"); root.appendChild(loading);
+    var d = await api("/api/v1/movies/" + mid);
+    root.innerHTML = "";
+    var isTv = d.media_type === "tv";
+    document.title = d.title + (d.year ? " (" + d.year + ")" : "") + " · Filmkväll";
+
+    /* --- banner --- */
+    var hero = el("div", "dv-hero");
+    var bg = el("div", "dv-bg"); if (d.backdrop_url) bg.style.backgroundImage = "url(" + JSON.stringify(d.backdrop_url) + ")"; hero.appendChild(bg);
+    var hin = el("div", "dv-hin");
+    var pw = el("div", "dv-poster");
+    if (d.poster_url) { var img = el("img"); img.src = d.poster_url; img.alt = ""; pw.appendChild(img); }
+    var seenB = el("button", "dv-pbtn dv-seen" + (d.watched ? " on" : ""), "👁"); seenB.type = "button";
+    var wlB = el("button", "dv-pbtn dv-wl" + (d.in_watchlist ? " on" : ""), "🔖"); wlB.type = "button";
+    function pTitles() { seenB.title = d.watched ? "Sedd – tryck för att ta bort" : "Markera som sedd"; wlB.title = d.in_watchlist ? "På din bevakningslista – tryck för att ta bort" : "Lägg på bevakningslistan"; seenB.setAttribute("aria-label", seenB.title); wlB.setAttribute("aria-label", wlB.title); }
+    pTitles();
+    seenB.addEventListener("click", async function () {
+      seenB.disabled = true;
+      try { await api("/api/v1/me/watched/" + mid, { method: d.watched ? "DELETE" : "POST" }); d.watched = !d.watched; seenB.classList.toggle("on", d.watched); pTitles(); }
+      catch (e) { alert(e.message); }
+      seenB.disabled = false;
+    });
+    wlB.addEventListener("click", async function () {
+      wlB.disabled = true;
+      try {
+        if (d.in_watchlist) await api("/api/v1/user-lists/me/watchlist/movies/" + mid, { method: "DELETE" });
+        else await api("/api/v1/user-lists/me/watchlist/movies", { method: "POST", body: JSON.stringify({ movie_id: mid }) });
+        d.in_watchlist = !d.in_watchlist; wlB.classList.toggle("on", d.in_watchlist); pTitles();
+      } catch (e) { alert(e.message); }
+      wlB.disabled = false;
+    });
+    pw.appendChild(seenB); pw.appendChild(wlB);
+    hin.appendChild(pw);
+
+    var info = el("div", "dv-info");
+    var h1 = el("h1", null, d.title + " ");
+    if (d.year) h1.appendChild(el("span", null, "(" + d.year + ")"));
+    info.appendChild(h1);
+    if (d.original_title && d.original_title !== d.title) info.appendChild(el("div", "dv-orig", d.original_title));
+    if (d.tagline) info.appendChild(el("div", "dv-tag", d.tagline));
+    var meta = el("div", "dv-meta");
+    var plexPill = el("span", "dv-pill dv-pill-wait", "…"); meta.appendChild(plexPill);
+    meta.appendChild(el("span", null, isTv ? "Serie" : "Film"));
+    var cert = el("span", "dv-pill dv-cert"); cert.hidden = true; meta.appendChild(cert);
+    if (!isTv && d.runtime) meta.appendChild(el("span", null, "◷ " + dvRuntime(d.runtime)));
+    if (d.rating) { var r1 = el("span"); r1.appendChild(el("b", "dv-star", "★ " + String(d.rating).replace(".", ","))); r1.appendChild(document.createTextNode(" TMDB")); meta.appendChild(r1); }
+    var imdbM = el("span"); imdbM.hidden = true; meta.appendChild(imdbM);
+    if (d.genres && d.genres.length) meta.appendChild(el("span", null, d.genres.map(function (g) { return DV_GENRE[g] || g; }).join(", ")));
+    info.appendChild(meta);
+    // Plex-knapparna, önska, rapportera, listor m.m. ritas av fd-local.js i den här platsen
+    var slot = el("div", "fd-dv-slot"); slot.appendChild(el("span", "dv-sub", "Kollar Plex …"));
+    info.appendChild(slot);
+    hin.appendChild(info); hero.appendChild(hin);
+    root.appendChild(hero);
+
+    /* --- två kolumner --- */
+    var grid = el("div", "dv-grid"), left = el("div", "dv-col"), right = el("div", "dv-col");
+    grid.appendChild(left); grid.appendChild(right); root.appendChild(grid);
+
+    // Beskrivning + Mitt betyg
+    var about = el("section", "dv-card");
+    if (d.plot) about.appendChild(el("p", "dv-ov", d.plot));
+    var rate = el("div", "dv-rate");
+    rate.appendChild(el("b", null, "Mitt betyg"));
+    var stars = el("div", "dv-stars"); stars.setAttribute("role", "radiogroup"); stars.setAttribute("aria-label", "Mitt betyg");
+    var rv = el("span", "dv-rv");
+    function paintStars(v) {
+      Array.prototype.forEach.call(stars.children, function (b, i) { b.classList.toggle("on", i < v); b.setAttribute("aria-checked", String(i + 1 === v)); });
+      rv.textContent = d.my_rating ? d.my_rating + "/10" : "";
+    }
+    for (var i = 1; i <= 10; i++) (function (n) {
+      var b = el("button", null, "★"); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-label", n + " av 10");
+      b.addEventListener("mouseenter", function () { paintStars(n); });
+      b.addEventListener("click", async function () {
+        try {
+          if (d.my_rating === n) { await api("/api/v1/me/ratings/" + mid, { method: "DELETE" }); d.my_rating = null; }
+          else { await api("/api/v1/me/ratings", { method: "PUT", body: JSON.stringify({ movie_id: mid, rating: n }) }); d.my_rating = n; d.watched = true; seenB.classList.add("on"); pTitles(); }
+        } catch (e) { alert(e.message); }
+        paintStars(d.my_rating || 0);
+      });
+      stars.appendChild(b);
+    })(i);
+    stars.addEventListener("mouseleave", function () { paintStars(d.my_rating || 0); });
+    rate.appendChild(stars); rate.appendChild(rv); paintStars(d.my_rating || 0);
+    about.appendChild(rate);
+    left.appendChild(about);
+
+    // Säsonger (serier, från Plex) – fylls när Plex-uppgifterna kommit
+    var seasonsCard = dvCard("Säsonger", "▤"); seasonsCard.hidden = true; left.appendChild(seasonsCard);
+
+    // Rollista
+    var cast = (d.cast || []).slice(0, 14);
+    if (cast.length) {
+      var cc = dvCard("Rollista", "☺");
+      var row = el("div", "dv-cast");
+      cast.forEach(function (c) {
+        var a = el("a", "dv-person"); a.href = dvPerson(c.name, "actors");
+        var ph = el("span", "dv-face"); if (c.photo_url) { var im = el("img"); im.src = c.photo_url; im.alt = ""; im.loading = "lazy"; ph.appendChild(im); } else ph.textContent = (c.name || "?").charAt(0);
+        a.appendChild(ph); a.appendChild(el("span", "dv-pn", c.name));
+        if (c.character) a.appendChild(el("small", null, c.character));
+        row.appendChild(a);
+      });
+      cc.appendChild(row); left.appendChild(cc);
+    }
+
+    // Liknande
+    var simCard = dvCard("Du kanske också gillar", "◎"); simCard.id = "dv-similar"; simCard.hidden = true; left.appendChild(simCard);
+    api("/api/v1/movies/" + mid + "/similar?limit=18").then(function (s) {
+      var list = (s && s.movies) || [];
+      if (!list.length) return;
+      var r = el("div", "dv-posters");
+      list.forEach(function (m) {
+        var a = el("a", "dv-sim"); a.href = "/movies/" + m.id; a.title = m.title + (m.year ? " (" + m.year + ")" : "");
+        if (m.poster_url) { var im = el("img"); im.src = m.poster_url; im.alt = ""; im.loading = "lazy"; a.appendChild(im); }
+        else a.appendChild(el("span", "dv-noimg", m.title));
+        if (m.on_plex) a.appendChild(el("span", "dv-onplex", "Plex"));
+        a.appendChild(el("span", "dv-simt", m.title));
+        r.appendChild(a);
+      });
+      simCard.appendChild(r); simCard.hidden = false;
+    }).catch(function () {});
+
+    // Höger: I Plex (fylls senare), Detaljer, Teman
+    var plexCard = dvCard("I Plex", "▶"); plexCard.hidden = true; right.appendChild(plexCard);
+    var det = dvCard("Detaljer", "ℹ");
+    var kv = el("div", "dv-kv");
+    function kvRow(label, value, role) {
+      if (!value || (Array.isArray(value) && !value.length)) return;
+      kv.appendChild(el("span", null, label));
+      var v = el("span");
+      if (Array.isArray(value) && role) value.forEach(function (n, i) { if (i) v.appendChild(document.createTextNode(", ")); var a = el("a", null, n); a.href = dvPerson(n, role); v.appendChild(a); });
+      else v.textContent = Array.isArray(value) ? value.join(", ") : value;
+      kv.appendChild(v);
+    }
+    kvRow(isTv ? "Skapad av" : "Regi", d.directors, "directors");
+    kvRow("Manus", (d.writers || []).slice(0, 4), "writers");
+    kvRow("Musik", d.composers, "composers");
+    kvRow("Foto", d.cinematographer);
+    kvRow(isTv ? "Premiär" : "Premiär", d.release_date ? fmtDate(d.release_date) : null);
+    kvRow("Språk", d.original_language);
+    kvRow("Land", d.countries);
+    kvRow("Budget", dvMoney(d.budget));
+    kvRow("Intäkter", dvMoney(d.box_office));
+    if (d.award_badges && d.award_badges.length) kvRow("Priser", d.award_badges.map(function (b) { return b.event_name + ": " + b.label; }).join(" · "));
+    det.appendChild(kv); right.appendChild(det);
+    if (d.franchise_films && d.franchise_films.length > 1) {
+      var fc = dvCard("Del av " + (d.franchise_name || "en filmserie"), "◫", "Del " + d.franchise_position + " av " + d.franchise_films.length);
+      var fl = el("div", "dv-flist");
+      d.franchise_films.forEach(function (f) {
+        var a = el("a", f.id === d.id ? "on" : null, f.title + (f.year ? " (" + f.year + ")" : "")); a.href = "/movies/" + f.id;
+        if (f.on_plex) a.appendChild(el("span", "dv-dot"));
+        fl.appendChild(a);
+      });
+      fc.appendChild(fl); right.appendChild(fc);
+    }
+    if (d.keywords && d.keywords.length) {
+      var tc = dvCard("Teman", "#");
+      var tags = el("div", "dv-tags");
+      d.keywords.slice(0, 18).forEach(function (k) { tags.appendChild(el("span", null, k)); });
+      tc.appendChild(tags); right.appendChild(tc);
+    }
+
+    /* --- knappar som inte kommer från Plex-rutan: trailer, liknande, dela --- */
+    window.fdDvDecorate = function (box, st) {
+      if (!box.closest(".fd-dv") || box.closest(".fd-dv") !== root) return;
+      var first = box.querySelector(".fd-plex-btn, .fd-addlist-open, .fd-report-link");
+      if (d.trailer_youtube_key && d.trailer_youtube_key !== "no_trailer") {
+        var tb = el("button", "fd-plex-btn dv-trailer", "▷ Trailer"); tb.type = "button";
+        tb.addEventListener("click", function () { dvTrailer(d.trailer_youtube_key, d.title); });
+        box.insertBefore(tb, box.querySelector(".fd-plex-badge, .fd-plex-note, .fd-ext-link, .fd-cmp-link, .fd-plink-open") || null);
+      }
+      var sim = el("a", "fd-plex-link dv-simlink", "◎ Liknande"); sim.href = "#dv-similar";
+      sim.addEventListener("click", function (e) { e.preventDefault(); var t = document.getElementById("dv-similar"); if (t && !t.hidden) t.scrollIntoView({ behavior: "smooth", block: "start" }); });
+      box.appendChild(sim);
+      var sh = el("button", "fd-plex-link dv-share", "⧉ Dela"); sh.type = "button";
+      sh.addEventListener("click", async function () {
+        var url = location.origin + "/movies/" + mid;
+        try { if (navigator.share) await navigator.share({ title: d.title, url: url }); else { await navigator.clipboard.writeText(url); sh.textContent = "✓ Länk kopierad"; setTimeout(function () { sh.textContent = "⧉ Dela"; }, 2500); } } catch (e) {}
+      });
+      box.appendChild(sh);
+      void first;
+      plexStatus(st);
+    };
+
+    var plexLoaded = null;
+    function plexStatus(st) {
+      plexPill.className = "dv-pill " + (st.on_plex ? "dv-ok" : "dv-no");
+      plexPill.textContent = st.on_plex ? "FINNS I PLEX" : "INTE I PLEX";
+      var imdb = (st.links || []).filter(function (l) { return l.site === "imdb" && l.rating; })[0];
+      if (imdb) { imdbM.innerHTML = ""; imdbM.appendChild(el("b", "dv-star", "★ " + Number(imdb.rating).toFixed(1).replace(".", ","))); imdbM.appendChild(document.createTextNode(" IMDb")); imdbM.hidden = false; }
+      if (!st.on_plex || !st.plex_rating_key || plexLoaded === st.plex_rating_key) return;
+      plexLoaded = st.plex_rating_key;
+      api("/api/local/plex/items/" + encodeURIComponent(st.plex_rating_key)).then(function (p) {
+        if (!root.isConnected) return;
+        if (p.content_rating) { cert.textContent = p.content_rating; cert.hidden = false; }
+        plexCard.querySelectorAll(".dv-prow").forEach(function (n) { n.remove(); });
+        function prow(cls, label, val) { var r = el("div", "dv-prow"); r.appendChild(el("span", "dv-dot " + cls)); r.appendChild(el("span", null, label)); if (val) r.appendChild(el("small", null, val)); plexCard.appendChild(r); }
+        if (p.video) prow("", isTv ? "Kvalitet" : "Fil", p.video);
+        if (isTv && p.episodes) prow("", "Avsnitt", (p.viewed_episodes || 0) + " av " + p.episodes + " sedda");
+        if (p.in_progress && p.progress_pct) prow("dv-y", "Påbörjad", p.progress_pct + " %");
+        if (p.last_viewed) prow("dv-b", p.watched ? "Sedd av dig" : "Senast tittat", fmtDay(p.last_viewed) + " " + new Date(p.last_viewed * 1000).getFullYear());
+        else if (!isTv) prow("dv-g", "Inte sedd än");
+        plexCard.hidden = !plexCard.querySelector(".dv-prow");
+        if (isTv && p.seasons && p.seasons.length) {
+          seasonsCard.querySelectorAll(".dv-season, .dv-sub").forEach(function (n) { n.remove(); });
+          seasonsCard.appendChild(el("div", "dv-sub", p.seasons.length + (p.seasons.length === 1 ? " säsong" : " säsonger") + " i Plex"));
+          p.seasons.forEach(function (sn) {
+            var r = el("div", "dv-season");
+            var all = sn.episodes && sn.viewed >= sn.episodes;
+            r.appendChild(el("span", "dv-dot " + (all ? "" : sn.viewed ? "dv-y" : "dv-g")));
+            var t = el("div"); t.appendChild(el("b", null, String(sn.title || "Säsong").replace(/^Season\b/, "Säsong").replace(/^Specials$/, "Extramaterial")));
+            t.appendChild(el("small", null, (sn.episodes || 0) + " avsnitt · " + (sn.viewed || 0) + " sedda"));
+            r.appendChild(t);
+            r.appendChild(el("span", "dv-sr", all ? "Sedd" : sn.viewed ? "Påbörjad" : "Inte sedd"));
+            seasonsCard.appendChild(r);
+          });
+          seasonsCard.hidden = false;
+        }
+      }).catch(function () {});
+    }
+    if (window.fdRefreshBox) window.fdRefreshBox(false);
+  }
+
+  function dvTrailer(key, title) {
+    var dlg = el("dialog", "dv-tr"); dlg.setAttribute("aria-label", "Trailer: " + title);
+    var x = el("button", "dv-trx", "✕"); x.type = "button"; x.setAttribute("aria-label", "Stäng");
+    var f = el("iframe"); f.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(key) + "?autoplay=1&rel=0";
+    f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen"; f.allowFullscreen = true; f.title = "Trailer";
+    dlg.appendChild(x); dlg.appendChild(f); document.body.appendChild(dlg);
+    function close() { dlg.close(); dlg.remove(); }
+    x.addEventListener("click", close);
+    dlg.addEventListener("click", function (e) { if (e.target === dlg) close(); });
+    dlg.addEventListener("close", function () { if (dlg.isConnected) dlg.remove(); });
+    dlg.showModal();
+  }
+
   /* ---------- StreamForge (admin): toppmenyn kvar, StreamForge fyller resten ---------- */
   async function streamforgeView(root) {
     document.title = "StreamForge · Filmkväll";
@@ -6354,7 +6611,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|smaktest|smakposter|senast-visade|streamforge|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|smaktest|smakposter|senast-visade|streamforge|movies\/\d+(-[^/]*)?|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
   /* Fliktiteln: appens egna sidor har engelska titlar ("Movie Discovery, Ratings & Lists | Filmkväll").
      Där står det bara Filmkväll; våra egna vyer sätter svenska titlar själva och lämnas i fred. */
@@ -6446,6 +6703,7 @@
     else if (p === "/kontakt") job = contactView(root);
     else if (p === "/meddelanden") job = inboxView(root);
     else if (p === "/streamforge") job = streamforgeView(root);
+    else if ((m = /^\/movies\/(\d+)(?:-[^/]*)?$/.exec(p))) job = detailView(root, Number(m[1]));
     else if (p === "/konto") job = accountView(root);
     else if (p === "/ditt-filmar") job = statsView(root);
         else if (p === "/kalender") job = calendarView(root);
