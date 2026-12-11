@@ -6327,7 +6327,8 @@
       open.hidden = false; reload.hidden = false; open.href = info.url;
       if (info.embeddable === false) {
         paint(info.up ? "up" : "down", info.up ? "svarar" : "");
-        fallback("StreamForge", "StreamForge vill inte visas inuti en annan sida. Öppna den i en egen flik i stället.", info.url);
+        fallback("StreamForge", "StreamForge vill inte visas inuti en annan sida. Öppna den i en egen flik i stället." +
+          (info.why ? " (StreamForge skickar: " + info.why + ")" : ""), info.url);
         return;
       }
       paint(info.up === false ? "down" : info.up ? "up" : "wait", info.up === false ? "svarar inte" : info.up ? "svarar" : "");

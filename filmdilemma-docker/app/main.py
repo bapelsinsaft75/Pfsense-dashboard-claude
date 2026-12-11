@@ -719,26 +719,37 @@ async def local_streamforge(request):
     url = config.STREAMFORGE_URL
     if not url:
         return ok({"configured": False})
-    up, embeddable = None, None
+    up, embeddable, why = None, None, None
+    # Sidan Filmkväll visas på: adressen besökaren använder (Host), plus PUBLIC_URL
+    sites = {h for h in (str(request.headers.get("host") or "").split(":")[0].lower(),
+                         re.sub(r"^https?://", "", config.PUBLIC_URL.lower()).split("/")[0].split(":")[0]) if h}
     try:
         async with httpx.AsyncClient(timeout=6, follow_redirects=True) as c:
             r = await c.get(url + "/")
         up = r.status_code < 500
-        xfo = (r.headers.get("x-frame-options") or "").lower()
-        csp = (r.headers.get("content-security-policy") or "").lower()
+        xfo = (r.headers.get("x-frame-options") or "").strip()
+        csp = " ".join(r.headers.get_list("content-security-policy")).lower()
         fa = re.search(r"frame-ancestors([^;]*)", csp)
-        site = re.sub(r"^https?://", "", config.PUBLIC_URL.lower()).split("/")[0]
+
+        def allowed(src):
+            src = src.strip("'\"").lower()
+            if src == "*":
+                return True
+            host = re.sub(r"^https?://", "", src).split("/")[0].split(":")[0]
+            if host.startswith("*."):
+                return any(h.endswith(host[1:]) for h in sites)
+            return host in sites
         if fa:
-            srcs = fa.group(1).split()
-            embeddable = "*" in srcs or any(site and site in x for x in srcs) or \
-                any(x.startswith(("https://*.", "*.")) and site.endswith(x.split("*.", 1)[1]) for x in srcs)
-        elif xfo in ("deny", "sameorigin"):
-            embeddable = False
+            embeddable = any(allowed(x) for x in fa.group(1).split())
+            if not embeddable:
+                why = "frame-ancestors" + fa.group(1)
+        elif xfo.lower() in ("deny", "sameorigin"):
+            embeddable, why = False, "X-Frame-Options: " + xfo
         else:
             embeddable = True
     except (httpx.HTTPError, ValueError):
         up = None        # servern når den kanske inte inifrån – webbläsaren får försöka ändå
-    return ok({"configured": True, "url": url, "up": up, "embeddable": embeddable})
+    return ok({"configured": True, "url": url, "up": up, "embeddable": embeddable, "why": why})
 
 
 @route("/api/local/admin/update", methods=("GET",))
