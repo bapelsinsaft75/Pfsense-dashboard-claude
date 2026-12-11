@@ -1145,6 +1145,7 @@
     '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>';
 
   // Vem är inloggad (från inloggningen; uppdateras en gång per sidvisning)
+  var canUpdate = false;   // från /api/local/config (React-appen skriver över "user" i localStorage)
   function me() { try { return JSON.parse(localStorage.getItem("user") || "null") || {}; } catch (e) { return {}; } }
   // Ett enda /api/local/config-anrop per sidvisning, delas av refreshMe, cfg nedan och tour.js
   window.fdConfig = api("/api/local/config").catch(function () { return { ok: false, data: null }; });
@@ -1152,7 +1153,7 @@
     try {
       var r = await window.fdConfig;
       if (r.ok && r.data && r.data.user) {
-        var usr = r.data.user; usr.admin_here = !!r.data.admin_here;
+        var usr = r.data.user; usr.admin_here = !!r.data.admin_here; usr.can_update = !!r.data.can_update; canUpdate = usr.can_update;
         localStorage.setItem("user", JSON.stringify(usr));
         if (r.data.mobile_theme && r.data.mobile_theme !== mobileTheme()) window.fdSetMobileTheme(r.data.mobile_theme);
         if (r.data.news_prompted === false) setTimeout(function () { newsBanner(usr); }, 6000);
@@ -1192,6 +1193,7 @@
   }
 
   var LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></svg>';
+  var UPDATE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/><path d="M12 8v5l3 2"/></svg>';
   var CONN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7H6a5 5 0 0 0 0 10h3"/><path d="M15 7h3a5 5 0 0 1 0 10h-3"/><path d="M8 12h8"/></svg>';
   var GUIDE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17.5h.01"/></svg>';
   var SF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m7 12 3-3 2 2 4-4"/></svg>';
@@ -1812,7 +1814,7 @@
 
   var adminOpen = false;
   try { adminOpen = sessionStorage.getItem("fd-admin-open") === "1"; } catch (e) {}
-  var ADMIN_SUBS = ["fd-menu-users", "fd-menu-conn", "fd-menu-themes", "fd-menu-import", "fd-menu-pmatch", "fd-menu-inbox", "fd-menu-sf"];
+  var ADMIN_SUBS = ["fd-menu-users", "fd-menu-conn", "fd-menu-themes", "fd-menu-import", "fd-menu-pmatch", "fd-menu-inbox", "fd-menu-sf", "fd-menu-update"];
   function paintAdminGroup() {
     var a = document.getElementById("fd-menu-admin");
     if (!a) return;
@@ -1892,10 +1894,16 @@
        ["fd-menu-themes", "/teman", "Teman", THEME_ICON], ["fd-menu-import", "/importera", "Importera titel", IMPORT_ICON],
        ["fd-menu-pmatch", "/plex-matchning", "Plex-matchning", LINK_ICON],
        ["fd-menu-inbox", "/meddelanden", "Meddelanden", MAIL_ICON],
-       ["fd-menu-sf", "/streamforge", "StreamForge", SF_ICON]].forEach(function (d) {
+       ["fd-menu-sf", "/streamforge", "StreamForge", SF_ICON]].concat(canUpdate ? [["fd-menu-update", "/uppdatera", "Uppdatera", UPDATE_ICON]] : []).forEach(function (d) {
         last = addMenuItem(profile, last, d[0], d[1], d[2], d[3]);
         last.classList.add("fd-menu-sub");
       });
+      paintAdminGroup();
+    } else if (canUpdate) {
+      // Utanför hemnätet: bara Uppdatera (skyddas av e-postkod)
+      var adm2 = addMenuItem(profile, last, "fd-menu-admin", "#admin", "Admins", ADMIN_ICON);
+      last = addMenuItem(profile, adm2, "fd-menu-update", "/uppdatera", "Uppdatera", UPDATE_ICON);
+      last.classList.add("fd-menu-sub");
       paintAdminGroup();
     }
     [["fd-menu-app", "/app", "Get the app"]].forEach(function (d) {

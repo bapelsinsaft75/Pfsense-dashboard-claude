@@ -752,10 +752,21 @@ async def local_streamforge(request):
     return ok({"configured": True, "url": url, "up": up, "embeddable": embeddable, "why": why})
 
 
+def _require_updater(request):
+    """Uppdatera Filmkväll får användas även utanför hemnätet (ADMIN_NETWORKS): bara Plex-ägaren,
+    och själva uppdateringen kräver dessutom en kod som mejlas till ägaren."""
+    u, e = require_user(request)
+    if e:
+        return None, e
+    if not u["is_admin"]:
+        return None, err("Bara administratören kan göra det här.", 403)
+    return u, None
+
+
 @route("/api/local/admin/update", methods=("GET",))
 def admin_update_status(request):
     """Uppdatera Filmkväll: status (bara Plex-ägaren ser knappen)."""
-    u, e = _require_admin(request)
+    u, e = _require_updater(request)
     if e:
         return e
     return ok(selfupdate.status(u))
@@ -764,7 +775,7 @@ def admin_update_status(request):
 @route("/api/local/admin/update/start", methods=("POST",))
 async def admin_update_start(request):
     """Steg 1: mejla en kod till ägarens e-post."""
-    u, e = _require_admin(request)
+    u, e = _require_updater(request)
     if e:
         return e
     if not selfupdate.allowed(u):
@@ -786,7 +797,7 @@ async def admin_update_start(request):
 @route("/api/local/admin/update/confirm", methods=("POST",))
 def admin_update_confirm(request):
     """Steg 2: rätt kod startar uppdateringen."""
-    u, e = _require_admin(request)
+    u, e = _require_updater(request)
     if e:
         return e
     if not selfupdate.allowed(u) or not selfupdate.configured():
@@ -3098,6 +3109,7 @@ def local_config(request):
         "require_login": config.REQUIRE_LOGIN,
         "user": auth.user_json(u) if u else None,
         "admin_here": bool(u and u["is_admin"] and admin_here(request)),
+        "can_update": bool(u and selfupdate.allowed(u)),
         "import_status": db.get_meta("import_status"),
         "import_progress": db.get_meta("import_progress"),
         **_config_counts(),

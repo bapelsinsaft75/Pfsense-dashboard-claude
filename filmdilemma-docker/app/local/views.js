@@ -2143,6 +2143,19 @@
     return card;
   }
 
+  /* Admins › Uppdatera: Force update via Watchtower, bekräftas med kod från e-posten. Fungerar även utanför hemnätet. */
+  function updateView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Uppdatera | Filmkväll";
+    var head = el("div", "req-head"); head.appendChild(el("h1", null, "Uppdatera")); root.appendChild(head);
+    var card = updateCard(); card.hidden = false;
+    var h = card.querySelector("h2"); if (h) h.remove();
+    root.appendChild(card);
+    api("/api/local/admin/update").then(function (d) {
+      if (!d.allowed) { root.appendChild(el("p", "msg error", "Bara Plex-serverns ägare kan uppdatera Filmkväll.")); }
+    }).catch(function (e) { root.appendChild(el("p", "msg error", e.message)); });
+  }
+
   function mfaAdminCard() {
     var card = el("div", "adm-card mfa-admin");
     var fold = collapsible(card, "Tvåstegsverifiering", "mfa");
@@ -2993,7 +3006,7 @@
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
       [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Torrents"], [/^\/slumpa\/?$/, "Slumpa"],
-      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera-betyg/, "Importera betyg"], [/^\/mina-listor/, "Mina listor"], [/^\/filmserier/, "Filmserier"], [/^\/maraton/, "Maraton"], [/^\/jamfor/, "Jämför"], [/^\/topplistor/, "Topplistor"], [/^\/filmgata/, "Dagens filmgåta"], [/^\/smaktest/, "Smaktest"], [/^\/smakposter/, "Smakposter"], [/^\/senast-visade/, "Senast visade"], [/^\/lists\//, "Lista"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/streamforge/, "StreamForge"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
+      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera-betyg/, "Importera betyg"], [/^\/mina-listor/, "Mina listor"], [/^\/filmserier/, "Filmserier"], [/^\/maraton/, "Maraton"], [/^\/jamfor/, "Jämför"], [/^\/topplistor/, "Topplistor"], [/^\/filmgata/, "Dagens filmgåta"], [/^\/smaktest/, "Smaktest"], [/^\/smakposter/, "Smakposter"], [/^\/senast-visade/, "Senast visade"], [/^\/lists\//, "Lista"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/streamforge/, "StreamForge"], [/^\/uppdatera/, "Uppdatera"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
     var showAll = false;
@@ -3724,7 +3737,6 @@
     head.appendChild(all);
     root.appendChild(head);
     root.appendChild(el("p", "lead", "Testa att Filmkväll når Plex, Seerr, Radarr, Sonarr, qBittorrent, TheTVDB och IMDb med inställningarna i containern."));
-    root.appendChild(updateCard());
 
     // Välkomstguidens texter (admin kan ändra rubrik och text i varje ruta)
     var gCard = el("details", "adm-card gt-card"); gCard.id = "guide-texter";
@@ -6727,7 +6739,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|smaktest|smakposter|senast-visade|streamforge|movies\/\d+(-[^/]*)?|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|smaktest|smakposter|senast-visade|streamforge|uppdatera|movies\/\d+(-[^/]*)?|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
   /* Fliktiteln: appens egna sidor har engelska titlar ("Movie Discovery, Ratings & Lists | Filmkväll").
      Där står det bara Filmkväll; våra egna vyer sätter svenska titlar själva och lämnas i fred. */
@@ -6816,6 +6828,7 @@
     else if (p === "/requests") job = requestsView(root);
     else if (p === "/anvandare") job = adminView(root);
     else if (p === "/anslutningar") job = connectionsView(root);
+    else if (p === "/uppdatera") job = updateView(root);
     else if (p === "/teman") job = themesView(root);
     else if (p === "/importera") job = importView(root);
     else if (p === "/plex-matchning") job = plexMatchView(root);

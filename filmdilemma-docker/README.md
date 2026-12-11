@@ -147,9 +147,9 @@ All data (filmer, användare, betyg, önskningar) ligger i `/mnt/user/appdata/fi
 
 ### Force update från sidan (bara Plex-ägaren)
 
-Under **Anslutningar → Uppdatera Filmkväll** finns knappen **Force update**. Den syns bara för Plex-serverns
+Under **Admins → Uppdatera** finns knappen **Force update**. Den syns bara för Plex-serverns
 ägare. Efter klicket mejlas en 6-siffrig kod till ägarens e-post (via samma SMTP som veckobrevet), och
-uppdateringen startar först när koden är rätt ifylld. Koden gäller i 10 minuter, högst 5 försök.
+uppdateringen startar först när koden är rätt ifylld. Koden gäller i 10 minuter, högst 5 försök. Sidan fungerar även utanför hemnätet (den räknas inte till ADMIN_NETWORKS-spärren) – skyddet är Plex-inloggningen plus koden.
 
 Filmkväll har ingen åtkomst till Docker. Uppdateringen görs av ett separat verktyg med HTTP-API, t.ex.
 Watchtower (originalet är arkiverat – använd en underhållen fork, t.ex. `nickfedor/watchtower`):
