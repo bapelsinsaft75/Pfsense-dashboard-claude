@@ -655,4 +655,4 @@ button[aria-label="Minimize The Fixer"]:not(.fixed)::before, button[aria-label="
 /* Hemikonen i toppmenyn (bara dator) */
 #fd-nav-home { display: inline-flex; align-items: center; justify-content: center; }
 #fd-nav-home svg { width: 20px; height: 20px; display: block; }
-@media (max-width: 1023px) { #fd-nav-home { display: none !important; } }
+@media (max-width: 1199px) { #fd-nav-home { display: none !important; } }   /* smalare: krockar med loggan (loggan leder ändå hem) */
