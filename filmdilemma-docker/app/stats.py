@@ -1,0 +1,485 @@
+"""Tittarstatistik: historik från Plex (alla servrar) och uppspelningar på sidan, samt sammanställningar
+för "Ditt filmår" (per användare) och adminens statistikflik.
+
+Historiken sparas i watch_history med ett konto-id (acct):
+  "p<plex-id>"  – uppspelning i Plex (från serverns historik, oavsett var man tittade)
+  "u<användar-id>" – uppspelning på sidan som sparats här (e-postkonton och andra som spelar med serverns konto)
+"""
+import datetime
+import logging
+import time
+from collections import Counter, defaultdict
+
+import httpx
+
+from . import config, db, plex
+
+log = logging.getLogger("stats")
+PAGE = 500
+EPISODE_MS = 45 * 60 * 1000          # gissad längd när Plex inte vet
+MOVIE_MS = 110 * 60 * 1000
+WEEKDAYS = ["måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag"]
+MONTHS = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
+
+
+def _tz():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(config.TZ)
+    except Exception:  # noqa: BLE001
+        return datetime.timezone.utc
+
+
+def _local(ts):
+    return datetime.datetime.fromtimestamp(int(ts), _tz())
+
+
+# ---------- Insamling ----------
+
+def record_site_play(user_id, rating_key):
+    """Någon startade en uppspelning på sidan (används för "spelat på sidan")."""
+    try:
+        conn = db.connect()
+        conn.execute("INSERT INTO site_plays(user_id, rating_key, at) VALUES(?,?,?)",
+                     (user_id, str(rating_key), int(time.time())))
+        conn.commit()
+    except Exception as e:  # noqa: BLE001
+        log.info("Kunde inte spara uppspelning: %s", e)
+
+
+def record_local_watched(conn, user_id, rk, meta_info):
+    """Ett e-postkonto (eller ett konto som spelar med serverns behörighet) har sett klart en film/ett avsnitt."""
+    show = meta_info.get("show_key") or None
+    item = conn.execute("SELECT title, tmdb_id FROM plex_items WHERE rating_key=?", (show or rk,)).fetchone()
+    title = meta_info.get("title") or (item["title"] if item else None) or "?"
+    show_title = item["title"] if (show and item) else None
+    if show and title.startswith((show_title or "\0") + " – "):
+        title = title[len(show_title) + 3:]
+    conn.execute("""INSERT OR IGNORE INTO watch_history(acct, rating_key, kind, title, show_key, show_title, lid,
+                    viewed_at, duration_ms, source) VALUES(?,?,?,?,?,?,?,?,?,'site')""",
+                 (f"u{user_id}", rk, "episode" if show else "movie", title[:200], show, show_title,
+                  item["tmdb_id"] if item else None, int(time.time()), int(meta_info.get("duration") or 0)))
+
+
+async def _owner_plex_id(c, srv):
+    key = f"owner_plex_id{('_' + srv.prefix.rstrip(':')) if srv.prefix else ''}"
+    v = db.get_meta(key)
+    if v:
+        return int(v)
+    r = await c.get(f"{plex.PLEX_TV}/user", headers=plex._headers(srv.token))
+    r.raise_for_status()
+    oid = int(r.json()["id"])
+    db.set_meta(key, oid)
+    return oid
+
+
+def _key_rk(k):
+    """"/library/metadata/123" -> "123"."""
+    k = str(k or "").rstrip("/")
+    return k.rsplit("/", 1)[-1] if k else None
+
+
+async def _durations(c, srv, raw_keys):
+    """Längd (ms) per titel-id (utan prefix), från cachen eller Plex i omgångar."""
+    conn = db.connect()
+    out, need = {}, []
+    for k in set(raw_keys):
+        row = conn.execute("SELECT duration FROM plex_durations WHERE rating_key=?", (srv.key(k),)).fetchone()
+        if row:
+            out[k] = row[0]
+        else:
+            need.append(k)
+    for i in range(0, len(need), 50):
+        chunk = need[i:i + 50]
+        try:
+            r = await c.get(f"{srv.url}/library/metadata/{','.join(chunk)}", headers=plex._headers(srv.token))
+            items = r.json().get("MediaContainer", {}).get("Metadata", []) if r.status_code == 200 else []
+        except (httpx.HTTPError, ValueError):
+            items = []
+        for it in items:
+            if it.get("duration"):
+                out[str(it["ratingKey"])] = int(it["duration"])
+    with conn:
+        conn.executemany("INSERT OR REPLACE INTO plex_durations(rating_key, duration) VALUES(?,?)",
+                         [(srv.key(k), out[k]) for k in need if k in out])
+    return out
+
+
+async def sync_history(full=False):
+    """Hämtar nya poster ur Plex-servrarnas tittarhistorik (med serverns token, alla konton)."""
+    if not plex.configured():
+        return 0
+    conn = db.connect()
+    added = 0
+    async with plex._lan_client() as c:
+        for srv in plex.servers():
+            mk = f"hist_sync{('_' + srv.prefix.rstrip(':')) if srv.prefix else ''}"
+            last = 0 if full else int(db.get_meta(mk) or 0)
+            try:
+                owner = await _owner_plex_id(c, srv)
+            except Exception as e:  # noqa: BLE001
+                log.info("Historik: %s – ägarkontot kunde inte läsas: %s", srv.name, e)
+                continue
+            rows, newest, start = [], last, 0
+            try:
+                while True:
+                    r = await c.get(f"{srv.url}/status/sessions/history/all",
+                                    params={"sort": "viewedAt:desc", "X-Plex-Container-Start": start,
+                                            "X-Plex-Container-Size": PAGE},
+                                    headers=plex._headers(srv.token))
+                    r.raise_for_status()
+                    items = r.json().get("MediaContainer", {}).get("Metadata", []) or []
+                    stop = False
+                    for it in items:
+                        va = int(it.get("viewedAt") or 0)
+                        if va <= last - 86400:        # en dags överlapp: poster kan komma in sent
+                            stop = True
+                            break
+                        if it.get("type") not in ("movie", "episode"):
+                            continue
+                        newest = max(newest, va)
+                        rows.append(it)
+                    if stop or len(items) < PAGE:
+                        break
+                    start += PAGE
+            except (httpx.HTTPError, ValueError) as e:
+                log.info("Historik: %s svarade inte: %s", srv.name, e)
+                continue
+            if not rows:
+                continue
+            raw_keys = [str(it.get("ratingKey") or _key_rk(it.get("key")) or "") for it in rows]
+            durs = await _durations(c, srv, [k for k in raw_keys if k])
+            lids = {r["rating_key"]: r["tmdb_id"] for r in conn.execute(
+                "SELECT rating_key, tmdb_id FROM plex_items WHERE tmdb_id IS NOT NULL")}
+            data = []
+            for it, raw in zip(rows, raw_keys):
+                if not raw:
+                    continue
+                acc = int(it.get("accountID") or 0)
+                pid = owner if acc == 1 else acc
+                if not pid:
+                    continue
+                ep = it.get("type") == "episode"
+                show_raw = _key_rk(it.get("grandparentKey")) or it.get("grandparentRatingKey")
+                show = srv.key(str(show_raw)) if ep and show_raw else None
+                rk = srv.key(raw)
+                data.append((f"p{pid}", rk, "episode" if ep else "movie", (it.get("title") or "?")[:200], show,
+                             (it.get("grandparentTitle") or None) if ep else None, lids.get(show if ep else rk),
+                             int(it.get("viewedAt") or 0), durs.get(raw) or (EPISODE_MS if ep else MOVIE_MS)))
+            with conn:
+                before = conn.total_changes
+                conn.executemany("""INSERT OR IGNORE INTO watch_history(acct, rating_key, kind, title, show_key,
+                    show_title, lid, viewed_at, duration_ms, source) VALUES(?,?,?,?,?,?,?,?,?,'plex')""", data)
+                added += conn.total_changes - before
+            db.set_meta(mk, newest)
+        # Titlar som kopplats till TMDB efter att de setts
+        with conn:
+            conn.execute("""UPDATE watch_history SET lid=(SELECT tmdb_id FROM plex_items p
+                            WHERE p.rating_key=COALESCE(watch_history.show_key, watch_history.rating_key)
+                            AND p.tmdb_id IS NOT NULL LIMIT 1) WHERE lid IS NULL""")
+    if added:
+        log.info("Tittarhistorik: %d nya poster", added)
+    return added
+
+
+# ---------- Sammanställning ----------
+
+def _acct_map(conn):
+    """konto-id -> användar-id"""
+    m = {}
+    for r in conn.execute("SELECT id, plex_id FROM users"):
+        m[f"u{r['id']}"] = r["id"]
+        if r["plex_id"]:
+            m[f"p{r['plex_id']}"] = r["id"]
+    return m
+
+
+def _history(conn, since=0, until=None, user_id=None):
+    amap = _acct_map(conn)
+    until = until or 2 ** 40
+    accts = None
+    if user_id is not None:
+        accts = [a for a, u in amap.items() if u == user_id]
+        if not accts:
+            return []
+    q = "SELECT * FROM watch_history WHERE viewed_at>=? AND viewed_at<?"
+    args = [since, until]
+    if accts is not None:
+        q += f" AND acct IN ({','.join('?' * len(accts))})"
+        args += accts
+    out = []
+    for r in conn.execute(q + " ORDER BY viewed_at", args):
+        d = dict(r)
+        d["user_id"] = amap.get(r["acct"])
+        if d["user_id"] is not None:
+            out.append(d)
+    return out
+
+
+def _year_bounds(year):
+    tz = _tz()
+    a = datetime.datetime(year, 1, 1, tzinfo=tz).timestamp()
+    b = datetime.datetime(year + 1, 1, 1, tzinfo=tz).timestamp()
+    return int(a), int(b)
+
+
+def _movies(conn, lids):
+    lids = [x for x in set(lids) if x]
+    out = {}
+    for i in range(0, len(lids), 500):
+        ch = lids[i:i + 500]
+        for r in conn.execute(f"SELECT id, title, year, poster_path, genres FROM movies WHERE id IN "
+                              f"({','.join('?' * len(ch))})", ch):
+            out[r["id"]] = r
+    return out
+
+
+def _poster(m, size="w342"):
+    from .serializers import poster_url
+    return poster_url(m["poster_path"], size) if m and m["poster_path"] else None
+
+
+def _hours(ms):
+    return round(ms / 3_600_000, 1)
+
+
+def user_stats(user_id, year=None):
+    """Statistik för en användare: year=None -> hela tiden."""
+    conn = db.connect()
+    all_rows = _history(conn, user_id=user_id)
+    years = sorted({_local(r["viewed_at"]).year for r in all_rows}, reverse=True)
+    if year:
+        a, b = _year_bounds(year)
+        rows = [r for r in all_rows if a <= r["viewed_at"] < b]
+    else:
+        rows = all_rows
+    movies = _movies(conn, [r["lid"] for r in rows])
+    total_ms = sum(r["duration_ms"] or 0 for r in rows)
+    mrows = [r for r in rows if r["kind"] == "movie"]
+    erows = [r for r in rows if r["kind"] == "episode"]
+
+    # Per månad (timmar), eller per år för hela tiden
+    if year:
+        buckets = [0] * 12
+        for r in rows:
+            buckets[_local(r["viewed_at"]).month - 1] += r["duration_ms"] or 0
+        series = [{"label": MONTHS[i], "hours": _hours(v)} for i, v in enumerate(buckets)]
+    else:
+        per = defaultdict(int)
+        for r in rows:
+            per[_local(r["viewed_at"]).year] += r["duration_ms"] or 0
+        series = [{"label": str(y), "hours": _hours(per[y])} for y in sorted(per)]
+
+    # Veckodag × timme
+    heat = [[0] * 24 for _ in range(7)]
+    days = Counter()
+    for r in rows:
+        t = _local(r["viewed_at"])
+        heat[t.weekday()][t.hour] += 1
+        if t.hour >= 17 or t.hour < 4:
+            days[(t - datetime.timedelta(hours=4)).weekday()] += 1
+    fav = days.most_common(1)
+    fav_hour = None
+    if rows:
+        hours = Counter(_local(r["viewed_at"]).hour for r in rows)
+        fav_hour = hours.most_common(1)[0][0]
+
+    # Genrer (filmer och serier; serier räknas en gång per avsnitt men vägs ner)
+    genres = Counter()
+    for r in rows:
+        m = movies.get(r["lid"])
+        if m:
+            for g in db.jl(m["genres"]):
+                genres[g] += 1 if r["kind"] == "movie" else 0.25
+    gtotal = sum(genres.values()) or 1
+    genre_list = [{"name": g, "share": round(100 * v / gtotal)} for g, v in genres.most_common(6)]
+
+    def card(lid, fallback, extra):
+        m = movies.get(lid)
+        return {"title": (m["title"] if m else fallback), "year": m["year"] if m else None, "poster": _poster(m),
+                "url": f"/movies/{lid}" if m else None, **extra}
+
+    top_m = Counter()
+    mtitle = {}
+    for r in mrows:
+        k = r["lid"] or r["title"]
+        top_m[k] += 1
+        mtitle[k] = r
+    top_movies = [card(r["lid"], r["title"], {"plays": n}) for k, n in top_m.most_common(8) for r in [mtitle[k]]]
+
+    shows = defaultdict(lambda: {"eps": 0, "ms": 0, "row": None})
+    for r in erows:
+        k = r["lid"] or r["show_title"] or r["show_key"]      # samma serie på två servrar räknas en gång
+        s = shows[k]
+        s["eps"] += 1
+        s["ms"] += r["duration_ms"] or 0
+        s["row"] = r
+    top_shows = [card(s["row"]["lid"], s["row"]["show_title"] or "?", {"episodes": s["eps"], "hours": _hours(s["ms"])})
+                 for s in sorted(shows.values(), key=lambda s: -s["ms"])[:8]]
+
+    # Längsta maraton: flest avsnitt av samma serie på en kväll (dygnet byts kl. 04)
+    mar = Counter()
+    mar_row = {}
+    for r in erows:
+        d = (_local(r["viewed_at"]) - datetime.timedelta(hours=4)).date()
+        k = (r["lid"] or r["show_title"] or r["show_key"], d)
+        mar[k] += 1
+        mar_row[k] = r
+    marathon = None
+    if mar:
+        (k, n), = mar.most_common(1)
+        if n >= 2:
+            m = movies.get(mar_row[k]["lid"])
+            marathon = {"show": m["title"] if m else mar_row[k]["show_title"], "episodes": n, "date": k[1].isoformat()}
+
+    # Äldsta och nyaste film
+    yrs = [(movies[r["lid"]]["year"], movies[r["lid"]]["title"]) for r in mrows
+           if r["lid"] in movies and movies[r["lid"]]["year"]]
+    oldest = min(yrs) if yrs else None
+
+    # Betyg som satts under perioden
+    q = "SELECT r.rating, m.id, m.title, m.year, m.poster_path FROM ratings r JOIN movies m ON m.id=r.movie_id WHERE r.user_id=?"
+    args = [user_id]
+    if year:
+        q += " AND CAST(strftime('%Y', r.created_at) AS INTEGER)=?"
+        args.append(year)
+    rated = conn.execute(q + " ORDER BY r.rating DESC, r.created_at DESC", args).fetchall()
+    ratings = {"count": len(rated), "avg": round(sum(r["rating"] for r in rated) / len(rated), 1) if rated else None,
+               "best": [{"title": r["title"], "year": r["year"], "rating": r["rating"], "poster": _poster(r),
+                         "url": f"/movies/{r['id']}"} for r in rated[:5]]}
+
+    # Jämfört med andra (timmar under perioden)
+    rank = None
+    if rows:
+        a, b = _year_bounds(year) if year else (0, None)
+        per_user = defaultdict(int)
+        for r in _history(conn, a, b):
+            per_user[r["user_id"]] += r["duration_ms"] or 0
+        if len(per_user) >= 3:
+            mine = per_user.get(user_id, 0)
+            below = sum(1 for u, v in per_user.items() if u != user_id and v < mine)
+            rank = {"beat_pct": round(100 * below / (len(per_user) - 1)), "of": len(per_user)}
+
+    first = rows[0] if rows else None
+    return {
+        "year": year, "years": years,
+        "totals": {"hours": _hours(total_ms), "movies": len({r["lid"] or r["title"] for r in mrows}),
+                   "movie_plays": len(mrows), "episodes": len(erows), "shows": len(shows),
+                   "days": len({_local(r["viewed_at"]).date() for r in rows})},
+        "series": series, "heat": heat,
+        "fav_day": WEEKDAYS[fav[0][0]] if fav else None, "fav_hour": fav_hour,
+        "genres": genre_list, "top_movies": top_movies, "top_shows": top_shows,
+        "marathon": marathon, "oldest": {"year": oldest[0], "title": oldest[1]} if oldest else None,
+        "first": {"title": first["show_title"] or first["title"], "at": first["viewed_at"]} if first else None,
+        "ratings": ratings, "rank": rank,
+    }
+
+
+def admin_stats(period):
+    """Adminens översikt. period: "7", "30" eller "year"."""
+    conn = db.connect()
+    now = int(time.time())
+    if period == "year":
+        since = _year_bounds(_local(now).year)[0]
+    else:
+        since = now - int(period) * 86400
+    days = max(1, (now - since + 86399) // 86400)
+    rows = _history(conn, since)
+    users = {r["id"]: r for r in conn.execute("SELECT id, username, auth, plex_id FROM users")}
+
+    # Spelat på sidan: egna poster, eller Plex-poster där samma person startade samma titel här strax innan
+    plays = defaultdict(list)
+    for p in conn.execute("SELECT user_id, rating_key, at FROM site_plays WHERE at>=?", (since - 86400,)):
+        plays[(p["user_id"], p["rating_key"])].append(p["at"])
+    on_site = 0
+    for r in rows:
+        if r["source"] == "site" or any(r["viewed_at"] - 6 * 3600 <= t <= r["viewed_at"] + 60
+                                        for t in plays.get((r["user_id"], r["rating_key"]), ())):
+            r["_site"] = True
+            on_site += 1
+
+    tz_today = _local(now).date()
+    per = {}
+    for r in rows:
+        u = per.setdefault(r["user_id"], {"ms": 0, "movies": 0, "episodes": 0, "last": 0, "site": 0,
+                                          "daily": [0] * min(days, 366)})
+        u["ms"] += r["duration_ms"] or 0
+        u["movies" if r["kind"] == "movie" else "episodes"] += 1
+        u["last"] = max(u["last"], r["viewed_at"])
+        u["site"] += 1 if r.get("_site") else 0
+        idx = len(u["daily"]) - 1 - (tz_today - _local(r["viewed_at"]).date()).days
+        if 0 <= idx < len(u["daily"]):
+            u["daily"][idx] += round((r["duration_ms"] or 0) / 60000)
+    user_rows = []
+    for uid, u in sorted(per.items(), key=lambda kv: -kv[1]["ms"]):
+        x = users.get(uid)
+        daily = u["daily"]
+        if len(daily) > 60:                     # veckosummor för långa perioder
+            daily = [sum(daily[i:i + 7]) for i in range(0, len(daily), 7)]
+        user_rows.append({"id": uid, "name": x["username"] if x else "?", "hours": _hours(u["ms"]),
+                          "movies": u["movies"], "episodes": u["episodes"], "last": u["last"],
+                          "site_pct": round(100 * u["site"] / max(1, u["movies"] + u["episodes"])),
+                          "activity": daily})
+
+    # Populärast: flest olika personer
+    pop = defaultdict(lambda: {"users": set(), "plays": 0, "row": None})
+    for r in rows:
+        k = r["lid"] or (r["show_key"] or r["rating_key"])
+        p = pop[k]
+        p["users"].add(r["user_id"])
+        p["plays"] += 1
+        p["row"] = r
+    movies = _movies(conn, [r["lid"] for r in rows])
+    popular = []
+    for k, p in sorted(pop.items(), key=lambda kv: (-len(kv[1]["users"]), -kv[1]["plays"]))[:10]:
+        r = p["row"]
+        m = movies.get(r["lid"])
+        popular.append({"title": m["title"] if m else (r["show_title"] or r["title"]), "poster": _poster(m, "w185"),
+                        "url": f"/movies/{r['lid']}" if m else None, "people": len(p["users"]), "plays": p["plays"],
+                        "kind": r["kind"]})
+
+    # Nya titlar under perioden
+    new_titles = conn.execute("SELECT COUNT(DISTINCT COALESCE(tmdb_id, rating_key)) FROM plex_items WHERE added_at>=?",
+                              (since,)).fetchone()[0]
+
+    # Ingen har sett: tillagda för mer än 90 dagar sedan, aldrig spelade (av någon, någonsin)
+    seen = {r[0] for r in conn.execute("SELECT DISTINCT lid FROM watch_history WHERE lid IS NOT NULL")}
+    seen_keys = {r[0] for r in conn.execute("SELECT DISTINCT COALESCE(show_key, rating_key) FROM watch_history")}
+    cutoff = now - 90 * 86400
+    have_history = bool(seen_keys)
+    unwatched = []
+    if have_history:
+        cand = conn.execute("""SELECT p.rating_key, p.title, p.year, p.type, p.tmdb_id, p.added_at, m.poster_path
+                               FROM plex_items p LEFT JOIN movies m ON m.id=p.tmdb_id
+                               WHERE p.added_at < ? ORDER BY p.added_at""", (cutoff,)).fetchall()
+        done = set()
+        for c in cand:
+            k = c["tmdb_id"] or c["rating_key"]
+            if k in done or (c["tmdb_id"] and c["tmdb_id"] in seen) or c["rating_key"] in seen_keys:
+                continue
+            done.add(k)
+            unwatched.append({"title": c["title"], "year": c["year"], "kind": c["type"], "added": c["added_at"],
+                              "poster": _poster(c, "w185"), "url": f"/movies/{c['tmdb_id']}" if c["tmdb_id"] else None})
+    total_titles = conn.execute("SELECT COUNT(DISTINCT COALESCE(tmdb_id, rating_key)) FROM plex_items").fetchone()[0]
+
+    return {
+        "period": period, "since": since,
+        "kpi": {"active": len(per), "users": len(users), "hours": _hours(sum(r["duration_ms"] or 0 for r in rows)),
+                "plays": len(rows), "site_pct": round(100 * on_site / len(rows)) if rows else None,
+                "new_titles": new_titles},
+        "users": user_rows, "popular": popular,
+        "unwatched": {"count": len(unwatched), "of": total_titles, "items": unwatched[:60],
+                      "ready": have_history},
+        "history_since": conn.execute("SELECT MIN(viewed_at) FROM watch_history").fetchone()[0],
+    }
+
+
+def wrapped_year(now=None):
+    """Årets sammanfattning visas i december (för året) och januari (för förra året)."""
+    t = _local(now or time.time())
+    if t.month == 12:
+        return t.year
+    if t.month == 1:
+        return t.year - 1
+    return None
+

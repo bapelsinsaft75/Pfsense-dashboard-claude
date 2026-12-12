@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0b0d">
+<meta name="robots" content="noindex, nofollow">
+<title>Inbjudan – Filmkväll</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=4">
+<link rel="stylesheet" href="/local/login.css">
+</head>
+<body>
+<div class="bds" id="bds" aria-hidden="true"></div><div class="grad" aria-hidden="true"></div><div class="grain" aria-hidden="true"></div>
+<header><a href="/plex-login" class="brand"><img src="/favicon.svg?v=4" alt="" width="34" height="34"><span>Filmkväll</span></a></header>
+<main>
+  <span class="eyebrow">Du är inbjuden</span>
+  <h1>Välkommen till Filmkväll.</h1>
+  <p class="lead">Hitta kvällens film, se vad som finns i Plex och titta direkt i webbläsaren. Skapa ditt konto så är du igång.</p>
+  <form id="inv" class="panel" hidden novalidate>
+    <h2>Skapa ditt konto</h2>
+    <p id="inv-exp"></p>
+    <label class="field"><span>Namn</span><input id="inv-name" type="text" autocomplete="name" maxlength="60" required></label>
+    <label class="field"><span>E-post</span><input id="inv-email" type="email" autocomplete="username" maxlength="200" required></label>
+    <label class="field"><span>Lösenord</span><input id="inv-pw" type="password" autocomplete="new-password" required></label>
+    <label class="field"><span>Upprepa lösenordet</span><input id="inv-pw2" type="password" autocomplete="new-password" required></label>
+    <button id="inv-go" class="btn wide" type="submit">Skapa konto och logga in</button>
+    <p id="inv-msg" class="msg" role="status" aria-live="polite"></p>
+  </form>
+  <p id="msg" class="msg" role="status" aria-live="polite">Kontrollerar inbjudan …</p>
+</main>
+<script src="/local/invite.js"></script>
+</body>
+</html>

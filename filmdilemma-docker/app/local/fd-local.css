@@ -1,0 +1,676 @@
+.fd-plex-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline-2, #3e3e48);
+  border-radius: 12px;
+  background: var(--surface, #18181c);
+  font-size: 14px;
+  color: var(--text, #f2efe8);
+}
+.fd-plex-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline-2, #3e3e48);
+  background: transparent;
+  color: var(--text, #f2efe8);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.fd-plex-btn:hover { background: var(--surface-2, #212127); }
+.fd-plex-btn:disabled { opacity: .6; cursor: default; }
+.fd-plex-primary {
+  background: var(--accent, #ffc800);
+  border-color: var(--accent, #ffc800);
+  color: var(--accent-ink, #141000);
+}
+.fd-plex-primary:hover { background: var(--accent-hover, #ffd22e); }
+.fd-plex-icon { font-size: 13px; line-height: 1; }
+.fd-plex-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-2, #3e3e48);
+  color: var(--text-2, #b3b0aa);
+  font-size: 13px;
+}
+.fd-plex-seen { color: var(--success, #4cc38a); border-color: currentColor; }
+.fd-plex-wish { color: var(--accent, #ffc800); border-color: currentColor; }
+.fd-plex-note { color: var(--text-2, #b3b0aa); }
+.fd-plex-err { color: var(--error, #f0614f); }
+.fd-plex-link { color: var(--accent, #ffc800); text-decoration: underline; text-underline-offset: 2px; }
+
+/* Inloggningsrutan: dölj e-post/lösenord/Google, visa Plex-knappen */
+.fd-plex-auth-dlg [role="tablist"],
+.fd-plex-auth-dlg [role="tabpanel"] { display: none !important; }
+.fd-plex-auth { display: flex; flex-direction: column; gap: 14px; margin: 12px 0 8px; }
+.fd-plex-auth .fd-plex-note { margin: 0; font-size: 14px; line-height: 1.5; }
+.fd-plex-wide { justify-content: center; width: 100%; min-height: 42px; }
+
+/* Menyval "Plex" med rullgardin för biblioteken */
+.fd-plex-nav { position: relative; display: inline-flex; align-items: center; }
+.fd-plex-caret { margin-left: 4px; font-size: 10px; opacity: .7; }
+.fd-plex-menu {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  min-width: 220px;
+  margin-top: 6px;
+  padding: 6px;
+  border: 1px solid var(--hairline-2, #3e3e48);
+  border-radius: 12px;
+  background: var(--surface, #18181c);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+}
+.fd-plex-menu::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }
+.fd-plex-nav.open .fd-plex-menu { display: block; }
+.fd-plex-menu a {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--text, #f2efe8);
+  font-size: 14px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.fd-plex-menu a:hover, .fd-plex-menu a:focus-visible { background: var(--surface-2, #212127); color: var(--accent, #ffc800); outline: none; }
+.fd-plex-count { color: var(--text-3, #8d8a85); font-size: 13px; }
+.fd-plex-menu .fd-plex-all { margin-top: 4px; border-top: 1px solid var(--hairline, #2e2e36); border-radius: 0 0 8px 8px; color: var(--text-2, #b3b0aa); }
+.fd-plex-empty { display: block; padding: 8px 10px; color: var(--text-3, #8d8a85); font-size: 14px; }
+#fd-nav-plex { white-space: nowrap; }
+
+/* Dilemma solver: Plex eller Plex + TMDB */
+.fd-scope { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 10px auto 14px; }
+.fd-scope-label { color: var(--text-3, #8d8a85); font-size: 13px; margin-right: 4px; }
+.fd-scope-opt {
+  min-height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--hairline-2, #3e3e48);
+  background: transparent; color: var(--text-2, #b3b0aa); font: inherit; font-size: 14px; cursor: pointer;
+}
+.fd-scope-opt:hover { color: var(--text, #f2efe8); background: var(--surface-2, #212127); }
+.fd-scope-opt[aria-checked="true"] { background: var(--accent, #ffc800); border-color: var(--accent, #ffc800); color: var(--accent-ink, #141000); font-weight: 600; }
+.fd-scope-opt:disabled { opacity: .45; cursor: not-allowed; }
+.fd-scope-opt:focus-visible { outline: 2px solid var(--focus, #ffd22e); outline-offset: 2px; }
+
+/* Cookie-rutan (originalets analys finns inte här) */
+[role="dialog"][aria-label="Cookie notice"] { display: none !important; }
+
+/* Plex-knappen i Dilemma solver-kortet */
+.fd-plex-compact { width: 100%; max-width: 24rem; margin: 0 0 6px; padding: 8px 10px; }
+.fd-plex-compact .fd-plex-btn { flex: 1; justify-content: center; min-height: 44px; font-size: 15px; }
+
+/* Var finns titeln: Plex eller bara TMDB */
+.fd-plex-src-plex { color: var(--accent, #ffc800); border-color: currentColor; }
+.fd-plex-src-tmdb { color: #01b4e4; border-color: currentColor; }
+.fd-plex-compact { flex-wrap: wrap; }
+.fd-plex-compact .fd-plex-btn { flex: 1 1 100%; }
+
+/* TV-menyvalen */
+.fd-nav-active { color: var(--accent, #ffc800) !important; }
+.fd-nav-inactive { color: inherit !important; }
+.fd-nav-inactive::after, .fd-nav-inactive *::after { display: none !important; }
+
+/* Vad ska jag se?: två rader med val */
+.fd-choices { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 8px auto 12px; }
+.fd-choices .fd-scope { margin: 2px auto; }
+.fd-choices .fd-scope-label { min-width: 70px; text-align: right; }
+
+/* Spelaren */
+.fd-player { position: fixed; inset: 0; z-index: 10000; background: rgba(5, 5, 7, .92); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.fd-player-box { width: min(1280px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.fd-player-bar { display: flex; align-items: center; gap: 14px; color: var(--text, #f2efe8); }
+.fd-player-title { flex: 1; min-width: 0; font-weight: 700; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-player-info { color: var(--text-2, #b3b0aa); font-size: 14px; white-space: nowrap; }
+.fd-player-btn { min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--hairline-2, #3e3e48); background: transparent; color: var(--text, #f2efe8); font: inherit; font-size: 14px; cursor: pointer; }
+.fd-player-btn:hover { background: var(--surface-2, #212127); }
+.fd-player-close { width: 40px; height: 40px; border-radius: 999px; border: 1px solid var(--hairline-2, #3e3e48); background: rgba(14,14,16,.7); color: var(--text, #f2efe8); font-size: 16px; cursor: pointer; flex: none; }
+.fd-player-close:hover { background: var(--surface-2, #212127); }
+.fd-player-stage { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; }
+.fd-player-video { width: 100%; height: 100%; display: block; background: #000; }
+.fd-player-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 10px 16px; border-radius: 10px; background: rgba(14,14,16,.8); color: var(--text, #f2efe8); font-size: 15px; pointer-events: none; text-align: center; }
+.fd-player-msg[hidden] { display: none; }
+.fd-player-choice { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: 10px; min-width: min(300px, calc(100% - 32px)); padding: 20px; border-radius: 14px; background: rgba(14,14,16,.92); border: 1px solid var(--hairline-2, #3e3e48); text-align: center; z-index: 2; }
+.fd-player-choice-q { margin: 0 0 4px; color: var(--text-2, #b3b0aa); font-size: 15px; }
+.fd-player-choice .fd-player-btn { min-height: 44px; font-size: 16px; }
+.fd-player-choice-main { background: var(--accent, #ffc800); border-color: var(--accent, #ffc800); color: var(--accent-ink, #141000); font-weight: 600; }
+.fd-player-choice-main:hover { background: var(--accent, #ffc800); filter: brightness(1.08); }
+.fd-player-btn:focus-visible { outline: 2px solid var(--focus, #ffd22e); outline-offset: 2px; }
+@media (max-width: 600px) { .fd-player { padding: 0; background: #000; } .fd-player-stage { border-radius: 0; } .fd-player-bar { padding: 8px 10px; } .fd-player-info { display: none; } }
+/* Watch-knappen */
+.fd-plex-watch { background: var(--accent, #ffc800); border-color: var(--accent, #ffc800); color: var(--accent-ink, #141000); }
+.fd-player-subs { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2, #b3b0aa); font-size: 14px; }
+.fd-player-subs[hidden] { display: none; }
+.fd-player-select { min-height: 34px; max-width: 220px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--surface, #18181c); color: var(--text, #f2efe8); font: inherit; font-size: 14px; cursor: pointer; }
+.fd-player-select:focus-visible { outline: 2px solid var(--focus, #ffd22e); outline-offset: 2px; }
+@media (max-width: 600px) { .fd-player-bar { flex-wrap: wrap; } .fd-player-title { flex-basis: calc(100% - 54px); } .fd-player-subs-label { display: none; } .fd-player-select { max-width: 42vw; } }
+.fd-player-sync { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2, #b3b0aa); font-size: 14px; }
+.fd-player-sync[hidden], .fd-player-btn[hidden] { display: none; }
+.fd-player-small { min-width: 34px; padding: 0 10px; }
+.fd-player-syncval { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; color: var(--text, #f2efe8); }
+.fd-player-video::cue { font-size: 1.15em; background: rgba(0, 0, 0, .6); }
+
+/* Namnet Filmkväll i sidhuvudet: Fraunces, som på inloggningssidan */
+.fd-wm-new { font-family: 'Fraunces Display', 'Fraunces', Georgia, serif !important; font-weight: 600 !important; font-variant: normal !important;
+  text-transform: none !important; letter-spacing: -.01em !important; color: var(--text, #f2efe8) !important; white-space: nowrap;
+  text-shadow: none !important; font-size: 1.12em !important; text-box: normal !important; }
+.fd-wm-new::after, .fd-wm-new::before { display: none !important; }
+
+/* Användare (admin) */
+.fd-local-root .adm-card { margin: 18px 0 8px; padding: 22px; border: 1px solid var(--hairline-2, #3e3e48); border-radius: 16px; background: var(--surface, #18181c); }
+.fd-local-root .adm-card h2, .fd-local-root .adm-h2 { margin: 0 0 14px; font-family: 'Fraunces Display', Georgia, serif; font-weight: 600; font-size: 22px; }
+.fd-local-root .adm-h2 { margin-top: 28px; }
+.fd-local-root .adm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.fd-local-root .adm-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text-2, #b3b0aa); }
+.fd-local-root .adm-field input { height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--bg, #0e0e10); color: var(--text, #f2efe8); font: inherit; font-size: 15px; font-weight: 400; }
+.fd-local-root .adm-field input:focus { outline: none; border-color: var(--accent, #ffc800); box-shadow: 0 0 0 3px rgba(255,200,0,.18); }
+.fd-local-root .adm-gen { align-self: flex-start; margin-top: 4px; }
+.fd-local-root .adm-secs { margin: 16px 0 0; padding: 12px 14px; border: 1px solid var(--hairline, #2e2e36); border-radius: 12px; }
+.fd-local-root .adm-secs legend { padding: 0 6px; font-size: 13px; font-weight: 600; color: var(--text-2, #b3b0aa); }
+.fd-local-root .adm-seclist { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; }
+.fd-local-root .adm-check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.fd-local-root .adm-check input { width: 17px; height: 17px; accent-color: var(--accent, #ffc800); }
+.fd-local-root .adm-submit { margin-top: 18px; width: auto !important; padding: 0 22px; }
+.fd-local-root .adm-created { margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: rgba(76,195,138,.1); border: 1px solid rgba(76,195,138,.4); font-size: 14px; }
+.fd-local-root .adm-cred { margin-top: 8px; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.7; user-select: all; }
+.fd-local-root .adm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.fd-local-root .adm-user { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--hairline, #2e2e36); border-radius: 14px; background: var(--surface, #18181c); }
+.fd-local-root .adm-user.is-off { opacity: .6; }
+.fd-local-root .adm-who { flex: 1 1 260px; min-width: 0; }
+.fd-local-root .adm-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fd-local-root .adm-tag { padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; font-size: 12px; font-weight: 600; }
+.fd-local-root .adm-tag.is-plex { color: var(--accent, #ffc800); }
+.fd-local-root .adm-tag.is-mail { color: #5aa0f0; }
+.fd-local-root .adm-tag.is-admin { color: var(--success, #4cc38a); }
+.fd-local-root .adm-tag.is-off { color: var(--error, #f0614f); }
+.fd-local-root .adm-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.fd-local-root .adm-del { color: var(--error, #f0614f); }
+.fd-local-root .adm-user .adm-secs { flex-basis: 100%; }
+.fd-local-root .adm-user .adm-secs .btn { margin-top: 10px; }
+.fd-local-root .adm-admin { margin-top: 14px; }
+
+/* Requests: tidslinje med förklaring per steg */
+.fd-local-root .rq-steps.rq-timeline { flex-direction: column; flex-wrap: nowrap; gap: 0; margin-top: 8px; }
+.fd-local-root .rq-timeline .rq-step { align-items: flex-start; gap: 10px; padding: 0 0 12px !important; font-size: 14px; }
+.fd-local-root .rq-timeline .rq-step:last-child { padding-bottom: 2px; }
+.fd-local-root .rq-timeline .rq-step::after { display: block !important; content: ""; position: absolute; left: 9.5px !important;
+  right: auto !important; top: 23px !important; bottom: 1px !important; width: 1px !important; height: auto !important;
+  background: var(--hairline-2, #3e3e48); }
+.fd-local-root .rq-timeline .rq-step:last-child::after { display: none !important; }
+.fd-local-root .rq-timeline .rq-step.done::after { background: var(--success, #4cc38a); opacity: .5; }
+.fd-local-root .rq-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 1px; }
+.fd-local-root .rq-detail { font-size: 13px; font-weight: 400; color: var(--text-3, #8d8a85); }
+.fd-local-root .rq-step.current .rq-detail { color: var(--text-2, #b3b0aa); }
+.fd-local-root .rq-timeline .rq-bar { width: min(320px, 60vw); margin-top: 6px; }
+.fd-local-root .rq-step.todo .rq-label { color: var(--text-3, #8d8a85); }
+
+/* Anslutningar (admin) */
+.fd-local-root .cx-list { display: grid; gap: 12px; margin-top: 16px; }
+.fd-local-root .cx-card { padding: 18px 20px; border: 1px solid var(--hairline-2, #3e3e48); border-radius: 16px; background: var(--surface, #18181c); }
+.fd-local-root .cx-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.fd-local-root .cx-name { flex: 1 1 220px; min-width: 0; }
+.fd-local-root .cx-name h2 { margin: 0; font-family: 'Fraunces Display', Georgia, serif; font-weight: 600; font-size: 20px; }
+.fd-local-root .cx-url { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.fd-local-root .cx-badge { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--hairline-2, #3e3e48); font-size: 13px; font-weight: 600; color: var(--text-3, #8d8a85); white-space: nowrap; }
+.fd-local-root .cx-badge.is-run { color: var(--accent, #ffc800); border-color: currentColor; }
+.fd-local-root .cx-badge.is-ok { color: var(--success, #4cc38a); border-color: currentColor; }
+.fd-local-root .cx-badge.is-bad { color: var(--error, #f0614f); border-color: currentColor; }
+.fd-local-root .cx-btn { width: auto !important; flex: none; padding: 0 16px; }
+.fd-local-root .cx-out:empty { display: none; }
+.fd-local-root .cx-out { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hairline, #2e2e36); }
+.fd-local-root .cx-msg { margin: 0; font-weight: 600; }
+.fd-local-root .cx-msg.is-ok { color: var(--success, #4cc38a); }
+.fd-local-root .cx-msg.is-bad { color: var(--error, #f0614f); }
+.fd-local-root .cx-details { margin: 8px 0 0; padding-left: 18px; color: var(--text-2, #b3b0aa); font-size: 14px; }
+.fd-local-root .cx-hint { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(255,200,0,.08); border: 1px solid rgba(255,200,0,.3); font-size: 14px; }
+.fd-local-root .cx-when { margin: 8px 0 0; }
+
+/* Inloggningslogg */
+.fd-local-root .sec-scroll { overflow-x: auto; border: 1px solid var(--hairline, #2e2e36); border-radius: 12px; }
+.fd-local-root .sec-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fd-local-root .sec-table th { text-align: left; padding: 9px 12px; color: var(--text-3, #8d8a85); font-weight: 600; border-bottom: 1px solid var(--hairline, #2e2e36); white-space: nowrap; }
+.fd-local-root .sec-table td { padding: 8px 12px; border-bottom: 1px solid var(--hairline, #2e2e36); color: var(--text-2, #b3b0aa); white-space: nowrap; }
+.fd-local-root .sec-table tr:last-child td { border-bottom: 0; }
+.fd-local-root .sec-table tr.is-bad td:nth-child(n) { color: var(--error, #f0614f); }
+.fd-local-root .req-head .adm-check { margin-left: auto; }
+/* Knappen Skapa konto / Byt lösenord: egen rad, högerställd i rutan */
+.fd-local-root .adm-card .adm-admin { display: flex; }
+.fd-local-root .adm-card .adm-submit { display: flex; margin: 18px 0 0 auto; }
+.fd-local-root .adm-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 18px; }
+.fd-local-root .adm-foot .adm-admin { margin: 0; flex: 1 1 280px; }
+.fd-local-root .adm-card .adm-foot .adm-submit { margin: 0 0 0 auto; }
+.fd-local-root .adm-num input { width: 70px; height: 34px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--bg, #0e0e10); color: var(--text, #f2efe8); font: inherit; accent-color: auto; }
+.fd-local-root .adm-num input:disabled { opacity: .5; }
+.fd-local-root .adm-warn { margin-left: 6px; font-size: 12px; color: var(--accent, #ffc800); }
+.fd-local-root .adm-reqtxt { margin-top: 2px; }
+.fd-local-root .adm-user .adm-req { flex-basis: 100%; }
+.fd-local-root .adm-user .adm-req .btn { margin-top: 10px; }
+.fd-local-root .adm-user .adm-secs .btn { width: auto !important; display: flex; margin: 10px 0 0 auto; }
+.fd-local-root .cx-arr { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hairline, #2e2e36); }
+.fd-local-root .cx-arr h3 { margin: 0 0 10px; font-size: 15px; font-weight: 700; }
+.fd-local-root .cx-select { height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--bg, #0e0e10); color: var(--text, #f2efe8); font: inherit; font-size: 15px; font-weight: 400; }
+.fd-local-root .cx-arr .adm-foot .btn { width: auto !important; margin: 0 0 0 auto; }
+.fd-local-root .adm-edit { flex-basis: 100%; margin-top: 6px; padding: 16px; border: 1px solid var(--hairline-2, #3e3e48); border-radius: 12px; background: var(--bg, #0e0e10); }
+.fd-local-root .adm-edit .adm-admin { display: flex; margin-top: 14px; }
+.fd-local-root .adm-edit .adm-foot .btn { width: auto !important; margin: 0; }
+.fd-local-root .adm-edit .adm-foot .msg { margin: 0; }
+.fd-local-root .adm-import .adm-foot { margin-top: 10px; }
+.fd-local-root .adm-import .adm-foot .btn { width: auto !important; padding: 0 22px; margin: 0 0 0 auto; }
+.fd-local-root .adm-import .adm-foot .msg { margin: 0; }
+.fd-local-root .adm-edit [hidden] { display: none !important; }
+.fd-local-root .adm-acts .btn { width: auto !important; }
+.fd-local-root .adm-note { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(255,200,0,.08); border: 1px solid rgba(255,200,0,.3); color: var(--text-2, #b3b0aa); }
+
+/* Anslutningar: grupper med två kort per rad */
+.fd-local-root .cx-group { margin-top: 22px; }
+.fd-local-root .cx-gtitle { margin: 0; font-family: 'Fraunces Display', Georgia, serif; font-weight: 600; font-size: 20px; }
+.fd-local-root .cx-gsub { margin: 2px 0 10px; }
+.fd-local-root .cx-group .cx-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 0; align-items: start; }
+.fd-local-root .cx-group .cx-card { display: flex; flex-direction: column; padding: 16px 18px; min-height: 132px; }
+.fd-local-root .cx-group .cx-top { flex-wrap: nowrap; justify-content: space-between; }
+.fd-local-root .cx-name h3 { margin: 0; font-family: 'Fraunces Display', Georgia, serif; font-weight: 600; font-size: 18px; }
+.fd-local-root .cx-group .cx-url { margin-top: 4px; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.fd-local-root .cx-foot { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 12px; }
+.fd-local-root .cx-group .cx-out { margin-top: 10px; padding-top: 10px; }
+.fd-local-root .cx-arr { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hairline, #2e2e36); }
+.fd-local-root .cx-arr > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--accent, #ffc800); }
+.fd-local-root .cx-arr[open] > summary { margin-bottom: 10px; }
+.fd-local-root .cx-arr .adm-grid { grid-template-columns: 1fr; }
+@media (max-width: 760px) { .fd-local-root .cx-group .cx-list { grid-template-columns: 1fr; } }
+.fd-local-root .cx-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.fd-local-root .cx-rename { padding: 0; border: 0; background: none; color: var(--accent, #ffc800); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.fd-local-root .cx-renform { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; }
+.fd-local-root .cx-renform input { flex: 1 1 160px; min-width: 0; height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--hairline-2, #3e3e48); background: var(--bg, #0e0e10); color: var(--text, #f2efe8); font: inherit; }
+.fd-local-root .cx-renform input:focus { outline: none; border-color: var(--accent, #ffc800); }
+.fd-local-root .cx-renform .btn { width: auto !important; }
+.fd-local-root .cx-renform { margin-top: 10px; }
+.fd-local-root .cx-renhint { flex-basis: 100%; }
+/* Mobilmenyn: Plex och senaste */
+#fd-mobile-plex { margin-bottom: 8px; }
+.fd-mobile-head { padding: 4px 2px 8px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--text-3, #8d8a85); }
+
+/* Klickbara märken till TMDB, IMDb och TheTVDB */
+a.fd-ext-link { text-decoration: none; cursor: pointer; transition: background .15s, border-color .15s; }
+a.fd-ext-tmdb { color: #01b4e4; border-color: rgba(1,180,228,.55); }
+a.fd-ext-imdb { color: #f5c518; border-color: rgba(245,197,24,.55); }
+a.fd-ext-tvdb { color: #6cd491; border-color: rgba(108,212,145,.55); }
+a.fd-ext-link:hover { background: rgba(255,255,255,.08); }
+
+/* Aktiva och inloggade (admin) */
+.fd-local-root .on-sum { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--text-2, #b3b0aa); margin-top: 28px; }
+.fd-local-root .on-sum span { display: inline-flex; align-items: center; gap: 6px; }
+.fd-local-root .on-sep { color: var(--text-3, #8d8a85); }
+.fd-local-root .on-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #55555f; }
+.fd-local-root .on-dot.on-live { background: #3ecf6e; box-shadow: 0 0 0 3px rgba(62,207,110,.18); }
+.fd-local-root .sec-table tr.is-live td { color: var(--text-1, #f3f1ec); }
+.fd-local-root .on-playing { display: grid; gap: 10px; margin: 6px 0 14px; }
+.fd-local-root .on-play { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 12px;
+  background: rgba(255,200,0,.06); border: 1px solid rgba(255,200,0,.25); }
+.fd-local-root .on-play-ico { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 50%;
+  background: #ffc800; color: #111; font-size: 12px; }
+.fd-local-root .on-play-txt { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.fd-local-root .on-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; margin-top: 4px; }
+.fd-local-root .on-bar i { display: block; height: 100%; background: #ffc800; }
+.fd-local-root .btn-sm { padding: 4px 10px !important; font-size: 12px !important; min-height: 0 !important; width: auto !important; }
+@media (max-width: 700px) { .fd-local-root .on-sum { margin-top: 8px; } }
+.fd-local-root .on-name { display: block; color: var(--text-1, #f3f1ec); }
+.fd-local-root .on-tag { display: block; font-size: 11px; color: var(--text-3, #8d8a85); margin-top: 1px; }
+.fd-local-root .on-more { margin-top: 10px; }
+
+/* Plex-menyn: Bibliotek och Senaste i två kolumner */
+.fd-mega-menu { min-width: 0; padding: 8px; }
+.fd-mega { display: grid; grid-template-columns: minmax(210px, auto) minmax(190px, auto); gap: 6px; }
+.fd-mega-col { display: flex; flex-direction: column; min-width: 0; }
+.fd-mega-col + .fd-mega-col { border-left: 1px solid var(--hairline, #2e2e36); padding-left: 6px; }
+.fd-mega-h { display: flex; align-items: center; gap: 8px; padding: 8px 10px 4px; font-size: 11px; font-weight: 600;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--text-3, #8d8a85); }
+.fd-new-badge { letter-spacing: 0; text-transform: none; font-size: 11px; font-weight: 700; color: #111;
+  background: var(--accent, #ffc800); border-radius: 6px; padding: 1px 6px; }
+.fd-plex-menu .fd-mega-all { margin-top: auto; border-top: 0; color: var(--accent, #ffc800); font-weight: 600; }
+.fd-mega-sep { height: 1px; background: var(--hairline, #2e2e36); margin: 6px 4px; }
+
+/* Requests-menyn */
+.fd-req-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px;
+  border-radius: 9px; background: var(--accent, #ffc800); color: #111; font-size: 11px; font-weight: 700; line-height: 1; }
+.fd-req-badge[hidden] { display: none; }
+.fd-req-menu { min-width: 300px; max-width: 360px; }
+.fd-plex-menu a.fd-req-row { align-items: center; white-space: normal; }
+.fd-req-txt { display: flex; flex-direction: column; min-width: 0; }
+.fd-req-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-req-sub { font-size: 12px; color: var(--text-3, #8d8a85); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-req-pill { flex: none; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 9px; }
+.fd-req-dl { color: #7cc7ff; background: rgba(124,199,255,.12); }
+.fd-req-wait { color: #ffc800; background: rgba(255,200,0,.12); }
+.fd-req-busy { color: #c9b6ff; background: rgba(201,182,255,.12); }
+.fd-req-fail { color: #ff7a7a; background: rgba(255,90,90,.14); }
+.fd-plex-menu a.fd-req-more { font-size: 13px; color: var(--text-2, #b3b0aa); }
+#fd-nav-requests, #fd-nav-random { white-space: nowrap; display: inline-flex; align-items: center; }
+html.fd-rnd-busy, html.fd-rnd-busy * { cursor: progress !important; }
+.fd-local-root .rq-filter { margin-top: 6px; }
+
+.fd-local-root .adm-tour { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2, #b3b0aa); cursor: pointer; white-space: nowrap; }
+.fd-local-root .adm-tour input { width: 16px; height: 16px; accent-color: var(--accent, #ffc800); margin: 0; }
+
+/* ---------- Mobil: snabbval (tema A/B), profilmenyns stängknapp ---------- */
+.fd-mchips{display:none}
+.fd-mquick,.fd-menu-close{display:none}
+@media (max-width:767px){
+  html[data-fd-mtheme="A"] .fd-mchips{display:flex;gap:6px;padding:6px 14px 10px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .fd-mchips::-webkit-scrollbar{display:none}
+  .fd-mchips a,.fd-mchips button{flex:none;white-space:nowrap;padding:7px 13px;border-radius:999px;border:1px solid #3a3a45;background:#1d1d23;color:#ececf1;font:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}
+  .fd-mchips a.on{background:#f5c400;border-color:#f5c400;color:#111}
+  .fd-menu-close{display:flex;align-items:center;justify-content:center;position:absolute;top:8px;right:8px;z-index:2;width:34px;height:34px;border-radius:50%;border:1px solid #3a3a45;background:#22222a;color:#ececf1;font-size:15px;cursor:pointer}
+
+  .fd-mquick{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.08)}
+  .fd-mquick a{background:#2a2a31;border-radius:9px;padding:10px;font-size:14px;font-weight:700;color:#f5c400;text-decoration:none;text-align:center}
+  .fd-mquick-rnd{grid-column:1/-1;display:flex;align-items:center;gap:6px;background:#2a2a31;border-radius:9px;padding:6px 8px}
+  .fd-mquick-rnd span{font-weight:700;color:#f5c400;font-size:14px;margin-right:auto}
+  .fd-mquick-rnd button{border:1px solid #444;background:#1d1d23;color:#ececf1;border-radius:7px;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
+}
+@media (min-width:768px){.fd-mob-only{display:none!important}}
+.fd-mrnd{position:fixed;z-index:2147480000;display:flex;flex-direction:column;min-width:190px;background:#1d1d23;border:1px solid #33333d;border-radius:12px;padding:6px;box-shadow:0 14px 34px rgba(0,0,0,.6)}
+.fd-mrnd button{text-align:left;background:none;border:0;color:#ececf1;font:inherit;font-size:14px;padding:10px 12px;border-radius:8px;cursor:pointer}
+.fd-mrnd button:hover{background:#2a2a31}
+
+/* Kontakt: antal nya i profilmenyn och prick på profilbilden */
+.fd-msg-badge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#f5c400;color:#111;font-size:11.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
+header button.fd-has-msg{position:relative}
+header button.fd-has-msg::after{content:"";position:absolute;top:6px;left:34px;width:10px;height:10px;border-radius:50%;background:#ff5a5a;border:2px solid #0c0c0f}
+
+/* Varningar till admin (banners) */
+.fd-alerts{position:fixed;right:16px;z-index:70;width:min(460px,calc(100vw - 32px));display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.fd-alert,.fd-alerts-foot{pointer-events:auto}
+.fd-alert{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border-radius:12px;background:#1d1d23;border:1px solid #3a3a45;border-left:4px solid #4ea2ff;box-shadow:0 12px 30px rgba(0,0,0,.55);color:#ececf1;font-size:13.5px;line-height:1.4;animation:fd-alert-in .25s ease}
+.fd-alert-locked{border-left-color:#f5c400}
+.fd-alert-blocked_attempt{border-left-color:#ff5a5a}
+.fd-alert-ic{font-size:18px;line-height:1.2}
+.fd-alert-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fd-alert-tx strong{font-size:12px;letter-spacing:.02em;color:#c9c9d1}
+.fd-alert-tx b{color:#fff}
+.fd-alert-tx span{overflow-wrap:anywhere}
+.fd-alert-acts{display:flex;flex-direction:column;gap:5px;flex:none}
+.fd-alert-b{font:inherit;font-size:12.5px;font-weight:700;padding:5px 10px;border-radius:8px;border:1px solid #3a3a45;background:#2a2a31;color:#ececf1;cursor:pointer;white-space:nowrap}
+.fd-alert-b:hover{border-color:#f5c400}
+.fd-alert-danger{color:#ff8a8a}
+.fd-alert-ok{background:transparent}
+.fd-alerts-foot{display:flex;gap:12px;align-items:center;justify-content:flex-end;flex-wrap:wrap;font-size:12.5px;color:#9a9aa5;padding:0 4px}
+.fd-alerts-foot a{color:#f5c400}
+.fd-alerts-foot button{font:inherit;background:none;border:0;color:#c9c9d1;cursor:pointer;text-decoration:underline;padding:0}
+.fd-alerts-note{flex-basis:100%;text-align:right}
+@keyframes fd-alert-in{from{opacity:0;transform:translateY(-6px)}}
+@media (max-width:600px){.fd-alerts{left:8px;right:8px;width:auto}.fd-alert{font-size:13px}}
+@media (prefers-reduced-motion:reduce){.fd-alert{animation:none}}
+
+/* Kontoväljare under Användare */
+.fd-local-root .adm-pick { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; max-width: 520px; }
+.fd-local-root .adm-pick { position: relative; }
+.fd-local-root .adm-pick-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 11px 14px; font: inherit; font-size: 16px; color: inherit; text-align: left; background: var(--surface, #18181c); border: 1px solid var(--hairline, #2e2e36); border-radius: 12px; cursor: pointer; }
+.fd-local-root .adm-pick-btn.is-open, .fd-local-root .adm-pick-btn:focus-visible { border-color: #ffc400; outline: none; }
+.fd-local-root .adm-pick-cur { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-local-root .adm-pick-ph { color: #9a9aa6; }
+.fd-local-root .adm-pick-car { flex: none; opacity: .8; }
+.fd-local-root .adm-pick-mail { color: #9a9aa6; font-size: 13.5px; overflow-wrap: anywhere; }
+.fd-local-root .adm-pick-btn .adm-pick-mail { font-size: 14.5px; }
+.fd-local-root .adm-pick-menu { position: absolute; z-index: 30; left: 0; right: 0; top: 100%; margin-top: 6px; background: var(--surface, #18181c); border: 1px solid var(--hairline, #2e2e36); border-radius: 12px; box-shadow: 0 12px 34px rgba(0,0,0,.55); overflow: hidden; }
+.fd-local-root .adm-pick-q { display: block; width: calc(100% - 16px); margin: 8px; padding: 9px 11px; font-size: 16px; color: inherit; background: #111115; border: 1px solid var(--hairline, #2e2e36); border-radius: 9px; box-sizing: border-box; }
+.fd-local-root .adm-pick-opts { max-height: min(60vh, 420px); overflow-y: auto; }
+.fd-local-root .adm-pick-opt { display: block; width: 100%; padding: 9px 14px; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-top: 1px solid #24242b; cursor: pointer; }
+.fd-local-root .adm-pick-opt:hover, .fd-local-root .adm-pick-opt:focus-visible { background: #22222a; outline: none; }
+.fd-local-root .adm-pick-opt.is-on { background: #26262e; }
+.fd-local-root .adm-pick-l1 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fd-local-root .adm-pick-none { padding: 10px 14px; }
+.fd-local-root .adm-user[hidden] { display: none !important; }
+/* Banner för årskavalkaden (december/januari) */
+.fd-wrapped{position:fixed;left:16px;bottom:16px;z-index:60;display:flex;align-items:stretch;max-width:calc(100vw - 32px);border-radius:14px;overflow:hidden;background:linear-gradient(110deg,#3b2470,#7a3b2a);color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.45);font-family:"Source Sans 3",system-ui,sans-serif}
+.fd-wrapped-go{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:12px 8px 12px 16px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.fd-wrapped-go b{font-family:"Fraunces Display",Georgia,serif;font-size:18px;font-weight:600}
+.fd-wrapped-go span{font-size:14px;opacity:.85}
+.fd-wrapped-x{width:40px;border:0;background:rgba(255,255,255,.08);color:#fff;font-size:20px;cursor:pointer}
+.fd-wrapped-x:hover,.fd-wrapped-go:hover{background:rgba(255,255,255,.12)}
+/* Rapportera problem */
+.fd-report{width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:22px;border:1px solid var(--hairline-2,#3e3e48);border-radius:16px;background:var(--bg,#0d0d10);color:var(--text,#f2efe8);font-family:"Source Sans 3",system-ui,sans-serif;z-index:2147483647}
+.fd-report::backdrop{background:rgba(5,5,8,.75)}
+.fd-report h2{margin:0 0 4px;font-family:"Fraunces Display",Georgia,serif;font-size:24px;font-weight:600}
+.fd-report-title{margin:0 0 8px;font-weight:700;color:var(--accent,#f5c400)}
+.fd-report-lead{margin:0 0 14px;color:var(--text-2,#b9b5ad);font-size:15px}
+.fd-report-opts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}
+.fd-report-opt{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--hairline-2,#3e3e48);border-radius:10px;cursor:pointer;font-size:14px}
+.fd-report-opt:has(input:checked){border-color:var(--accent,#f5c400);background:rgba(245,196,0,.08)}
+.fd-report-opt input{accent-color:var(--accent,#f5c400);margin:0}
+.fd-report textarea,.fd-report-ep{width:100%;box-sizing:border-box;margin:0 0 10px;padding:10px 12px;border-radius:10px;border:1px solid var(--hairline-2,#3e3e48);background:var(--surface,#18181d);color:inherit;font:inherit;font-size:15px}
+.fd-report-msg{min-height:20px;margin:0 0 8px;font-size:14px;color:var(--text-2,#b9b5ad)}
+.fd-report-msg.is-err{color:var(--error,#ff6b6b)}
+.fd-report-acts{display:flex;justify-content:flex-end;gap:8px}
+.fd-report-send,.fd-report-cancel{min-height:42px;padding:0 18px;border-radius:10px;font:inherit;font-weight:700;cursor:pointer}
+.fd-report-send{border:0;background:var(--accent,#f5c400);color:var(--accent-ink,#111)}
+.fd-report-send:disabled{opacity:.6}
+.fd-report-cancel{border:1px solid var(--hairline-2,#3e3e48);background:transparent;color:inherit}
+.fd-report-link{background:none;border:0;padding:0;font:inherit;cursor:pointer}
+@media (max-width:420px){.fd-report-opts{grid-template-columns:1fr}}
+.fd-mega-fordig{font-weight:700;color:var(--accent,#f5c400)!important;margin-bottom:6px}
+
+/* Collections på startsidan */
+.fd-coll-sec .no-scrollbar > a:not(.fd-coll){display:none!important}
+.fd-coll-sec.fd-coll-hidden{display:none!important}
+.fd-coll-sec.fd-coll-off .fd-coll{opacity:.45}
+.fd-coll-wait{cursor:default}
+.fd-coll-empty{align-self:center;color:var(--text-3,#8d8a83);font-size:15px;padding:8px 0}
+.fd-coll-manage{margin-left:12px;padding:3px 10px;border:1px solid var(--hairline-2,#3e3e48);border-radius:999px;background:transparent;color:var(--text-2,#b9b5ad);font:600 13px "Source Sans 3",system-ui,sans-serif;vertical-align:middle;cursor:pointer}
+.fd-coll-manage:hover{color:var(--accent,#f5c400);border-color:var(--accent,#f5c400)}
+.fd-coll-offnote{margin-left:10px;font:600 13px "Source Sans 3",system-ui,sans-serif;color:var(--error,#ff6b6b);vertical-align:middle}
+.fd-colld{width:min(620px,calc(100vw - 24px))}
+.fd-colld-sec{display:flex;align-items:center;gap:10px;padding:10px 12px;margin-bottom:12px;border:1px solid var(--hairline-2,#3e3e48);border-radius:10px;font-weight:700;cursor:pointer}
+.fd-colld input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent,#f5c400);margin:0}
+.fd-colld-list{list-style:none;margin:0 0 16px;padding:0;display:flex;flex-direction:column;gap:6px}
+.fd-colld-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--hairline,#2c2c34);border-radius:10px;background:var(--surface,#18181d)}
+.fd-colld-item.is-off .fd-colld-txt{opacity:.5}
+.fd-colld-on{display:flex;cursor:pointer}
+.fd-colld-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.fd-colld-txt b{font-size:15px}
+.fd-colld-src{font-size:13px;color:var(--text-3,#8d8a83);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-colld-txt small{font-size:13px;color:var(--text-2,#b9b5ad)}
+.fd-colld-txt small.is-err{color:var(--error,#ff6b6b)}
+.fd-colld-acts{display:flex;gap:4px;flex-shrink:0}
+.fd-colld-b{min-width:32px;height:32px;padding:0 8px;border:1px solid var(--hairline-2,#3e3e48);border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:14px;cursor:pointer}
+.fd-colld-b:disabled{opacity:.3;cursor:default}
+.fd-colld-rm:hover{border-color:var(--error,#ff6b6b);color:var(--error,#ff6b6b)}
+.fd-colld-add h3{margin:0 0 8px;font-size:17px}
+.fd-colld-add input{width:100%;box-sizing:border-box;margin:0 0 8px;padding:10px 12px;border-radius:10px;border:1px solid var(--hairline-2,#3e3e48);background:var(--surface,#18181d);color:inherit;font:inherit;font-size:15px}
+.fd-colld-help{margin:0 0 10px;font-size:13px;color:var(--text-3,#8d8a83)}
+@media (max-width:520px){.fd-colld-item{flex-wrap:wrap}.fd-colld-acts{width:100%;justify-content:flex-end}}
+.fd-media-chips{display:flex;gap:6px;margin:0 0 12px}
+.fd-media-chips button{min-height:36px;padding:0 16px;border:1px solid var(--hairline-2,#3e3e48);border-radius:999px;background:transparent;color:var(--text-2,#b9b5ad);font:600 15px "Source Sans 3",system-ui,sans-serif;cursor:pointer}
+.fd-media-chips button:hover{color:var(--text,#f2efe8)}
+.fd-media-chips button.on{background:var(--accent,#f5c400);border-color:var(--accent,#f5c400);color:var(--accent-ink,#111)}
+.fd-coll-sec a.fd-coll{width:max(9.5rem,calc((100% - 24px) / 3))!important}
+
+/* Movies & TV: Topp 10 */
+.fd-top10{margin:0 0 22px}
+.fd-top10-h{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px}
+.fd-top10-h h2{margin:0;font:600 22px/1.2 Fraunces,Georgia,serif;color:var(--text,#f2efe8)}
+.fd-top10-sw{display:flex;gap:4px;padding:3px;border:1px solid var(--hairline-2,#3e3e48);border-radius:999px}
+.fd-top10-sw button{min-height:32px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:var(--text-2,#b9b5ad);font:600 14px "Source Sans 3",system-ui,sans-serif;cursor:pointer}
+.fd-top10-sw button.on{background:#f5c400;color:#111}
+.fd-top10-row{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x proximity;list-style:none;margin:0;padding:4px 2px 10px;scrollbar-width:thin}
+.fd-top10-row li{flex:0 0 auto;scroll-snap-align:start}
+.fd-top10-card{position:relative;display:flex;align-items:flex-end;text-decoration:none}
+.fd-top10-n{font:700 88px/0.8 Fraunces,Georgia,serif;color:transparent;-webkit-text-stroke:2px #f5c400;margin-right:-14px;z-index:1;text-shadow:0 2px 12px rgba(0,0,0,.6)}
+.fd-top10-pic{width:112px;aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:#222;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.fd-top10-pic img{width:100%;height:100%;object-fit:cover;display:block}
+.fd-top10-card:hover .fd-top10-pic,.fd-top10-card:focus-visible .fd-top10-pic{outline:2px solid #f5c400;outline-offset:2px}
+.fd-top10-empty{color:var(--text-2,#b9b5ad);font-size:14px}
+@media (max-width:640px){.fd-top10-n{font-size:68px;margin-right:-10px}.fd-top10-pic{width:92px}.fd-top10-h h2{font-size:19px}}
+
+/* Filterpanelen på mobil: 100vh är högre än den synliga ytan i iOS Safari (verktygsfältet),
+   så knapparna längst ner (More filters / Reset) hamnade delvis utanför. Använd synlig höjd. */
+@media (max-width:767px){
+  .movies-filter-sidebar{height:100vh;height:100dvh!important;max-height:100dvh}
+  .movies-filter-mobile-footer{padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))!important}
+}
+
+/* Mobil: Alla/Filmer/Serier på egen rad över sökfältet */
+@media (max-width:767px){
+  .fd-media-chips{margin:0 0 10px}
+  .fd-media-chips button{flex:1 1 0;padding:0 8px;min-height:40px}
+}
+body.fd-searching #fd-top10{display:none}
+
+/* Upptäck: fliken "Baserat på vad du sett" döljer sök/val och resultat från de andra flikarna */
+.fd-seen-on > section.card:first-child > :not(.mt-4) { display: none !important; }
+.fd-seen-on > section.card:first-child > .mt-4 > :not(.mb-5) { display: none !important; }
+.fd-seen-on > section.card:first-child .mb-5 { margin-bottom: 0 !important; }
+.fd-seen-on > section.card:not(:first-child):not(.fd-disc-box) { display: none !important; }
+.fd-disc-tab { display: flex; align-items: center; justify-content: center; gap: .4rem; }
+.fd-disc-box .rec-sec:first-of-type .rec-h { margin-top: 0; }
+.fd-disc-box.fd-local-root { max-width: none; margin: 0; padding: 20px 24px 28px; }
+.fd-disc-tab .fd-ds-short { display: none; }
+@media (max-width: 639px) { .fd-disc-tab .fd-ds-long { display: none; } .fd-disc-tab .fd-ds-short { display: inline; } }
+
+.fd-plex-hint-skip{display:flex;align-items:center;gap:8px;margin:0 0 14px;color:var(--text-2,#b9b5ad);font-size:14px;cursor:pointer}
+.fd-plex-hint-skip input{width:18px;height:18px;accent-color:var(--accent,#f5c400)}
+
+/* Tillbaka-knappen: svävande nere till vänster (bottom sätts av fd-local.js, ovanför mobilens menyrad) */
+.fd-back{position:fixed;left:16px;bottom:24px;z-index:85;display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 18px 0 14px;border:0;border-radius:999px;background:var(--accent,#f5c400);color:var(--accent-ink,#141000);font:700 16px "Source Sans 3",system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.55)}
+.fd-back svg{width:20px;height:20px;flex:none}
+.fd-back:hover{filter:brightness(1.07)}
+.fd-back:focus-visible{outline:2px solid #fff;outline-offset:3px}
+@media (max-width:768px){.fd-back{left:12px;gap:4px;height:36px;padding:0 13px 0 9px;font-size:14px}.fd-back svg{width:16px;height:16px}}
+@media print{.fd-back{display:none}}
+
+/* ---------- Mobil: + Önska i sidhuvudet, Plex och Slumpa i menyraden, startsidan ---------- */
+.fd-mwish{display:none}
+@media (max-width:767px){
+  html.fd-has-mwish header .flex.items-center.h-16 > :first-child{flex:0 1 auto}
+  .fd-mwish{position:relative;display:inline-flex;flex:0 0 auto;margin:0 auto;flex-direction:row;align-items:center;gap:4px;padding:4px 10px 4px 7px;border:1px solid #3a3a42;border-radius:999px;color:rgb(179,176,170);text-decoration:none;white-space:nowrap;-webkit-tap-highlight-color:transparent}
+  .fd-mwish-ic{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px}
+  .fd-mwish-ic svg{width:14px;height:14px;stroke-width:1.9}
+  .fd-mwish-txt{font-size:12px;font-weight:600;line-height:1.2}
+  .fd-mwish.on{color:var(--accent,#ffc800);border-color:var(--accent,#ffc800)}
+  .fd-mwish-badge{position:absolute;top:-7px;right:-7px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--accent,#ffc800);color:#111;font-size:10px;font-weight:800;line-height:16px;text-align:center}
+  .fd-mwish-badge[hidden]{display:none}
+  nav[aria-label="Primary"] .fd-nav-pill{padding:4px 12px}
+  [data-fd-home-phone-row]{display:flex!important;justify-content:center}
+  [data-fd-home-phone-row] > span:first-child,[data-fd-home-phone-row] > span:last-child{display:none!important}
+}
+/* Profilmenyn: gruppen Admins */
+#fd-menu-admin .fd-menu-caret{margin-left:auto;font-size:11px;opacity:.7;transition:transform .15s}
+#fd-menu-admin.fd-open .fd-menu-caret{transform:rotate(180deg)}
+.fd-menu-sub{padding-left:28px!important}
+.fd-menu-sub[hidden]{display:none!important}
+
+/* Admin: koppla titel till Plex (filmsidan) */
+.fd-plink-bg{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex;align-items:flex-start;justify-content:center;padding:8vh 16px 16px;overflow:auto}
+.fd-plink{width:min(560px,100%);background:#17171b;color:#f4efe6;border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:16px 18px;box-shadow:0 20px 60px rgba(0,0,0,.5);font-size:14px}
+.fd-plink-h{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:16px}
+.fd-plink-x{background:none;border:0;color:inherit;font-size:18px;cursor:pointer;padding:4px 8px;border-radius:8px}
+.fd-plink-x:hover{background:rgba(255,255,255,.08)}
+.fd-plink-tip{color:rgba(244,239,230,.65);margin:8px 0 12px;line-height:1.45}
+.fd-plink-form{display:flex;gap:8px}
+.fd-plink-form input{flex:1;min-width:0;padding:8px 10px;border-radius:9px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:inherit;font:inherit}
+.fd-plink-list{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow:auto}
+.fd-plink-list li{display:flex;align-items:center;gap:10px;padding:6px;border-radius:10px;background:rgba(255,255,255,.04)}
+.fd-plink-list img{width:40px;height:60px;object-fit:cover;border-radius:6px;flex:0 0 auto;background:#222}
+.fd-plink-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fd-plink-t span{color:rgba(244,239,230,.6);font-size:12.5px}
+.fd-plink-cur{color:#f5c518;font-size:12.5px;padding:0 8px}
+.fd-plink-msg{color:rgba(244,239,230,.7);margin:10px 0 0;min-height:1em}
+.fd-plink-msg:empty{display:none}
+.fd-addlist-list{list-style:none;margin:4px 0 12px;padding:0;display:flex;flex-direction:column;gap:4px;max-height:50vh;overflow:auto}
+.fd-addlist-list label{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04);cursor:pointer}
+.fd-addlist-list label:hover{background:rgba(255,255,255,.08)}
+.fd-addlist-list input{width:18px;height:18px;accent-color:#f5c518;flex:none}
+.fd-addlist-list span{flex:1;min-width:0}
+.fd-addlist-list small{color:rgba(244,239,230,.55)}
+.fd-addlist-empty{color:rgba(244,239,230,.65);padding:4px 0}
+.fd-addlist-all{display:inline-block;margin-top:10px}
+.fd-addlist-save{display:flex;width:auto!important;min-width:0!important;margin:-4px 0 14px auto;padding:6px 18px!important;font-size:13px!important;min-height:0!important;height:auto!important;justify-content:center}
+.fd-addlist-save[hidden]{display:none}
+.fd-addlist-ok{color:#3ecf7a!important}
+
+/* Startsidan: "Hjälp mig hitta" till vänster om "Vad ska jag se?" – öppnar The Fixer */
+.fd-help-find {
+  display: inline-flex; align-items: center; gap: 7px; height: 40px; padding: 0 14px !important;
+  border: 0; border-radius: 6px; background: transparent;
+  color: var(--color-text, #e8e6e3) !important; font-weight: 600; font-size: 13px; white-space: nowrap;
+}
+.fd-help-find:hover { background: rgba(255,255,255,.06); }
+.fd-help-find::before {
+  content: ""; width: 16px; height: 16px; flex: none; background: currentColor; opacity: .85;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 8a5 5 0 0 1 10 0'/%3E%3Cpath d='M12 3v2'/%3E%3Cpath d='m5 8 2 6h10l2-6'/%3E%3Cpath d='M3 18c2 1.5 16 1.5 18 0'/%3E%3C/svg%3E") center/contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 8a5 5 0 0 1 10 0'/%3E%3Cpath d='M12 3v2'/%3E%3Cpath d='m5 8 2 6h10l2-6'/%3E%3Cpath d='M3 18c2 1.5 16 1.5 18 0'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+@media (max-width: 640px) {
+  .fd-help-find { height: 46px; padding: 0 10px !important; font-size: 12px; gap: 5px; }
+}
+
+/* The Fixer: X i stället för V (minimerar rutan som förut, men tydligare att den stänger) */
+button[aria-label="Minimize The Fixer"]:not(.fixed) > svg, button[aria-label="Stäng The Fixer"]:not(.fixed) > svg { display: none; }
+button[aria-label="Minimize The Fixer"]:not(.fixed)::before, button[aria-label="Stäng The Fixer"]:not(.fixed)::before {
+  content: ""; width: 18px; height: 18px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E") center/contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+[data-fd-home-phone-row] .fd-help-find {
+  height: 40px; padding: 0 8px !important; font-size: 12px; line-height: 1.15; white-space: normal;
+  text-align: center; max-width: 100%;
+}
+[data-fd-home-phone-row] .fd-help-find::before { display: none; }
+/* Mobil: med "Hjälp mig hitta" blir raden ett rutnät igen så att "Vad ska jag se?" står kvar i mitten */
+[data-fd-home-phone-row]:has(.fd-help-find) { display: grid !important; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); gap: 8px; }
+[data-fd-home-phone-row]:has(.fd-help-find) > span:first-child { display: flex !important; justify-content: flex-end; }
+[data-fd-home-phone-row] > span:first-child > button:not(.fd-help-find) { display: none !important; }
+[data-fd-home-phone-row]:has(.fd-help-find) > span:last-child { display: block !important; visibility: hidden; }
+
+/* Förslag: filterikon med meny (Alla / Bara Plex / Bara TMDB/IMDb) */
+.rec-src { position: relative; display: flex; justify-content: flex-end; margin: -6px 0 8px; }
+.rec-src-ic { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--color-text-2, #a7a39c); cursor: pointer; }
+.rec-src-ic:hover, .rec-src-ic[aria-expanded="true"] { background: rgba(255,255,255,.07); color: var(--color-text, #e8e6e3); }
+.rec-src-dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent, #ffc800); }
+.rec-src-dot[hidden] { display: none; }
+.rec-src-menu { position: absolute; top: 40px; right: 0; z-index: 30; min-width: 190px; padding: 6px; border-radius: 10px;
+  background: var(--color-surface-2, #1c1c21); border: 1px solid var(--color-border, #3a3a42); box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.rec-src-menu[hidden] { display: none; }
+.rec-src-b { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent;
+  color: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.rec-src-b::before { content: ""; width: 14px; flex: none; }
+.rec-src-b[aria-checked="true"]::before { content: "✓"; color: var(--accent, #ffc800); font-weight: 700; }
+.rec-src-b:hover { background: rgba(255,255,255,.07); }
+.rec-inplex { position: absolute; left: 6px; bottom: 6px; padding: 2px 7px; border-radius: 4px; background: #e5a00d; color: #111;
+  font-size: 11px; font-weight: 700; }
+/* Hemikonen i toppmenyn (bara dator) */
+#fd-nav-home { display: inline-flex; align-items: center; justify-content: center; }
+#fd-nav-home svg { width: 20px; height: 20px; display: block; }
+@media (max-width: 1199px) { #fd-nav-home { display: none !important; } }   /* smalare: krockar med loggan (loggan leder ändå hem) */
+
+/* Plex-märket på affischerna (samma stil som "Finns i Plex" i detaljvyn) */
+.fd-poster-plex{position:absolute;left:5px;bottom:5px;z-index:21;pointer-events:none;font:700 11px/1 "Source Sans 3",system-ui,sans-serif;
+  letter-spacing:.04em;text-transform:uppercase;color:#3ecf7a;border:1px solid #2b7a4e;background:rgba(10,22,15,.88);border-radius:6px;padding:4px 6px}
+
+/* Toppmenyn: bara ikonen, inte texten Filmkväll (så får menyn plats) */
+header .fd-wordmark-lockup .fd-mq-word{display:none!important}
+
+/* Banner: ny version på servern */
+.fd-newver{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483000;display:flex;align-items:center;gap:12px;
+  max-width:calc(100vw - 32px);padding:10px 10px 10px 16px;border-radius:12px;background:#1b1b20;border:1px solid #f5c400;
+  color:#f2efe8;font:500 14px/1.3 "Source Sans 3",system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.5);animation:fdNewverIn .25s ease-out}
+.fd-newver-go{background:#f5c400;color:#111;border:0;border-radius:8px;padding:8px 14px;font:700 14px/1 inherit;font-family:inherit;cursor:pointer;white-space:nowrap}
+.fd-newver-go:hover{filter:brightness(1.08)}
+.fd-newver-x{background:none;border:0;color:#8d8a83;font-size:16px;cursor:pointer;padding:4px 6px}
+.fd-newver-x:hover{color:#fff}
+@keyframes fdNewverIn{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
+@media (max-width:700px){.fd-newver{bottom:calc(76px + env(safe-area-inset-bottom,0px));font-size:13.5px}}
