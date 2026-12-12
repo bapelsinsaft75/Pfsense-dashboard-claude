@@ -90,10 +90,14 @@ def _torrent_feeds():
     """RSS-flöden för menyn Nytt: TORRENT_RSS_URL, TORRENT_RSS2_URL, TORRENT_RSS3_URL ... (adresserna innehåller
     ofta en personlig nyckel och visas därför aldrig i webbläsaren)."""
     out = []
-    for n in ["", "2", "3", "4", "5"]:
+    kinds = {"film": "movie", "filmer": "movie", "movie": "movie", "movies": "movie",
+             "tv": "tv", "serie": "tv", "serier": "tv", "series": "tv", "show": "tv", "shows": "tv"}
+    for n in ["", "2", "3", "4", "5", "6", "7", "8"]:
         url = env(f"TORRENT_RSS{n}_URL")
         if url:
-            out.append({"id": f"rss{n or 1}", "url": url, "name": env(f"TORRENT_RSS{n}_NAME") or f"Flöde {n or 1}"})
+            # TORRENT_RSS{n}_KIND = film | tv: flödet innehåller bara filmer eller bara serier (tomt = gissa per inlägg)
+            kind = kinds.get((env(f"TORRENT_RSS{n}_KIND") or "").strip().lower())
+            out.append({"id": f"rss{n or 1}", "url": url, "name": env(f"TORRENT_RSS{n}_NAME") or f"Flöde {n or 1}", "kind": kind})
     return out
 
 

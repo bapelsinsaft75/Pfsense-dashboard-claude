@@ -200,7 +200,7 @@ def _parse_feed(data, feed):
             "id": hashlib.sha1(f"{feed['id']}|{guid}".encode()).hexdigest()[:16],
             "feed": feed["id"], "source": feed["name"], "raw": title, "at": ts,
             "size": _size(attrs.get("size")) or _size(enc_len) or _size_text(desc),
-            "seeders": _size(attrs.get("seeders")) or _desc_seeders(desc), "imdb": imdb, "kind": _kind(attrs, cats, parsed),
+            "seeders": _size(attrs.get("seeders")) or _desc_seeders(desc), "imdb": imdb, "kind": feed.get("kind") or _kind(attrs, cats, parsed),
             "infohash": (attrs.get("infohash") or "").lower() or None,
             "_dl": dl, **parsed,
         })
