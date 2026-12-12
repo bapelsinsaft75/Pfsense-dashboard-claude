@@ -284,9 +284,121 @@ def _matches(rows):
             if r["kind"] == "movie" and r.get("year"):
                 cands = [x for x in cands if x["year"] and abs(x["year"] - r["year"]) <= 1]
             m = max(cands, key=lambda x: x["popularity"] or 0) if cands else None
+        if not m:
+            hit = conn.execute("SELECT tmdb_id, media FROM tmdb_find WHERE ext_key=?", (_find_key(r),)).fetchone()
+            if not hit and r.get("imdb"):
+                hit = conn.execute("SELECT tmdb_id, media FROM tmdb_find WHERE ext_key=?", ("imdb:" + r["imdb"],)).fetchone()
+            if hit and hit["tmdb_id"]:
+                mid = hit["tmdb_id"] + (db.TV_OFFSET if hit["media"] == "tv" else 0)
+                m = conn.execute("SELECT id, imdb_id, title, year, poster_path, media_type FROM movies WHERE id=?", (mid,)).fetchone()
         if m:
             out[r["id"]] = m
     return out, in_plex
+
+
+# ---------- Titlar som inte finns på sidan: slå upp på TMDB i bakgrunden ----------
+
+_resolve = {"tried": {}, "running": False}
+RETRY_AFTER = 6 * 3600
+
+
+def _find_key(r):
+    from .tmdb_import import _norm_title
+    return "tor:%s:%s:%s" % (r.get("kind") or "movie", _norm_title(r.get("name")), r.get("year") or "")
+
+
+def queue_lookup(rows):
+    """Startar uppslag för inlägg utan lokal titel. True om något letas upp just nu."""
+    from . import bg, tmdb_import
+    if not tmdb_import.configured():
+        return False
+    now = time.time()
+    todo = [r for r in rows if r.get("name") and now - _resolve["tried"].get(_find_key(r), 0) > RETRY_AFTER][:60]
+    if todo and not _resolve["running"]:
+        for r in todo:
+            _resolve["tried"][_find_key(r)] = now
+        _resolve["running"] = True
+
+        async def run():
+            try:
+                await bg.run_isolated(_lookup, todo)
+            except Exception:  # noqa: BLE001
+                log.exception("Torrents: TMDB-uppslag misslyckades")
+            finally:
+                _resolve["running"] = False
+        bg.spawn(run())
+    return _resolve["running"]
+
+
+def _queries(name):
+    """Sökord att pröva i tur och ordning: namnet, med apostrof (Devils -> Devil's) och kortare (utan undertitel)."""
+    words = name.split()
+    out = [name]
+    for i, w in enumerate(words):
+        if len(w) > 3 and w.lower().endswith("s") and not w.lower().endswith("ss"):
+            out.append(" ".join(words[:i] + [w[:-1] + "'s"] + words[i + 1:]))
+    for n in range(len(words) - 1, 1, -1):
+        out.append(" ".join(words[:n]))
+    return list(dict.fromkeys(out))[:8]
+
+
+async def _search(t, r, norm):
+    tv = r.get("kind") == "tv"
+    media = "tv" if tv else "movie"
+    want, year = norm(r["name"]), r.get("year")
+    for i, q in enumerate(_queries(r["name"])):
+        params = {"query": q, "include_adult": "false"}
+        if year:
+            params["first_air_date_year" if tv else "year"] = year
+        d = await t.get("/search/tv" if tv else "/search/movie", **params)
+        res = (d or {}).get("results") or []
+        for x in res[:8]:
+            names = {norm(x.get("name") or x.get("title")), norm(x.get("original_name") or x.get("original_title"))} - {""}
+            y = (x.get("first_air_date") or x.get("release_date") or "")[:4]
+            year_ok = not year or (y.isdigit() and abs(int(y) - year) <= 1)
+            if want in names and year_ok:
+                return x["id"], media
+            # Kortare sökning: titeln på TMDB måste vara början på releasenamnet och året stämma exakt
+            if i > 0 and year and y == str(year) and any(len(n) >= 5 and want.startswith(n) for n in names):
+                return x["id"], media
+        if i == 0 and year and len(res) == 1:        # unik träff på hela namnet + år
+            return res[0]["id"], media
+    return None, None
+
+
+async def _lookup(rows):
+    from . import tmdb_import
+    norm = tmdb_import._norm_title
+    conn = db.connect()
+    t = tmdb_import.Tmdb()
+    movies, shows = [], []
+    try:
+        async def one(r):
+            key = _find_key(r)
+            row = conn.execute("SELECT tmdb_id, media FROM tmdb_find WHERE ext_key=?", (key,)).fetchone()
+            if row and row["tmdb_id"]:          # utan träff: pröva igen (nya titlar läggs till på TMDB efter hand)
+                return row["tmdb_id"], row["media"]
+            tid, media = None, None
+            if r.get("imdb"):
+                tid, media = await tmdb_import.find_by_external(t, "imdb", r["imdb"])
+            if not tid:
+                tid, media = await _search(t, r, norm)
+            conn.execute("INSERT OR REPLACE INTO tmdb_find(ext_key,tmdb_id,media) VALUES(?,?,?)", (key, tid, media))
+            return tid, media
+        for i in range(0, len(rows), 10):
+            for res in await asyncio.gather(*(one(r) for r in rows[i:i + 10]), return_exceptions=True):
+                if isinstance(res, tuple) and res[0]:
+                    (shows if res[1] == "tv" else movies).append(res[0])
+            conn.commit()
+    finally:
+        await t.close()
+    have = {x[0] for x in conn.execute("SELECT id FROM movies WHERE id IN (%s)" % ",".join(
+        str(i) for i in movies + [s + db.TV_OFFSET for s in shows]))} if movies or shows else set()
+    need_m = [i for i in dict.fromkeys(movies) if i not in have]
+    need_s = [i for i in dict.fromkeys(shows) if i + db.TV_OFFSET not in have]
+    if need_m or need_s:
+        await tmdb_import.import_titles(need_m, need_s)
+    log.info("Torrents: slog upp %d titlar på TMDB (%d nya filmer, %d nya serier)", len(rows), len(need_m), len(need_s))
 
 
 def imdb_url(it):

@@ -6374,7 +6374,7 @@
     paintF();
     var note = el("div", "tr-note"); root.appendChild(note);
     var list = el("ul", "tr-list"); root.appendChild(list);
-    var DATA = null;
+    var DATA = null, lookTries = 0;
 
     function size(n) {
       if (!n) return null;
@@ -6425,7 +6425,7 @@
       body.appendChild(el("div", "tr-raw", it.raw));
       body.appendChild(el("div", "tr-meta", [it.kind === "tv" ? "Serie" : "Film", it.quality, size(it.size),
         it.seeders != null ? "▲ " + it.seeders : null, ago(src && it.source_at && it.source_at[src] ? it.source_at[src] : it.at),
-        (src && srcOf(it).indexOf(src) >= 0 ? [src].concat(srcOf(it).filter(function (x) { return x !== src; })) : srcOf(it)).join(" + ")].filter(Boolean).join(" · ")));
+        (src && srcOf(it).indexOf(src) >= 0 ? [src] : srcOf(it)).join(" + ")].filter(Boolean).join(" · ")));
       var st = el("div", "tr-state"); body.appendChild(st);
       li.appendChild(body);
       var acts = el("div", "tr-acts");
@@ -6485,6 +6485,10 @@
       if (!DATA.qbittorrent) note.appendChild(el("p", "msg error", "qBittorrent är inte inställt – Ladda ner fungerar inte förrän det är gjort."));
       (DATA.errors || []).forEach(function (t) { note.appendChild(el("p", "msg error", t)); });
       render();
+      if (DATA.looking_up && lookTries < 6 && document.body.contains(root)) {
+        lookTries++;
+        setTimeout(function () { if (document.body.contains(root)) load(false); }, 8000);
+      }
     }
     q.addEventListener("input", render);
     upd.addEventListener("click", function () { load(true); });

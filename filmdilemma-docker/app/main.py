@@ -3936,7 +3936,8 @@ async def local_torrents(request):
     force = request.query_params.get("refresh") == "1"
     rows, errors = await torrents.items(force=force)
     items = await bg.run_db(torrents.public, rows, u)      # titelmatchningen läser mycket i databasen: inte i event loopen
-    return ok({"configured": True, "items": items, "errors": errors if u["is_admin"] else
+    looking = torrents.queue_lookup([r for r, it in zip(rows, items) if not it["url"]])
+    return ok({"configured": True, "items": items, "looking_up": looking, "errors": errors if u["is_admin"] else
                (["Ett av flödena kunde inte hämtas just nu."] if errors else []),
                "feeds": len(config.TORRENT_FEEDS),
                "qbittorrent": bool(config.QBITTORRENTS and any(q["url"] for q in config.QBITTORRENTS)),
