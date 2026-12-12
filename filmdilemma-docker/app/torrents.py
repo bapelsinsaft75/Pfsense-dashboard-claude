@@ -234,12 +234,19 @@ async def items(force=False):
             else:
                 all_items += r
         # Samma release i båda flödena visas en gång
-        seen, merged = set(), []
+        # (men inlägget minns alla flöden det finns i, så att filtret på källa visar hela flödet)
+        seen, merged = {}, []
         for it in sorted(all_items, key=lambda x: -(x["at"] or 0)):
             key = it["infohash"] or re.sub(r"[^a-z0-9]", "", it["raw"].lower())
-            if key in seen:
+            first = seen.get(key)
+            if first is not None:
+                if it["source"] not in first["sources"]:
+                    first["sources"].append(it["source"])
+                    first["source_at"][it["source"]] = it["at"]
                 continue
-            seen.add(key)
+            it["sources"] = [it["source"]]
+            it["source_at"] = {it["source"]: it["at"]}
+            seen[key] = it
             merged.append(it)
         if merged or not _cache["items"]:
             _cache.update(items=merged, at=time.time())
@@ -312,6 +319,7 @@ def public(rows, user_row):
             "id": r["id"], "raw": r["raw"], "name": (m["title"] if m else r["name"]), "year": r.get("year") or (m["year"] if m else None),
             "kind": r["kind"], "season": r.get("season"), "episode": r.get("episode"), "quality": r.get("quality"),
             "size": r.get("size"), "seeders": r.get("seeders"), "at": r.get("at"), "source": r["source"],
+            "sources": r.get("sources") or [r["source"]], "source_at": r.get("source_at") or {r["source"]: r.get("at")},
             "imdb_url": imdb_url(it), "imdb_exact": bool(imdb),
             "url": f"/{'tv' if (m and (m['media_type'] or 'movie') == 'tv') else 'movies'}/{m['id']}" if m else None,
             "poster_url": poster_url(m["poster_path"], "w185") if m and m["poster_path"] else None,

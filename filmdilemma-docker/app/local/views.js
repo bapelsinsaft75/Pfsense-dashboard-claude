@@ -6320,7 +6320,7 @@
     root.appendChild(fpanel);
     function sources() {
       var seen = {}, out = [];
-      (DATA && DATA.items || []).forEach(function (it) { if (it.source && !seen[it.source]) { seen[it.source] = 1; out.push(it.source); } });
+      (DATA && DATA.items || []).forEach(function (it) { srcOf(it).forEach(function (x) { if (x && !seen[x]) { seen[x] = 1; out.push(x); } }); });
       return out.sort(function (a, b) { return a.localeCompare(b, "sv"); });
     }
     function fillSources() {
@@ -6339,6 +6339,7 @@
       });
       shead.hidden = srow.hidden = list3.length < 2 && !src;
     }
+    function srcOf(it) { return it.sources && it.sources.length ? it.sources : (it.source ? [it.source] : []); }
     function paintF() { fbtn.classList.toggle("on", !!(yf.from || yf.to || src)); }
     function fillYears() {
       var now = new Date().getFullYear(), ys = {};
@@ -6423,7 +6424,8 @@
       body.appendChild(h);
       body.appendChild(el("div", "tr-raw", it.raw));
       body.appendChild(el("div", "tr-meta", [it.kind === "tv" ? "Serie" : "Film", it.quality, size(it.size),
-        it.seeders != null ? "▲ " + it.seeders : null, ago(it.at), it.source].filter(Boolean).join(" · ")));
+        it.seeders != null ? "▲ " + it.seeders : null, ago(src && it.source_at && it.source_at[src] ? it.source_at[src] : it.at),
+        (src && srcOf(it).indexOf(src) >= 0 ? [src].concat(srcOf(it).filter(function (x) { return x !== src; })) : srcOf(it)).join(" + ")].filter(Boolean).join(" · ")));
       var st = el("div", "tr-state"); body.appendChild(st);
       li.appendChild(body);
       var acts = el("div", "tr-acts");
@@ -6455,12 +6457,13 @@
       var words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       var shown = DATA.items.filter(function (it) {
         if (kind !== "all" && it.kind !== kind) return false;
-        if (src && it.source !== src) return false;
+        if (src && srcOf(it).indexOf(src) < 0) return false;
         if ((yf.from || yf.to) && (!it.year || (yf.from && it.year < +yf.from) || (yf.to && it.year > +yf.to))) return false;
         var hay = (it.name + " " + it.raw).toLowerCase();
         return words.every(function (w) { return hay.indexOf(w) >= 0; });
       });
       if (!shown.length) list.appendChild(el("li", "tr-empty", DATA.items.length ? "Inget i flödet matchar." + (src ? " Bara " + src + " visas (ändra under Filter)." : "") + (yf.from || yf.to ? " Inlägg utan känt årtal visas inte när årtalsfiltret är på." : "") : "Flödet är tomt just nu."));
+      if (src) shown.sort(function (a, b) { return ((b.source_at || {})[src] || b.at || 0) - ((a.source_at || {})[src] || a.at || 0); });
       shown.slice(0, 300).forEach(function (it) { list.appendChild(row(it)); });
     }
     async function load(force) {
