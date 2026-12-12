@@ -464,6 +464,15 @@ async def local_static(request):
     return Response(status_code=404)
 
 
+@route("/api/local/version", methods=("GET",))
+async def local_version(request):
+    """Vilken version servern har nu – sidan jämför med sin egen och visar "Ny version" om de skiljer sig."""
+    if not LOCAL_VERSION:
+        _version_local()
+    return JSONResponse({"local": LOCAL_VERSION, "assets": ASSET_VERSION, "build": (config.APP_BUILD or "dev")[:7]},
+                        headers={"Cache-Control": "no-store"})
+
+
 @route("/plex-login")
 async def plex_login_page(request):
     return login_page()

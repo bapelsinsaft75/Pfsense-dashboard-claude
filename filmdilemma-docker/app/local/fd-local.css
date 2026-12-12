@@ -663,3 +663,14 @@ button[aria-label="Minimize The Fixer"]:not(.fixed)::before, button[aria-label="
 
 /* Toppmenyn: bara ikonen, inte texten Filmkväll (så får menyn plats) */
 header .fd-wordmark-lockup .fd-mq-word{display:none!important}
+
+/* Banner: ny version på servern */
+.fd-newver{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483000;display:flex;align-items:center;gap:12px;
+  max-width:calc(100vw - 32px);padding:10px 10px 10px 16px;border-radius:12px;background:#1b1b20;border:1px solid #f5c400;
+  color:#f2efe8;font:500 14px/1.3 "Source Sans 3",system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.5);animation:fdNewverIn .25s ease-out}
+.fd-newver-go{background:#f5c400;color:#111;border:0;border-radius:8px;padding:8px 14px;font:700 14px/1 inherit;font-family:inherit;cursor:pointer;white-space:nowrap}
+.fd-newver-go:hover{filter:brightness(1.08)}
+.fd-newver-x{background:none;border:0;color:#8d8a83;font-size:16px;cursor:pointer;padding:4px 6px}
+.fd-newver-x:hover{color:#fff}
+@keyframes fdNewverIn{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
+@media (max-width:700px){.fd-newver{bottom:calc(76px + env(safe-area-inset-bottom,0px));font-size:13.5px}}

@@ -1375,6 +1375,50 @@
     });
   }
 
+  /* Ny version på servern: banner i sidfoten med knappen Uppdatera */
+  var myVer = (function () {
+    var cs = document.currentScript || document.querySelector('script[src*="/local/fd-local.js"]');
+    var me2 = cs && cs.src || "";
+    var lv = (/[?&]v=([0-9a-f]+)/.exec(me2) || [])[1] || null;
+    var av = null;
+    document.querySelectorAll("script[src],link[href]").forEach(function (n) {
+      var m = /\/v\/([0-9a-f]{6,40})\/static\//.exec(n.getAttribute("src") || n.getAttribute("href") || "");
+      if (m && !av) av = m[1];
+    });
+    return { local: lv, assets: av };
+  })();
+  var verShown = false, verChecking = false, verAt = 0;
+  async function checkVersion() {
+    if (verShown || verChecking || document.hidden || Date.now() - verAt < 60000) return;
+    if (!myVer.local && !myVer.assets) return;
+    verChecking = true; verAt = Date.now();
+    try {
+      var r = await fetch("/api/local/version", { cache: "no-store", headers: { "Accept": "application/json" } });
+      if (r.ok) {
+        var d = await r.json();
+        var newer = (myVer.local && d.local && d.local !== myVer.local) || (myVer.assets && d.assets && d.assets !== myVer.assets);
+        if (newer) showVersionBanner(d.local + "/" + d.assets);
+      }
+    } catch (e) {}
+    verChecking = false;
+  }
+  function showVersionBanner(key) {
+    try { if (sessionStorage.getItem("fd-ver-later") === key) return; } catch (e) {}
+    if (document.getElementById("fd-newver")) return;
+    verShown = true;
+    var bar = el("div", { id: "fd-newver", class: "fd-newver", role: "status" }, [
+      el("span", { class: "fd-newver-txt", text: "En ny version av Filmkväll finns." }),
+      el("button", { type: "button", class: "fd-newver-go", text: "Uppdatera", onclick: function () { location.reload(); } }),
+      el("button", { type: "button", class: "fd-newver-x", "aria-label": "Senare", title: "Senare", text: "✕",
+        onclick: function () { try { sessionStorage.setItem("fd-ver-later", key); } catch (e) {} bar.remove(); } })
+    ]);
+    document.body.appendChild(bar);
+  }
+  setTimeout(checkVersion, 20000);
+  setInterval(checkVersion, 5 * 60000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) checkVersion(); });
+  window.addEventListener("focus", checkVersion);
+
   /* Plex-märke nere till vänster på affischerna i översikterna (Movies & TV, Upptäck, listor m.m.) */
   var plexHave = null, plexHaveAt = 0, plexHaveLoading = false;
   function loadPlexHave() {
