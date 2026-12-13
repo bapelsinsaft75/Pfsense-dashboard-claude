@@ -3210,6 +3210,10 @@ def public_detail(status, detail):
     if not detail or not _SERVICES.search(str(detail)):
         return detail
     low = str(detail).lower()
+    if "quota" in low:
+        return "Gränsen för antal önskningar är nådd just nu. Be administratören."
+    if "blockerad i seerr" in low:
+        return "Den här titeln kan inte önskas. Be administratören."
     if "seerr-användaren" in low:     # den gemensamma användaren saknas eller saknar behörighet
         if "saknar rätt" in low:
             return "Det går inte att önska den här typen av titel just nu. Be administratören."
@@ -3271,7 +3275,7 @@ async def do_request(u, mid):
                  (u["id"], mid, status, detail, row["media_type"] or "movie", seerr_id))
     requests_view.invalidate()
     conn.commit()
-    return ok({"status": status, "detail": public_detail(status, detail)}, 200 if status != "failed" else 502)
+    return ok({"status": status, "detail": detail if u["is_admin"] else public_detail(status, detail)}, 200 if status != "failed" else 502)
 
 
 async def _local_arr_request(u, row):
@@ -3304,7 +3308,7 @@ async def _local_arr_request(u, row):
     conn.commit()
     requests_view.invalidate()
     log.info("Önskan från e-postkonto %s: %s -> %s (%s)", u["id"], row["title"], kind, status)
-    return ok({"status": status, "detail": public_detail(status, detail)}, 200 if status != "failed" else 502)
+    return ok({"status": status, "detail": detail if u["is_admin"] else public_detail(status, detail)}, 200 if status != "failed" else 502)
 
 
 _last_seerr_check = {}

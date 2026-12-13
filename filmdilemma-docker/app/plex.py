@@ -1600,9 +1600,19 @@ async def send_request(movie_row, user_row=None):
                 d = _seerr_detail(st)
                 return st, "Redan önskad i Seerr – " + (d[:1].lower() + d[1:]), sid
             if r.status_code == 403 and su:
-                if shared:
-                    return "failed", f"Seerr nekade: Seerr-användaren {shared} saknar rätt att önska " + ("serier" if is_tv else "filmer"), None
-                return "failed", "Seerr nekade: ditt Seerr-konto saknar rätt att önska " + ("serier" if is_tv else "filmer"), None
+                why = ""
+                try:
+                    why = str((r.json() or {}).get("message") or "")
+                except ValueError:
+                    why = r.text[:200]
+                low = why.lower()
+                who = f"Seerr-användaren {shared}" if shared else "ditt Seerr-konto"
+                log.warning("Seerr nekade önskan (%s, tmdb %s): %s", "tv" if is_tv else "movie", tmdb_id, why or "403")
+                if "quota" in low or "limit" in low:
+                    return "failed", f"Seerr nekade: {who} har nått gränsen för antal önskningar (quota) – {why}", None
+                if "blacklist" in low or "blocklist" in low:
+                    return "failed", f"Seerr nekade: titeln är blockerad i Seerr – {why}", None
+                return "failed", f"Seerr nekade: {who} saknar rätt att önska " + ("serier" if is_tv else "filmer") + (f" – {why}" if why else ""), None
             return "failed", f"Seerr svarade {r.status_code}: {r.text[:200]}", None
         if backend == "radarr" and is_tv:
             return "pending", "Radarr hanterar inte serier – sparad i önskelistan", None
