@@ -1515,3 +1515,10 @@ dialog.dv-tr iframe{width:100%;height:100%;border:0;border-radius:14px}
 .fd-local-root .lc-kv b{font-size:18px}
 .fd-local-root .lc-status .msg{grid-column:1/-1}
 @media (max-width:640px){.fd-local-root .lc-rule{flex-direction:column;align-items:stretch}.fd-local-root .lc-days{justify-content:flex-end}}
+.fd-local-root .lc-secs{margin-top:14px;border-top:1px solid var(--hairline);padding-top:12px}
+.fd-local-root .lc-secs > b{display:block}
+.fd-local-root .lc-secs > small{display:block;color:var(--text-2);font-size:13px;margin-bottom:8px}
+.fd-local-root .lc-secbox{display:flex;flex-wrap:wrap;gap:8px}
+.fd-local-root .lc-sec{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--hairline);border-radius:999px;cursor:pointer;font-size:14px}
+.fd-local-root .lc-sec input{accent-color:var(--accent)}
+.fd-local-root .lc-sec:has(input:checked){border-color:var(--accent)}

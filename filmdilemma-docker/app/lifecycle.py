@@ -5,6 +5,9 @@ Samma tre regler som i Mediarium (egen kod, samma beteende):
   * Filmer som ingen har sett          – aldrig sedd, N dagar efter att den kom (nedladdad eller i Plex, det senare).
                                          Bara filmer som Plex faktiskt har räknas.
   * Avsnitt som setts för länge sedan  – senast sett för minst N dagar sedan.
+  * Filmer med IMDb-betyg under X       – egen regel (Filmkväll), betyg från IMDb:s datafiler, annars Radarr.
+  * Filmer med TMDB-betyg under X       – egen regel (Filmkväll), betyg från TMDB-importen, annars Radarr.
+  Filmer utan betyg matchar aldrig betygsreglerna.
 
 Aldrig: titel med en "behåll"-tagg i Radarr/Sonarr, titel som någon tryckt Behåll på, film/avsnitt som laddats
 ner igen efter att det sågs senast, och en fil med flera avsnitt om inte alla matchar.
@@ -33,6 +36,7 @@ MAX_SHELF = 200
 FRESH_SECONDS = 2 * 86400
 DAY = 86400
 RULES = ("movies_watched", "movies_unwatched", "episodes_watched")
+RATING_RULES = ("imdb_below", "tmdb_below")
 DEFAULT = {
     "enabled": False,
     "act": False,
@@ -41,8 +45,11 @@ DEFAULT = {
         "movies_watched": {"on": False, "days": 365},
         "movies_unwatched": {"on": False, "days": 180},
         "episodes_watched": {"on": False, "days": 90},
+        "imdb_below": {"on": False, "rating": 5.5},
+        "tmdb_below": {"on": False, "rating": 5.5},
         "grace_days": 14,
         "keep_tags": [],
+        "exclude_sections": [],
     },
 }
 _run_lock = threading.Lock()
@@ -65,8 +72,12 @@ def settings():
     for k in RULES:
         if isinstance(r.get(k), dict):
             out["rules"][k] = {"on": bool(r[k].get("on")), "days": _days(r[k].get("days"), out["rules"][k]["days"])}
+    for k in RATING_RULES:
+        if isinstance(r.get(k), dict):
+            out["rules"][k] = {"on": bool(r[k].get("on")), "rating": _rating(r[k].get("rating"), 5.5)}
     out["rules"]["grace_days"] = _days(r.get("grace_days"), 14)
     out["rules"]["keep_tags"] = _tags(r.get("keep_tags"))
+    out["rules"]["exclude_sections"] = _sections(r.get("exclude_sections"))
     return out
 
 
@@ -75,6 +86,23 @@ def _days(v, default):
         return max(1, min(3650, int(v)))
     except (TypeError, ValueError):
         return default
+
+
+def _rating(v, default):
+    try:
+        return round(max(0.1, min(10.0, float(str(v).replace(",", ".")))), 1)
+    except (TypeError, ValueError):
+        return default
+
+
+def _sections(v):
+    """Plex-bibliotek (nycklar) som aldrig rörs."""
+    return sorted({str(x)[:40] for x in (v or []) if isinstance(x, (str, int)) and str(x).strip()})[:100]
+
+
+def sections():
+    return [{"key": r["key"], "title": r["title"], "type": r["type"], "count": r["item_count"]}
+            for r in db.connect().execute("SELECT key, title, type, item_count FROM plex_sections ORDER BY type, title")]
 
 
 def _tags(v):
@@ -95,19 +123,24 @@ def clean_rules(r):
     for k in RULES:
         x = r.get(k) if isinstance(r.get(k), dict) else {}
         out[k] = {"on": bool(x.get("on")), "days": _days(x.get("days"), DEFAULT["rules"][k]["days"])}
+    for k in RATING_RULES:
+        x = r.get(k) if isinstance(r.get(k), dict) else {}
+        out[k] = {"on": bool(x.get("on")), "rating": _rating(x.get("rating"), DEFAULT["rules"][k]["rating"])}
     g = _days(r.get("grace_days"), 14)
     out["grace_days"] = min(365, g)
     out["keep_tags"] = _tags(r.get("keep_tags"))
+    out["exclude_sections"] = _sections(r.get("exclude_sections"))
     return out
 
 
 def rules_key(r):
-    return json.dumps({k: r[k] for k in (*RULES, "grace_days")} | {"keep_tags": sorted(t.lower() for t in r["keep_tags"])},
+    return json.dumps({k: r[k] for k in (*RULES, *RATING_RULES, "grace_days")} | {"keep_tags": sorted(t.lower() for t in r["keep_tags"]),
+                         "exclude_sections": sorted(r.get("exclude_sections") or [])},
                       sort_keys=True)
 
 
 def any_rule(r):
-    return any(r[k]["on"] for k in RULES)
+    return any(r[k]["on"] for k in (*RULES, *RATING_RULES))
 
 
 def save_settings(s):
@@ -230,15 +263,31 @@ async def candidates(rules, now=None):
     conn = db.connect()
     keep_tags = {t.lower() for t in rules["keep_tags"]}
     kept = _kept(conn)
+    excl = list(rules.get("exclude_sections") or [])
+    excl_tmdb = set()
+    if excl:
+        q = ",".join("?" * len(excl))
+        # En titel som finns i ett undantaget bibliotek rörs aldrig (även om den också finns i ett annat)
+        excl_tmdb = {r[0] for r in conn.execute(
+            f"SELECT DISTINCT tmdb_id FROM plex_items WHERE section_key IN ({q}) AND tmdb_id IS NOT NULL", excl)}
     items = []
     async with _client() as c:
         mw, mu, ew = rules["movies_watched"], rules["movies_unwatched"], rules["episodes_watched"]
-        if (mw["on"] or mu["on"]) and arr.configured("radarr"):
+        ib, tb = rules["imdb_below"], rules["tmdb_below"]
+        if (mw["on"] or mu["on"] or ib["on"] or tb["on"]) and arr.configured("radarr"):
             tags = await _tag_names(c, "radarr")
             last = {r[0]: r[1] for r in conn.execute(
                 "SELECT lid, MAX(viewed_at) FROM watch_history WHERE kind='movie' AND lid IS NOT NULL GROUP BY lid")}
             in_plex = {r[0]: r[1] or 0 for r in conn.execute(
                 "SELECT tmdb_id, MAX(added_at) FROM plex_items WHERE type='movie' AND tmdb_id IS NOT NULL GROUP BY tmdb_id")}
+            imdb_r, tmdb_r = {}, {}
+            if ib["on"]:
+                imdb_r = {r[0]: r[1] for r in conn.execute("SELECT tconst, rating FROM imdb_titles WHERE rating IS NOT NULL")}
+                imdb_ids = {r[0]: r[1] for r in conn.execute(
+                    "SELECT id, imdb_id FROM movies WHERE imdb_id IS NOT NULL AND id < ?", (db.TV_OFFSET,))}
+            if tb["on"]:
+                tmdb_r = {r[0]: r[1] for r in conn.execute(
+                    "SELECT id, vote_average FROM movies WHERE vote_count > 0 AND id < ?", (db.TV_OFFSET,))}
             for m in await _get(c, "radarr", "/api/v3/movie"):
                 f = m.get("movieFile") or {}
                 if not m.get("hasFile") or not f.get("id"):
@@ -246,22 +295,34 @@ async def candidates(rules, now=None):
                 if ("movie", m["id"]) in kept or keep_tags & {tags.get(t, "").lower() for t in m.get("tags") or []}:
                     continue
                 tmdb = m.get("tmdbId")
+                if tmdb in excl_tmdb:
+                    continue
                 got = arr._ts(f.get("dateAdded")) or 0
                 lw = last.get(tmdb)
                 title = f"{m.get('title') or '?'}" + (f" ({m['year']})" if m.get("year") else "")
                 base = {"kind": "movie", "id": m["id"], "file_id": f["id"], "series_id": None, "title": title,
                         "lid": tmdb, "ep_ids": []}
+                if lw and got > lw:       # nedladdad igen efter att den sågs: någon vill se den igen
+                    continue
+                why = []
                 if lw:
-                    if got > lw:          # nedladdad igen efter att den sågs: någon vill se den igen
-                        continue
                     if mw["on"] and lw <= now - mw["days"] * DAY:
-                        items.append(base | {"reason": f"Sågs senast för {_ago(lw, now)} dagar sedan",
-                                             "since": lw + mw["days"] * DAY})
+                        why.append((f"Sågs senast för {_ago(lw, now)} dagar sedan", lw + mw["days"] * DAY))
                 elif mu["on"] and tmdb in in_plex:
                     arrived = max(got, in_plex[tmdb] or 0)
                     if arrived and arrived <= now - mu["days"] * DAY:
-                        items.append(base | {"reason": f"Ingen har sett den på {_ago(arrived, now)} dagar",
-                                             "since": arrived + mu["days"] * DAY})
+                        why.append((f"Ingen har sett den på {_ago(arrived, now)} dagar", arrived + mu["days"] * DAY))
+                rt = m.get("ratings") or {}
+                if ib["on"]:
+                    v = imdb_r.get(m.get("imdbId") or imdb_ids.get(tmdb)) or (rt.get("imdb") or {}).get("value")
+                    if v and float(v) < ib["rating"]:
+                        why.append((f"IMDb {float(v):.1f}".replace(".", ","), got))
+                if tb["on"]:
+                    v = tmdb_r.get(tmdb) or (rt.get("tmdb") or {}).get("value")
+                    if v and float(v) < tb["rating"]:
+                        why.append((f"TMDB {float(v):.1f}".replace(".", ","), got))
+                if why:
+                    items.append(base | {"reason": " · ".join(w[0] for w in why), "since": min(w[1] for w in why)})
         if ew["on"] and arr.configured("sonarr"):
             tags = await _tag_names(c, "sonarr")
             shows = {}
@@ -274,8 +335,9 @@ async def candidates(rules, now=None):
             for s in series:
                 if ("series", s["id"]) in kept or keep_tags & {tags.get(t, "").lower() for t in s.get("tags") or []}:
                     continue
-                keys = shows.get(db.TV_OFFSET + int(s.get("tmdbId") or 0)) if s.get("tmdbId") else None
-                if not keys:
+                lid = db.TV_OFFSET + int(s.get("tmdbId") or 0) if s.get("tmdbId") else None
+                keys = shows.get(lid) if lid else None
+                if not keys or lid in excl_tmdb:
                     continue
                 q = ",".join("?" * len(keys))
                 old = conn.execute(f"SELECT 1 FROM watch_history WHERE kind='episode' AND show_key IN ({q}) "
@@ -486,6 +548,7 @@ def admin_payload():
             "dry_ok": bool(s["dry_key"]) and s["dry_key"] == rules_key(s["rules"]),
             "status": status(), "keeps": keeps(), "on_shelf": n, "watch_fresh": watch_fresh(),
             "hist_ok_at": int(db.get_meta("hist_ok_at") or 0) or None,
+            "sections": sections(),
             "radarr": arr.configured("radarr"), "sonarr": arr.configured("sonarr"),
             "limit": MAX_PER_RUN, "removed": removed_log()[:100]}
 

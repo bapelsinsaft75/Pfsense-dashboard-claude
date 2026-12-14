@@ -7247,6 +7247,8 @@
   var LC_RULES = [["movies_watched", "Filmer som setts för länge sedan", "Senast sedd för minst så här många dagar sedan."],
     ["movies_unwatched", "Filmer som ingen har sett", "Aldrig sedd, så här många dagar efter att den kom (nedladdad eller i Plex, det senare). Bara filmer som finns i Plex räknas."],
     ["episodes_watched", "Avsnitt som setts för länge sedan", "Senast sett för minst så här många dagar sedan."]];
+  var LC_RATE = [["imdb_below", "Filmer med IMDb-betyg under", "Alla filmer vars IMDb-betyg är lägre än så här, sedda eller inte. Filmer utan betyg rörs inte."],
+    ["tmdb_below", "Filmer med TMDB-betyg under", "Alla filmer vars TMDB-betyg är lägre än så här, sedda eller inte. Filmer utan betyg rörs inte."]];
   function lifecycleView(root) {
     root.classList.add("fd-narrow");
     document.title = "Library lifecycle | Filmkväll";
@@ -7259,9 +7261,11 @@
     function formRules() {
       var r = { grace_days: +inGrace.value || 14, keep_tags: inTags.value.split(",").map(function (t) { return t.trim(); }).filter(Boolean) };
       LC_RULES.forEach(function (x) { r[x[0]] = { on: rows[x[0]].on.checked, days: +rows[x[0]].days.value || 1 }; });
+      r.exclude_sections = [].slice.call(secBox.querySelectorAll("input:checked")).map(function (i) { return i.value; });
+      LC_RATE.forEach(function (x) { r[x[0]] = { on: rows[x[0]].on.checked, rating: Math.round((parseFloat(String(rows[x[0]].days.value).replace(",", ".")) || 5.5) * 10) / 10 }; });
       return r;
     }
-    function rkey(r) { return JSON.stringify([LC_RULES.map(function (x) { return [r[x[0]].on, r[x[0]].days]; }), r.grace_days, r.keep_tags.map(function (t) { return t.toLowerCase(); }).sort()]); }
+    function rkey(r) { return JSON.stringify([LC_RULES.map(function (x) { return [r[x[0]].on, r[x[0]].days]; }), LC_RATE.map(function (x) { return [r[x[0]].on, r[x[0]].rating]; }), r.grace_days, (r.exclude_sections || []).slice().sort(), r.keep_tags.map(function (t) { return t.toLowerCase(); }).sort()]); }
 
     // På/av
     var cOn = el("div", "adm-card lc-card");
@@ -7284,6 +7288,15 @@
       row.appendChild(l); row.appendChild(dl); cR.appendChild(row);
       rows[x[0]] = { on: cb, days: d };
     });
+    LC_RATE.forEach(function (x) {
+      var row = el("div", "lc-rule");
+      var l = el("label", "lc-rule-on"); var cb = el("input"); cb.type = "checkbox"; l.appendChild(cb);
+      var t = el("span"); t.appendChild(el("b", null, x[1])); t.appendChild(el("small", null, x[2])); l.appendChild(t);
+      var dl = el("label", "lc-days"); var d = el("input"); d.type = "number"; d.min = 0.1; d.max = 10; d.step = 0.1; d.inputMode = "decimal";
+      dl.appendChild(d); dl.appendChild(el("span", null, "av 10"));
+      row.appendChild(l); row.appendChild(dl); cR.appendChild(row);
+      rows[x[0]] = { on: cb, days: d };
+    });
     var g = el("div", "lc-rule");
     var gl = el("span", "lc-rule-on"); var gt = el("span"); gt.appendChild(el("b", null, "Dagar på hyllan först")); gt.appendChild(el("small", null, "Så länge ligger en titel på Försvinner snart innan den tas bort (1–365)."));
     gl.appendChild(gt);
@@ -7294,6 +7307,10 @@
     var dlist = el("datalist"); dlist.id = "lc-taglist";
     tl.appendChild(inTags); tl.appendChild(dlist); cR.appendChild(tl);
     var tagHint = el("p", "small lc-taghint"); cR.appendChild(tagHint);
+    var secWrap = el("div", "lc-secs");
+    secWrap.appendChild(el("b", null, "Rör aldrig de här biblioteken"));
+    secWrap.appendChild(el("small", null, "Filmer och serier som finns i ett ikryssat Plex-bibliotek tas aldrig bort, inte heller om de även finns i ett annat."));
+    var secBox = el("div", "lc-secbox"); secWrap.appendChild(secBox); cR.appendChild(secWrap);
     var acts = el("div", "lc-acts");
     var bDry = el("button", "btn", "Provkörning"); bDry.type = "button";
     var actL = el("label", "lc-switch lc-act"); var inAct = el("input"); inAct.type = "checkbox";
@@ -7312,7 +7329,7 @@
     function paintHint() {
       if (!state) return;
       var dirty = dryKey !== rkey(formRules());
-      var any = LC_RULES.some(function (x) { return rows[x[0]].on.checked; });
+      var any = LC_RULES.concat(LC_RATE).some(function (x) { return rows[x[0]].on.checked; });
       inAct.disabled = !state.enabled || (!state.act && (dirty || !any));
       if (state.act) actHint.textContent = "Skarpt läge är på: reglerna körs en gång per dygn. Stäng av det för att ändra reglerna – då töms hyllan och dagarna börjar om.";
       else if (!state.enabled) actHint.textContent = "Slå på Library lifecycle överst först.";
@@ -7324,6 +7341,7 @@
       state = d;
       inOn.checked = d.enabled; inAct.checked = d.act;
       LC_RULES.forEach(function (x) { rows[x[0]].on.checked = d.rules[x[0]].on; rows[x[0]].days.value = d.rules[x[0]].days; });
+      LC_RATE.forEach(function (x) { rows[x[0]].on.checked = d.rules[x[0]].on; rows[x[0]].days.value = d.rules[x[0]].rating; });
       inGrace.value = d.rules.grace_days; inTags.value = d.rules.keep_tags.join(", ");
       dryKey = d.dry_ok ? rkey(d.rules) : (dryKey && dryKey === rkey(d.rules) ? dryKey : null);
       var locked = d.act;
@@ -7331,6 +7349,15 @@
       cR.querySelectorAll("input").forEach(function (i) { if (i !== inAct) i.disabled = locked; });
       bDry.disabled = locked;
       cR.classList.toggle("lc-off", !d.enabled);
+      secBox.innerHTML = "";
+      if (!(d.sections || []).length) secBox.appendChild(el("small", null, "Inga Plex-bibliotek hittades ännu."));
+      (d.sections || []).forEach(function (sx) {
+        var l = el("label", "lc-sec"); var cb = el("input"); cb.type = "checkbox"; cb.value = sx.key; cb.disabled = d.act;
+        cb.checked = (d.rules.exclude_sections || []).indexOf(sx.key) >= 0;
+        cb.addEventListener("change", paintHint);
+        l.appendChild(cb); l.appendChild(el("span", null, (sx.type === "show" ? "📺 " : "🎬 ") + sx.title + (sx.count != null ? " (" + sx.count + ")" : "")));
+        secBox.appendChild(l);
+      });
       if (d.tags) { dlist.innerHTML = ""; d.tags.forEach(function (t) { var o = el("option"); o.value = t; dlist.appendChild(o); }); }
       tagHint.textContent = d.tags && d.tags.length ? "Taggar som finns: " + d.tags.join(", ") : "";
       health.innerHTML = "";
@@ -7390,7 +7417,7 @@
         post({ act: false }, "Skarpt läge är av. Hyllan är tömd.");
       }
     });
-    [inGrace, inTags].concat(LC_RULES.reduce(function (a, x) { return a.concat([rows[x[0]].on, rows[x[0]].days]); }, [])).forEach(function (i) {
+    [inGrace, inTags].concat(LC_RULES.concat(LC_RATE).reduce(function (a, x) { return a.concat([rows[x[0]].on, rows[x[0]].days]); }, [])).forEach(function (i) {
       i.addEventListener("input", paintHint); i.addEventListener("change", paintHint);
     });
     bDry.addEventListener("click", async function () {
