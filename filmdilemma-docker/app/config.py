@@ -50,6 +50,10 @@ PFSENSE_URL = env("PFSENSE_URL").rstrip("/")
 STREAMFORGE_URL = env("STREAMFORGE_URL").strip().rstrip("/")
 if not re.fullmatch(r"https?://[A-Za-z0-9.\-]+(:\d+)?(/[^\s\"'<>]*)?", STREAMFORGE_URL or ""):
     STREAMFORGE_URL = ""
+# Mediarium (adminsidan /mediarium visar den inbäddad, likt StreamForge).
+MEDIARIUM_URL = env("MEDIARIUM_URL").strip().rstrip("/")
+if not re.fullmatch(r"https?://[A-Za-z0-9.\-]+(:\d+)?(/[^\s\"'<>]*)?", MEDIARIUM_URL or ""):
+    MEDIARIUM_URL = ""
 # Nattlig kontroll av Plex-konton (lokal tid i TZ, standard Europe/Stockholm): timme 0–23
 TZ = env("TZ", "Europe/Stockholm") or "Europe/Stockholm"
 NIGHTLY_HOUR = int(env("NIGHTLY_HOUR", "3") or 3)

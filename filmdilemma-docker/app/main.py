@@ -725,7 +725,20 @@ async def local_streamforge(request):
     u, e = _require_admin(request)
     if e:
         return e
-    url = config.STREAMFORGE_URL
+    return await _embed_status(request, config.STREAMFORGE_URL)
+
+
+@route("/api/local/mediarium", methods=("GET",))
+async def local_mediarium(request):
+    """Admin: adress till Mediarium och om den svarar / får visas inbäddad på Filmkväll."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    return await _embed_status(request, config.MEDIARIUM_URL)
+
+
+async def _embed_status(request, url):
+    """Svarar tjänsten på url, och får den visas i en ram på Filmkväll?"""
     if not url:
         return ok({"configured": False})
     up, embeddable, why = None, None, None
@@ -6184,9 +6197,13 @@ def _inline_script_hashes(path):
 
 
 def _sf_frame_src():
-    """StreamForge får visas i en ram på adminsidan /streamforge."""
-    m = re.match(r"(https?://[^/]+)", config.STREAMFORGE_URL or "")
-    return " " + m.group(1) if m else ""
+    """StreamForge och Mediarium får visas i en ram på adminsidorna /streamforge och /mediarium."""
+    out = []
+    for url in (config.STREAMFORGE_URL, config.MEDIARIUM_URL):
+        m = re.match(r"(https?://[^/]+)", url or "")
+        if m and m.group(1) not in out:
+            out.append(m.group(1))
+    return "".join(" " + o for o in out)
 
 
 def content_security_policy():

@@ -3006,7 +3006,7 @@
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
       [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Torrents"], [/^\/slumpa\/?$/, "Slumpa"],
-      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera-betyg/, "Importera betyg"], [/^\/mina-listor/, "Mina listor"], [/^\/filmserier/, "Filmserier"], [/^\/maraton/, "Maraton"], [/^\/jamfor/, "Jämför"], [/^\/topplistor/, "Topplistor"], [/^\/filmgata/, "Dagens filmgåta"], [/^\/smaktest/, "Smaktest"], [/^\/smakposter/, "Smakposter"], [/^\/senast-visade/, "Senast visade"], [/^\/lists\//, "Lista"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/streamforge/, "StreamForge"], [/^\/uppdatera/, "Uppdatera"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
+      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera-betyg/, "Importera betyg"], [/^\/mina-listor/, "Mina listor"], [/^\/filmserier/, "Filmserier"], [/^\/maraton/, "Maraton"], [/^\/jamfor/, "Jämför"], [/^\/topplistor/, "Topplistor"], [/^\/filmgata/, "Dagens filmgåta"], [/^\/smaktest/, "Smaktest"], [/^\/smakposter/, "Smakposter"], [/^\/senast-visade/, "Senast visade"], [/^\/lists\//, "Lista"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/streamforge/, "StreamForge"], [/^\/mediarium/, "Mediarium"], [/^\/uppdatera/, "Uppdatera"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
     var showAll = false;
@@ -6768,19 +6768,27 @@
     dlg.showModal();
   }
 
-  /* ---------- StreamForge (admin): toppmenyn kvar, StreamForge fyller resten ---------- */
-  async function streamforgeView(root) {
-    document.title = "StreamForge · Filmkväll";
+  /* ---------- StreamForge / Mediarium (admin): toppmenyn kvar, tjänsten fyller resten ---------- */
+  var EMBEDS = {
+    streamforge: { name: "StreamForge", api: "/api/local/streamforge", env: "STREAMFORGE_URL", example: "https://streamforge.blomback.me", proxyHint: "" },
+    mediarium: { name: "Mediarium", api: "/api/local/mediarium", env: "MEDIARIUM_URL", example: "https://mediarium.blomback.me",
+      proxyHint: " Mediarium tillåter aldrig att visas i en ram. Vill du ha den inbäddad måste din reverse proxy ta bort rubrikerna X-Frame-Options och frame-ancestors för Mediarium." }
+  };
+  function streamforgeView(root) { return embedView(root, EMBEDS.streamforge); }
+  function mediariumView(root) { return embedView(root, EMBEDS.mediarium); }
+  async function embedView(root, cfg) {
+    var N = cfg.name;
+    document.title = N + " · Filmkväll";
     root.classList.add("fd-sf-root");
     document.documentElement.classList.add("fd-sf-page");
     var bar = el("div", "fd-sf-bar");
     var dot = el("span", "fd-sf-dot"); dot.setAttribute("aria-hidden", "true");
-    var name = el("span", "fd-sf-name", "StreamForge");
+    var name = el("span", "fd-sf-name", N);
     var state = el("span", "fd-sf-state");
     var sp = el("span", "fd-sf-sp");
     var reload = el("button", "fd-sf-btn", "⟳ Ladda om"); reload.type = "button";
     var open = el("a", "fd-sf-btn", "↗ Öppna i ny flik"); open.target = "_blank"; open.rel = "noopener";
-    open.setAttribute("aria-label", "Öppna StreamForge i ny flik");
+    open.setAttribute("aria-label", "Öppna " + N + " i ny flik");
     bar.appendChild(dot); bar.appendChild(name); bar.appendChild(state); bar.appendChild(sp); bar.appendChild(reload); bar.appendChild(open);
     var area = el("div", "fd-sf-area");
     root.appendChild(bar); root.appendChild(area);
@@ -6811,7 +6819,7 @@
       card.appendChild(el("p", null, text));
       var acts = el("div", "fd-sf-acts");
       if (url) {
-        var a = el("a", "btn primary", "↗ Öppna StreamForge"); a.href = url; a.target = "_blank"; a.rel = "noopener";
+        var a = el("a", "btn primary", "↗ Öppna " + N); a.href = url; a.target = "_blank"; a.rel = "noopener";
         acts.appendChild(a);
       }
       var again = el("button", "btn", "⟳ Försök igen"); again.type = "button";
@@ -6822,29 +6830,29 @@
     var info = null;
     async function load() {
       paint("wait", "kollar …");
-      try { info = await api("/api/local/streamforge"); }
-      catch (e) { paint("down", ""); fallback("StreamForge", e.message, null); return; }
+      try { info = await api(cfg.api); }
+      catch (e) { paint("down", ""); fallback(N, e.message, null); return; }
       if (!info.configured) {
         paint("off", "inte inställd"); open.hidden = true; reload.hidden = true;
-        fallback("StreamForge är inte inställd",
-          "Lägg in adressen till StreamForge som STREAMFORGE_URL på filmkvall-containern i Unraid (till exempel https://streamforge.blomback.me) och starta om containern.", null);
+        fallback(N + " är inte inställd",
+          "Lägg in adressen till " + N + " som " + cfg.env + " på filmkvall-containern i Unraid (till exempel " + cfg.example + ") och starta om containern.", null);
         return;
       }
       open.hidden = false; reload.hidden = false; open.href = info.url;
       if (info.embeddable === false) {
         paint(info.up ? "up" : "down", info.up ? "svarar" : "");
-        fallback("StreamForge", "StreamForge vill inte visas inuti en annan sida. Öppna den i en egen flik i stället." +
-          (info.why ? " (StreamForge skickar: " + info.why + ")" : ""), info.url);
+        fallback(N, N + " vill inte visas inuti en annan sida. Öppna den i en egen flik i stället." +
+          (info.why ? " (" + N + " skickar: " + info.why + ")" : "") + cfg.proxyHint, info.url);
         return;
       }
       paint(info.up === false ? "down" : info.up ? "up" : "wait", info.up === false ? "svarar inte" : info.up ? "svarar" : "");
       if (info.up === false) {
-        fallback("StreamForge", "StreamForge svarar inte just nu. Kontrollera att containern är igång i Unraid.", info.url);
+        fallback(N, N + " svarar inte just nu. Kontrollera att containern är igång i Unraid.", info.url);
         return;
       }
       area.innerHTML = "";
       var fr = el("iframe", "fd-sf-frame");
-      fr.src = info.url + "/"; fr.title = "StreamForge";
+      fr.src = info.url + "/"; fr.title = N;
       fr.setAttribute("referrerpolicy", "no-referrer");
       fr.setAttribute("allow", "fullscreen; clipboard-write");
       area.appendChild(fr);
@@ -6860,7 +6868,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|smaktest|smakposter|senast-visade|streamforge|uppdatera|movies\/\d+(-[^/]*)?|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|smaktest|smakposter|senast-visade|streamforge|mediarium|uppdatera|movies\/\d+(-[^/]*)?|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
   /* Fliktiteln: appens egna sidor har engelska titlar ("Movie Discovery, Ratings & Lists | Filmkväll").
      Där står det bara Filmkväll; våra egna vyer sätter svenska titlar själva och lämnas i fred. */
@@ -6956,6 +6964,7 @@
     else if (p === "/kontakt") job = contactView(root);
     else if (p === "/meddelanden") job = inboxView(root);
     else if (p === "/streamforge") job = streamforgeView(root);
+    else if (p === "/mediarium") job = mediariumView(root);
     else if ((m = /^\/movies\/(\d+)(?:-[^/]*)?$/.exec(p))) job = detailView(root, Number(m[1]));
     else if (p === "/konto") job = accountView(root);
     else if (p === "/ditt-filmar") job = statsView(root);
