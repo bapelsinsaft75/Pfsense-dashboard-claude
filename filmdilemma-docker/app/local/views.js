@@ -4193,9 +4193,54 @@
       b.addEventListener("click", function () { period = p[0]; load(); });
       chipEls[p[0]] = b; head.appendChild(b);
     });
+    // Egen period: start- och slutdatum, aldrig före första dagen med historik
+    var rangeBtn = el("button", "tab", "📅 Välj datum"); rangeBtn.type = "button";
+    rangeBtn.setAttribute("aria-expanded", "false");
+    chipEls.custom = rangeBtn; head.appendChild(rangeBtn);
     head.appendChild(el("span", "st-grow"));
     head.appendChild(syncBtn);
-    pane.appendChild(head); pane.appendChild(body);
+    var range = el("form", "st-range"); range.hidden = true; range.noValidate = true;
+    var firstNote = el("p", "st-range-first");
+    var fromIn = el("input"); fromIn.type = "date"; fromIn.required = true;
+    var toIn = el("input"); toIn.type = "date"; toIn.required = true;
+    function lab(text, input) { var l = el("label", "st-range-f"); l.appendChild(el("span", null, text)); l.appendChild(input); return l; }
+    var fromStart = el("button", "btn small-btn", "Från första dagen"); fromStart.type = "button";
+    var applyBtn = el("button", "btn primary small-btn", "Visa"); applyBtn.type = "submit";
+    var rangeErr = el("p", "small st-range-err");
+    var row = el("div", "st-range-row");
+    row.appendChild(lab("Startdatum", fromIn)); row.appendChild(lab("Slutdatum", toIn)); row.appendChild(fromStart); row.appendChild(applyBtn);
+    range.appendChild(firstNote); range.appendChild(row); range.appendChild(rangeErr);
+    var limits = { first: null, today: null }, custom = { from: null, to: null };
+    function svDate(iso) {
+      var p = String(iso || "").split("-");
+      return p.length === 3 ? new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString("sv-SE", { day: "numeric", month: "long", year: "numeric" }) : "";
+    }
+    function setLimits(d) {
+      limits.first = d.first_day || d.today; limits.today = d.today;
+      fromIn.min = toIn.min = limits.first; fromIn.max = toIn.max = limits.today;
+      firstNote.textContent = d.first_day ? "Första möjliga datum: " + svDate(d.first_day) + " (den första tittningen i historiken)"
+                                         : "Ingen historik än – hämta eller importera historik först.";
+      if (!fromIn.value) fromIn.value = d.from && d.from >= limits.first ? d.from : limits.first;
+      if (!toIn.value) toIn.value = d.to || limits.today;
+    }
+    rangeBtn.addEventListener("click", function () {
+      range.hidden = !range.hidden; rangeBtn.setAttribute("aria-expanded", range.hidden ? "false" : "true");
+      if (!range.hidden) fromIn.focus();
+    });
+    fromStart.addEventListener("click", function () { if (limits.first) fromIn.value = limits.first; });
+    fromIn.addEventListener("change", function () { if (fromIn.value) toIn.min = fromIn.value; });
+    range.addEventListener("submit", function (e) {
+      e.preventDefault(); rangeErr.textContent = "";
+      var a = fromIn.value, b = toIn.value;
+      if (!a || !b) { rangeErr.textContent = "Välj både start- och slutdatum."; return; }
+      var moved = false;
+      if (limits.first && a < limits.first) { a = limits.first; fromIn.value = a; moved = true; }
+      if (limits.today && b > limits.today) { b = limits.today; toIn.value = b; }
+      if (b < a) { rangeErr.textContent = "Slutdatumet kan inte vara före startdatumet."; return; }
+      if (moved) rangeErr.textContent = "Det finns ingen statistik före " + svDate(limits.first) + ", så startdatumet ändrades till det.";
+      custom.from = a; custom.to = b; period = "custom"; load();
+    });
+    pane.appendChild(head); pane.appendChild(range); pane.appendChild(body);
     pane.appendChild(tautulliCard(function () { load(); }));
     syncBtn.addEventListener("click", async function () {
       syncBtn.disabled = true; syncBtn.textContent = "Hämtar …";
@@ -4213,9 +4258,12 @@
       Object.keys(chipEls).forEach(function (k) { chipEls[k].classList.toggle("active", k === period); });
       body.innerHTML = ""; body.appendChild(el("p", "small", "Laddar …"));
       var d;
-      try { d = await api("/api/local/admin/stats?period=" + period); }
+      var q = period === "custom" ? "custom&from=" + custom.from + "&to=" + custom.to : period;
+      try { d = await api("/api/local/admin/stats?period=" + q); }
       catch (e) { body.innerHTML = ""; body.appendChild(el("p", "msg error", e.message)); return; }
       body.innerHTML = "";
+      setLimits(d);
+      rangeBtn.textContent = period === "custom" ? "📅 " + svDate(d.from) + " – " + svDate(d.to) : "📅 Välj datum";
       var k = el("div", "st-kpis");
       [[d.kpi.active + " av " + d.kpi.users, "aktiva användare"], [stHours(d.kpi.hours), "tittat totalt"],
        [d.kpi.site_pct == null ? "–" : d.kpi.site_pct + " %", "spelat på sidan"], [stNum(d.kpi.new_titles), "nya titlar"]].forEach(function (x) {

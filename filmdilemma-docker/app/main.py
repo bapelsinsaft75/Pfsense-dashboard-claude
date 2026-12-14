@@ -13,6 +13,7 @@ import random
 import re
 import shutil
 import sys
+import datetime
 import time
 
 import httpx
@@ -3725,9 +3726,18 @@ async def local_admin_stats(request):
     if e:
         return e
     period = request.query_params.get("period") or "30"
-    if period not in ("7", "30", "year"):
+    start = end = None
+    if period == "custom":
+        try:
+            start = datetime.date.fromisoformat(request.query_params.get("from") or "")
+            end = datetime.date.fromisoformat(request.query_params.get("to") or "")
+        except ValueError:
+            return err("Välj ett giltigt start- och slutdatum.", 400)
+        if end < start:
+            return err("Slutdatumet kan inte vara före startdatumet.", 400)
+    elif period not in ("7", "30", "year"):
         period = "30"
-    return ok(await asyncio.to_thread(stats.admin_stats, period))
+    return ok(await asyncio.to_thread(stats.admin_stats, period, start, end))
 
 
 @route("/api/local/admin/stats/sync", methods=("POST",))

@@ -1399,3 +1399,12 @@ dialog.dv-tr iframe{width:100%;height:100%;border:0;border-radius:14px}
 .tt-form button { flex: 0 0 auto; }
 .tt-form input { flex: 1 1 200px; min-width: 0; }
 .tt-status.error { color: var(--fd-bad, #f87171); }
+
+/* Adminstatistik: egen period */
+.st-range { background: var(--surface); border: 1px solid var(--hairline); border-radius: 12px; padding: 12px 14px; margin: 0 0 12px; }
+.st-range-first { margin: 0 0 10px; font-weight: 600; color: var(--text-1, #fff); }
+.st-range-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.st-range-f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+.st-range-f input { min-width: 150px; color-scheme: dark; }
+.st-range-err { margin: 8px 0 0; color: var(--fd-bad, #f87171); }
+.st-range-err:empty { display: none; }

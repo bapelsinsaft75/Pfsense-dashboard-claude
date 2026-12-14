@@ -375,16 +375,31 @@ def user_stats(user_id, year=None):
     }
 
 
-def admin_stats(period):
-    """Adminens översikt. period: "7", "30" eller "year"."""
+def _day_start(d):
+    return int(datetime.datetime(d.year, d.month, d.day, tzinfo=_tz()).timestamp())
+
+
+def admin_stats(period, start=None, end=None):
+    """Adminens översikt. period: "7", "30", "year" eller "custom" (start/end: datum, båda dagarna med)."""
     conn = db.connect()
     now = int(time.time())
-    if period == "year":
+    first_ts = conn.execute("SELECT MIN(viewed_at) FROM watch_history").fetchone()[0]
+    today = _local(now).date()
+    first_day = _local(first_ts).date() if first_ts else today
+    until = None
+    if period == "custom":
+        a = max(first_day, min(start or first_day, today))
+        b = max(a, min(end or today, today))
+        since, until = _day_start(a), _day_start(b + datetime.timedelta(days=1))
+        last_day = b
+    elif period == "year":
         since = _year_bounds(_local(now).year)[0]
+        last_day = today
     else:
         since = now - int(period) * 86400
-    days = max(1, (now - since + 86399) // 86400)
-    rows = _history(conn, since)
+        last_day = today
+    days = max(1, (last_day - _local(since).date()).days + 1)
+    rows = _history(conn, since, until)
     users = {r["id"]: r for r in conn.execute("SELECT id, username, auth, plex_id FROM users")}
 
     # Spelat på sidan: egna poster, eller Plex-poster där samma person startade samma titel här strax innan
@@ -398,11 +413,11 @@ def admin_stats(period):
             r["_site"] = True
             on_site += 1
 
-    tz_today = _local(now).date()
+    tz_today = last_day
     per = {}
     for r in rows:
         u = per.setdefault(r["user_id"], {"ms": 0, "movies": 0, "episodes": 0, "last": 0, "site": 0,
-                                          "daily": [0] * min(days, 366)})
+                                          "daily": [0] * days})
         u["ms"] += r["duration_ms"] or 0
         u["movies" if r["kind"] == "movie" else "episodes"] += 1
         u["last"] = max(u["last"], r["viewed_at"])
@@ -414,8 +429,9 @@ def admin_stats(period):
     for uid, u in sorted(per.items(), key=lambda kv: -kv[1]["ms"]):
         x = users.get(uid)
         daily = u["daily"]
-        if len(daily) > 60:                     # veckosummor för långa perioder
-            daily = [sum(daily[i:i + 7]) for i in range(0, len(daily), 7)]
+        if len(daily) > 60:                     # vecko- (eller längre) summor för långa perioder
+            step = 7 if len(daily) <= 420 else -(-len(daily) // 60)
+            daily = [sum(daily[i:i + step]) for i in range(0, len(daily), step)]
         user_rows.append({"id": uid, "name": x["username"] if x else "?", "hours": _hours(u["ms"]),
                           "movies": u["movies"], "episodes": u["episodes"], "last": u["last"],
                           "site_pct": round(100 * u["site"] / max(1, u["movies"] + u["episodes"])),
@@ -439,8 +455,8 @@ def admin_stats(period):
                         "kind": r["kind"]})
 
     # Nya titlar under perioden
-    new_titles = conn.execute("SELECT COUNT(DISTINCT COALESCE(tmdb_id, rating_key)) FROM plex_items WHERE added_at>=?",
-                              (since,)).fetchone()[0]
+    new_titles = conn.execute("SELECT COUNT(DISTINCT COALESCE(tmdb_id, rating_key)) FROM plex_items WHERE added_at>=? "
+                              "AND added_at<?", (since, until or 2 ** 40)).fetchone()[0]
 
     # Ingen har sett: tillagda för mer än 90 dagar sedan, aldrig spelade (av någon, någonsin)
     seen = {r[0] for r in conn.execute("SELECT DISTINCT lid FROM watch_history WHERE lid IS NOT NULL")}
@@ -463,14 +479,16 @@ def admin_stats(period):
     total_titles = conn.execute("SELECT COUNT(DISTINCT COALESCE(tmdb_id, rating_key)) FROM plex_items").fetchone()[0]
 
     return {
-        "period": period, "since": since,
+        "period": period, "since": since, "until": until,
+        "from": _local(since).date().isoformat(), "to": last_day.isoformat(),
+        "first_day": first_day.isoformat() if first_ts else None, "today": today.isoformat(),
         "kpi": {"active": len(per), "users": len(users), "hours": _hours(sum(r["duration_ms"] or 0 for r in rows)),
                 "plays": len(rows), "site_pct": round(100 * on_site / len(rows)) if rows else None,
                 "new_titles": new_titles},
         "users": user_rows, "popular": popular,
         "unwatched": {"count": len(unwatched), "of": total_titles, "items": unwatched[:60],
                       "ready": have_history},
-        "history_since": conn.execute("SELECT MIN(viewed_at) FROM watch_history").fetchone()[0],
+        "history_since": first_ts,
     }
 
 
