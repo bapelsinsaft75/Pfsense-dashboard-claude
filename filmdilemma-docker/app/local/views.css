@@ -1391,3 +1391,11 @@ dialog.dv-tr iframe{width:100%;height:100%;border:0;border-radius:14px}
 /* Torrents: filter på källa (flöde) */
 .fd-local-root .tr-fhead2{margin-top:14px}
 .fd-local-root .tr-srcs{flex-wrap:wrap;gap:8px}
+
+/* Tautulli-import (adminfliken Statistik) */
+.st-card.tt-card { display: block; margin-top: 18px; }
+.tt-card > h3 { margin-bottom: 6px; }
+.tt-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; max-width: 720px; }
+.tt-form button { flex: 0 0 auto; }
+.tt-form input { flex: 1 1 200px; min-width: 0; }
+.tt-status.error { color: var(--fd-bad, #f87171); }

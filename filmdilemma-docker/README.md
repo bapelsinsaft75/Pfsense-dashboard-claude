@@ -141,6 +141,7 @@ docker build -t filmdilemma-local .
 | Importera fler TV-serier | `docker exec -e MAX_SHOWS=10000 filmdilemma python -m app.tmdb_import --tv` |
 | Uppdatera befintliga filmer | `docker exec filmdilemma python -m app.tmdb_import --refresh` |
 | Synka Plex direkt | Knappen **Synka nu** på *Plex → Alla bibliotek* (admin synkar biblioteken, övriga sin sett-historik). Annars automatiskt var 12:e timme |
+| Importera historik från Tautulli | *Användare → Statistik → Importera historik från Tautulli*: skriv Tautullis adress (t.ex. `http://192.168.1.10:8181`) och API-nyckeln (Tautulli → Settings → Web Interface). Allt Tautulli räknar som sett läggs in i statistiken och Ditt filmår. Det som Plex-historiken redan har (samma konto och titel inom tre dagar) hoppas över, och en ny import lägger bara till det som är nytt. Nyckeln sparas inte |
 | Börja om från noll | Stoppa containern och ta bort `/mnt/user/appdata/filmdilemma` |
 
 All data (filmer, användare, betyg, önskningar) ligger i `/mnt/user/appdata/filmdilemma/filmdilemma.db`.

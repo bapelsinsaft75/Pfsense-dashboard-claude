@@ -3744,6 +3744,31 @@ async def local_admin_stats_sync(request):
     return ok({"added": n})
 
 
+@route("/api/local/admin/tautulli", methods=("GET",))
+def local_admin_tautulli(request):
+    """Admin: status för importen från Tautulli."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    from . import tautulli_import
+    return ok(tautulli_import.status())
+
+
+@route("/api/local/admin/tautulli", methods=("POST",))
+async def local_admin_tautulli_start(request):
+    """Admin: läs in Tautullis tittarhistorik i statistiken. {url, key} – nyckeln sparas inte."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    from . import tautulli_import
+    body = await body_json(request) or {}
+    try:
+        tautulli_import.start(body.get("url"), body.get("key"))
+    except tautulli_import.TautulliError as ex:
+        return err(str(ex), 400)
+    return ok(tautulli_import.status())
+
+
 @route("/api/local/requests/share-users", methods=("GET",))
 def local_request_share_users(request):
     """Admin: användare som ett önskemål kan visas för."""

@@ -4133,6 +4133,53 @@
   }
   window.fdOpenWrapped = openWrapped;
 
+  /* Importera tittarhistorik från Tautulli (adminfliken Statistik) */
+  function tautulliCard(onDone) {
+    var c = stCard("Importera historik från Tautulli");
+    c.classList.add("tt-card");
+    c.appendChild(el("p", "small", "Läser in Tautullis tittarhistorik i statistiken, så att Ditt filmår och statistiken går längre bakåt. " +
+      "Det som Plex-historiken redan har räknas inte två gånger, och en ny import lägger bara till det som är nytt. API-nyckeln sparas inte."));
+    var f = el("form", "tt-form");
+    var url = el("input"); url.type = "url"; url.placeholder = "http://192.168.1.10:8181"; url.setAttribute("aria-label", "Tautullis adress");
+    var key = el("input"); key.type = "password"; key.autocomplete = "off"; key.placeholder = "API-nyckel"; key.setAttribute("aria-label", "Tautullis API-nyckel");
+    var go = el("button", "btn primary", "Importera"); go.type = "submit";
+    f.appendChild(url); f.appendChild(key); f.appendChild(go);
+    c.appendChild(f);
+    c.appendChild(el("p", "small tt-hint", "API-nyckeln finns i Tautulli under Settings → Web Interface → API key."));
+    var st = el("p", "small tt-status"); c.appendChild(st);
+    var timer = null;
+    function when(ts) { return ts ? new Date(ts * 1000).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" }) : ""; }
+    function paint(d) {
+      if (d.url && !url.value) url.value = d.url;
+      go.disabled = !!d.running;
+      st.classList.toggle("error", !!d.error && !d.running);
+      if (d.running) st.textContent = "Importerar … " + stNum(d.read) + (d.total ? " av " + stNum(d.total) : "") + " lästa, " + stNum(d.imported) + " tillagda.";
+      else if (d.error) st.textContent = d.error;
+      else if (d.finished) st.textContent = "Senaste import " + when(d.finished) + ": " + stNum(d.imported) + " tittningar tillagda, " +
+        stNum(d.skipped) + " fanns redan eller räknas inte som sedda." +
+        (d.unknown_users ? " " + d.unknown_users + " Plex-konton har inte loggat in på Filmkväll än – deras historik syns när de gör det." : "");
+      else st.textContent = "";
+    }
+    async function poll() {
+      clearTimeout(timer);
+      if (!c.isConnected && timer !== null) return;
+      var d; try { d = await api("/api/local/admin/tautulli"); } catch (e) { return; }
+      paint(d);
+      if (d.running) timer = setTimeout(poll, 1500);
+      else if (timer !== null) { timer = null; onDone && onDone(); }
+    }
+    f.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      go.disabled = true; st.classList.remove("error"); st.textContent = "Startar …";
+      try {
+        var d = await api("/api/local/admin/tautulli", { method: "POST", body: JSON.stringify({ url: url.value.trim(), key: key.value.trim() }) });
+        key.value = ""; paint(d); timer = setTimeout(poll, 1000);
+      } catch (ex) { go.disabled = false; st.classList.add("error"); st.textContent = ex.message; }
+    });
+    poll();
+    return c;
+  }
+
   /* Adminfliken Statistik */
   function adminStatsPane(pane) {
     var loaded = false, period = "30";
@@ -4149,6 +4196,7 @@
     head.appendChild(el("span", "st-grow"));
     head.appendChild(syncBtn);
     pane.appendChild(head); pane.appendChild(body);
+    pane.appendChild(tautulliCard(function () { load(); }));
     syncBtn.addEventListener("click", async function () {
       syncBtn.disabled = true; syncBtn.textContent = "Hämtar …";
       try { var r = await api("/api/local/admin/stats/sync", { method: "POST" }); syncBtn.textContent = r.added ? r.added + " nya" : "Inget nytt"; load(); }
