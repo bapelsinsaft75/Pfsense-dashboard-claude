@@ -36,7 +36,7 @@ from . import calendar_view
 from . import swipe
 from . import newsletter
 from . import torrents
-from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv
+from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv, activity
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import, list_import, explore, plexcoll, riddle, prefs, taste
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url)
@@ -727,15 +727,6 @@ async def local_streamforge(request):
     if e:
         return e
     return await _embed_status(request, config.STREAMFORGE_URL)
-
-
-@route("/api/local/mediarium", methods=("GET",))
-async def local_mediarium(request):
-    """Admin: adress till Mediarium och om den svarar / får visas inbäddad på Filmkväll."""
-    u, e = _require_admin(request)
-    if e:
-        return e
-    return await _embed_status(request, config.MEDIARIUM_URL)
 
 
 async def _embed_status(request, url):
@@ -3725,6 +3716,14 @@ async def local_admin_stats(request):
     u, e = _require_admin(request)
     if e:
         return e
+    p, e = _stats_period(request)
+    if e:
+        return e
+    return ok(await asyncio.to_thread(stats.admin_stats, *p))
+
+
+def _stats_period(request):
+    """?period=7|30|90|365|year|all|custom (&from=&to=) -> ((period, start, end), fel)."""
     period = request.query_params.get("period") or "30"
     start = end = None
     if period == "custom":
@@ -3732,12 +3731,50 @@ async def local_admin_stats(request):
             start = datetime.date.fromisoformat(request.query_params.get("from") or "")
             end = datetime.date.fromisoformat(request.query_params.get("to") or "")
         except ValueError:
-            return err("Välj ett giltigt start- och slutdatum.", 400)
+            return None, err("Välj ett giltigt start- och slutdatum.", 400)
         if end < start:
-            return err("Slutdatumet kan inte vara före startdatumet.", 400)
-    elif period not in ("7", "30", "year"):
+            return None, err("Slutdatumet kan inte vara före startdatumet.", 400)
+    elif period not in ("7", "30", "90", "365", "year", "all"):
         period = "30"
-    return ok(await asyncio.to_thread(stats.admin_stats, period, start, end))
+    return (period, start, end), None
+
+
+@route("/api/local/admin/stats/home", methods=("GET",))
+async def local_admin_stats_home(request):
+    """Admin: översikten (topplistor, senast sett, bibliotek, nyligen tillagt)."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    p, e = _stats_period(request)
+    if e:
+        return e
+    return ok(await asyncio.to_thread(stats.home, *p))
+
+
+@route("/api/local/admin/stats/graphs", methods=("GET",))
+async def local_admin_stats_graphs(request):
+    """Admin: graferna. &user=<id> för en användare."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    p, e = _stats_period(request)
+    if e:
+        return e
+    uid = request.query_params.get("user")
+    uid = int(uid) if uid and uid.isdigit() else None
+    return ok(await asyncio.to_thread(stats.graphs, *p, uid))
+
+
+@route("/api/local/admin/stats/activity", methods=("GET",))
+async def local_admin_stats_activity(request):
+    """Admin: pågående uppspelningar i Plex (Tittar just nu)."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    sessions = await activity.current()
+    return ok({"sessions": sessions, "bandwidth": sum(s["bandwidth"] or 0 for s in sessions),
+               "transcodes": sum(1 for s in sessions if s["decision"] == "transcode"),
+               "polling": config.ACTIVITY_POLL_SECONDS > 0})
 
 
 @route("/api/local/admin/stats/sync", methods=("POST",))
@@ -6167,6 +6204,7 @@ async def lifespan(app):
     if plex.configured():
         _start_thread(plex.sync_loop, "plex-sync")
         _start_thread(plex.watch_loop, "plex-bevakning")
+        _start_thread(activity.loop, "plex-aktivitet")
     if tmdb_import.configured():
         _start_thread(tmdb_import.refresh_loop, "tmdb-nya-filmer")
     if pfsense.configured():
@@ -6232,9 +6270,9 @@ def _inline_script_hashes(path):
 
 
 def _sf_frame_src():
-    """StreamForge och Mediarium får visas i en ram på adminsidorna /streamforge och /mediarium."""
+    """StreamForge får visas i en ram på adminsidan /streamforge."""
     out = []
-    for url in (config.STREAMFORGE_URL, config.MEDIARIUM_URL):
+    for url in (config.STREAMFORGE_URL,):
         m = re.match(r"(https?://[^/]+)", url or "")
         if m and m.group(1) not in out:
             out.append(m.group(1))

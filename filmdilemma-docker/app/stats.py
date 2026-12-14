@@ -179,6 +179,11 @@ async def sync_history(full=False):
                             AND p.tmdb_id IS NOT NULL LIMIT 1) WHERE lid IS NULL""")
     if added:
         log.info("Tittarhistorik: %d nya poster", added)
+    try:
+        from . import activity
+        activity.enrich(conn)
+    except Exception as e:  # noqa: BLE001
+        log.info("Kunde inte koppla plattform/strömtyp till historiken: %s", e)
     return added
 
 
@@ -379,9 +384,8 @@ def _day_start(d):
     return int(datetime.datetime(d.year, d.month, d.day, tzinfo=_tz()).timestamp())
 
 
-def admin_stats(period, start=None, end=None):
-    """Adminens översikt. period: "7", "30", "year" eller "custom" (start/end: datum, båda dagarna med)."""
-    conn = db.connect()
+def _range(conn, period, start=None, end=None):
+    """(since, until, sista dagen, första tittningen, första dagen, i dag) för en period."""
     now = int(time.time())
     first_ts = conn.execute("SELECT MIN(viewed_at) FROM watch_history").fetchone()[0]
     today = _local(now).date()
@@ -395,9 +399,19 @@ def admin_stats(period, start=None, end=None):
     elif period == "year":
         since = _year_bounds(_local(now).year)[0]
         last_day = today
+    elif period == "all":
+        since, last_day = _day_start(first_day), today
     else:
         since = now - int(period) * 86400
         last_day = today
+    return since, until, last_day, first_ts, first_day, today
+
+
+def admin_stats(period, start=None, end=None):
+    """Adminens översikt. period: "7", "30", "year" eller "custom" (start/end: datum, båda dagarna med)."""
+    conn = db.connect()
+    now = int(time.time())
+    since, until, last_day, first_ts, first_day, today = _range(conn, period, start, end)
     days = max(1, (last_day - _local(since).date()).days + 1)
     rows = _history(conn, since, until)
     users = {r["id"]: r for r in conn.execute("SELECT id, username, auth, plex_id FROM users")}
@@ -501,3 +515,255 @@ def wrapped_year(now=None):
         return t.year - 1
     return None
 
+
+
+# ---------- Översikt och grafer (adminens statistik, likt Tautulli) ----------
+
+DECISION_NAMES = {"direct": "Direktuppspelning", "copy": "Direktström", "transcode": "Omkodning"}
+
+
+def _range_info(since, until, last_day, first_ts, first_day, today, period):
+    return {"period": period, "from": _local(since).date().isoformat(), "to": last_day.isoformat(),
+            "first_day": first_day.isoformat() if first_ts else None, "today": today.isoformat(),
+            "history_since": first_ts}
+
+
+def _title_meta(conn, rows):
+    """Affisch, länk och namn per titel (film eller serie) i raderna."""
+    movies = _movies(conn, [r["lid"] for r in rows])
+    keys = {r["show_key"] or r["rating_key"] for r in rows}
+    thumbs = set()
+    ks = list(keys)
+    for i in range(0, len(ks), 500):
+        ch = ks[i:i + 500]
+        thumbs |= {x[0] for x in conn.execute(
+            f"SELECT rating_key FROM plex_items WHERE thumb IS NOT NULL AND rating_key IN ({','.join('?' * len(ch))})", ch)}
+
+    def meta(r):
+        m = movies.get(r["lid"])
+        key = r["show_key"] or r["rating_key"]
+        if m:
+            title = m["title"]
+        elif r["kind"] == "episode":
+            title = r["show_title"] or r["title"]
+        else:
+            title = r["title"]
+        poster = _poster(m, "w185") or (f"/api/local/plex/thumb/{key}" if key in thumbs else None)
+        return {"title": title, "year": m["year"] if m else None, "poster": poster,
+                "url": f"/movies/{r['lid']}" if m else None}
+    return meta
+
+
+def _top_titles(rows, kind, meta, by_people):
+    groups = {}
+    for r in rows:
+        if r["kind"] != kind:
+            continue
+        k = r["lid"] or (r["show_key"] or r["rating_key"])
+        g = groups.setdefault(k, {"plays": 0, "people": set(), "ms": 0, "row": r, "last": 0})
+        g["plays"] += 1
+        g["people"].add(r["user_id"])
+        g["ms"] += r["duration_ms"] or 0
+        if r["viewed_at"] > g["last"]:
+            g["last"], g["row"] = r["viewed_at"], r
+    key = (lambda kv: (-len(kv[1]["people"]), -kv[1]["plays"])) if by_people else \
+        (lambda kv: (-kv[1]["plays"], -kv[1]["ms"]))
+    out = []
+    for _k, g in sorted(groups.items(), key=key)[:10]:
+        d = meta(g["row"])
+        d.update(plays=g["plays"], people=len(g["people"]), hours=_hours(g["ms"]), last=g["last"])
+        out.append(d)
+    return out
+
+
+def _peak(conn, since, until):
+    """Flest samtidiga strömmar under perioden: från avläsningarna, och före dem från Tautullis start/slut-tider."""
+    until = until or 2 ** 40
+    row = conn.execute("""SELECT at, streams, transcodes FROM stream_samples WHERE at>=? AND at<?
+                          ORDER BY streams DESC, at DESC LIMIT 1""", (since, until)).fetchone()
+    best = {"streams": row["streams"], "at": row["at"], "transcodes": row["transcodes"]} if row else None
+    first_sample = conn.execute("SELECT MIN(at) FROM stream_samples").fetchone()[0] or until
+    ev = []
+    for r in conn.execute("""SELECT started_at, viewed_at, decision FROM watch_history
+                             WHERE started_at IS NOT NULL AND viewed_at>=? AND started_at<? AND started_at<?""",
+                          (since, until, first_sample)):
+        if r["viewed_at"] > r["started_at"]:
+            tc = 1 if r["decision"] == "transcode" else 0
+            ev.append((r["started_at"], 1, tc))
+            ev.append((r["viewed_at"], -1, -tc))
+    ev.sort(key=lambda e: (e[0], e[1]))
+    cur = tcs = 0
+    for at, d, tc in ev:
+        cur += d
+        tcs += tc
+        if d > 0 and (not best or cur > best["streams"]):
+            best = {"streams": cur, "at": at, "transcodes": tcs}
+    return best
+
+
+def home(period, start=None, end=None):
+    """Översikten (likt Tautullis startsida): topplistor, senast sett, bibliotek och nyligen tillagt."""
+    conn = db.connect()
+    rng = _range(conn, period, start, end)
+    since, until = rng[0], rng[1]
+    rows = _history(conn, since, until)
+    users = {r["id"]: r for r in conn.execute("SELECT id, username, thumb FROM users")}
+    meta = _title_meta(conn, rows)
+
+    per_user = {}
+    for r in rows:
+        u = per_user.setdefault(r["user_id"], {"plays": 0, "ms": 0, "last": 0})
+        u["plays"] += 1
+        u["ms"] += r["duration_ms"] or 0
+        u["last"] = max(u["last"], r["viewed_at"])
+    top_users = [{"name": users[uid]["username"] if uid in users else "?", "plays": u["plays"],
+                  "hours": _hours(u["ms"]), "last": u["last"],
+                  "thumb": users[uid]["thumb"] if uid in users else None}
+                 for uid, u in sorted(per_user.items(), key=lambda kv: -kv[1]["ms"])[:10]]
+
+    plat = Counter(r["platform"] for r in rows if r.get("platform"))
+    plat_users = defaultdict(set)
+    for r in rows:
+        if r.get("platform"):
+            plat_users[r["platform"]].add(r["user_id"])
+    top_platforms = [{"name": n, "plays": c, "people": len(plat_users[n])} for n, c in plat.most_common(10)]
+
+    recent = []
+    for r in sorted(rows, key=lambda x: -x["viewed_at"])[:10]:
+        d = meta(r)
+        ep = r["kind"] == "episode"
+        d.update(user=users[r["user_id"]]["username"] if r["user_id"] in users else "?", at=r["viewed_at"],
+                 kind=r["kind"], episode=r["title"] if ep else None, platform=r.get("platform"))
+        recent.append(d)
+
+    # Bibliotek: antal titlar och visningar under perioden
+    sec_of = {}
+    for x in conn.execute("SELECT rating_key, section_key FROM plex_items"):
+        sec_of[x[0]] = x[1]
+    lib_plays, lib_last = Counter(), {}
+    for r in rows:
+        s = sec_of.get(r["show_key"] or r["rating_key"])
+        if s:
+            lib_plays[s] += 1
+            lib_last[s] = max(lib_last.get(s, 0), r["viewed_at"])
+    libraries = []
+    for s in conn.execute("SELECT key, title, type, item_count FROM plex_sections ORDER BY type, title"):
+        libraries.append({"title": s["title"], "type": s["type"], "items": s["item_count"],
+                          "plays": lib_plays.get(s["key"], 0), "last": lib_last.get(s["key"])})
+
+    recently_added = []
+    for r in conn.execute("""SELECT p.rating_key, p.title, p.year, p.type, p.tmdb_id, p.added_at, p.thumb, m.poster_path
+                             FROM plex_items p LEFT JOIN movies m ON m.id=p.tmdb_id
+                             WHERE p.added_at IS NOT NULL ORDER BY p.added_at DESC LIMIT 16"""):
+        recently_added.append({"title": r["title"], "year": r["year"], "kind": r["type"], "added": r["added_at"],
+                               "poster": _poster(r, "w185") or (f"/api/local/plex/thumb/{r['rating_key']}" if r["thumb"] else None),
+                               "url": f"/movies/{r['tmdb_id']}" if r["tmdb_id"] else None})
+
+    peak = _peak(conn, since, until)
+    d = _range_info(*rng, period)
+    d.update({
+        "plays": len(rows), "hours": _hours(sum(r["duration_ms"] or 0 for r in rows)),
+        "top_movies": _top_titles(rows, "movie", meta, False), "popular_movies": _top_titles(rows, "movie", meta, True),
+        "top_shows": _top_titles(rows, "episode", meta, False), "popular_shows": _top_titles(rows, "episode", meta, True),
+        "top_users": top_users, "top_platforms": top_platforms, "recent": recent, "peak": peak,
+        "libraries": libraries, "recently_added": recently_added,
+        "collecting_since": conn.execute("SELECT MIN(started) FROM stream_sessions").fetchone()[0],
+        "with_platform": sum(1 for r in rows if r.get("platform")),
+    })
+    return d
+
+
+def graphs(period, start=None, end=None, user_id=None):
+    """Graferna (likt Tautullis Graphs). Varje serie har visningar och speltid (minuter)."""
+    conn = db.connect()
+    rng = _range(conn, period, start, end)
+    since, until, last_day = rng[0], rng[1], rng[2]
+    rows = _history(conn, since, until, user_id=user_id)
+    users = {r["id"]: r["username"] for r in conn.execute("SELECT id, username FROM users")}
+
+    first = _local(since).date()
+    ndays = max(1, (last_day - first).days + 1)
+    day_list = [(first + datetime.timedelta(days=i)).isoformat() for i in range(ndays)]
+    idx = {d: i for i, d in enumerate(day_list)}
+
+    def blank(n, keys):
+        return {k: {"plays": [0] * n, "minutes": [0] * n} for k in keys}
+
+    kinds = ("movie", "episode")
+    daily = blank(ndays, kinds)
+    weekday = blank(7, kinds)
+    hour = blank(24, kinds)
+    stream_daily = blank(ndays, DECISION_NAMES)
+    by_user, by_plat = defaultdict(lambda: blank(1, kinds)), defaultdict(lambda: blank(1, kinds))
+    st_user, st_plat = defaultdict(lambda: blank(1, DECISION_NAMES)), defaultdict(lambda: blank(1, DECISION_NAMES))
+
+    def add(series, key, i, mins):
+        series[key]["plays"][i] += 1
+        series[key]["minutes"][i] += mins
+
+    for r in rows:
+        mins = round((r["duration_ms"] or 0) / 60000)
+        end_t = _local(r["viewed_at"])
+        start_ts = r.get("started_at") or (r["viewed_at"] - (r["duration_ms"] or 0) // 1000)
+        st = _local(start_ts)
+        k = r["kind"]
+        i = idx.get(end_t.date().isoformat())
+        if i is not None:
+            add(daily, k, i, mins)
+        add(weekday, k, end_t.weekday(), mins)
+        add(hour, k, st.hour, mins)
+        add(by_user[r["user_id"]], k, 0, mins)
+        if r.get("platform"):
+            add(by_plat[r["platform"]], k, 0, mins)
+        dec = r.get("decision")
+        if dec in DECISION_NAMES:
+            if i is not None:
+                add(stream_daily, dec, i, mins)
+            add(st_user[r["user_id"]], dec, 0, mins)
+            if r.get("platform"):
+                add(st_plat[r["platform"]], dec, 0, mins)
+
+    def top(groups, names, keys):
+        def tot(g):
+            return sum(g[k]["plays"][0] for k in keys)
+        out = []
+        for key, g in sorted(groups.items(), key=lambda kv: -tot(kv[1]))[:10]:
+            out.append({"name": names(key), **{k: {"plays": g[k]["plays"][0], "minutes": g[k]["minutes"][0]}
+                                                for k in keys}})
+        return out
+
+    # Per månad: tolv månader fram till periodens slut
+    months = []
+    y, m = last_day.year, last_day.month
+    for _ in range(12):
+        months.append((y, m))
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    months.reverse()
+    m_start = int(datetime.datetime(months[0][0], months[0][1], 1, tzinfo=_tz()).timestamp())
+    m_end = _day_start(last_day + datetime.timedelta(days=1))
+    monthly = blank(12, kinds)
+    midx = {ym: i for i, ym in enumerate(months)}
+    for r in _history(conn, m_start, m_end, user_id=user_id):
+        t = _local(r["viewed_at"])
+        i = midx.get((t.year, t.month))
+        if i is not None:
+            add(monthly, r["kind"], i, round((r["duration_ms"] or 0) / 60000))
+
+    d = _range_info(*rng, period)
+    d.update({
+        "days": day_list, "daily": daily, "weekday": weekday, "hour": hour,
+        "months": [f"{MONTHS[mm - 1]} {str(yy)[2:]}" for yy, mm in months], "monthly": monthly,
+        "top_users": top(by_user, lambda uid: users.get(uid, "?"), kinds),
+        "top_platforms": top(by_plat, lambda p: p, kinds),
+        "stream_daily": stream_daily,
+        "stream_users": top(st_user, lambda uid: users.get(uid, "?"), DECISION_NAMES),
+        "stream_platforms": top(st_plat, lambda p: p, DECISION_NAMES),
+        "decision_names": DECISION_NAMES,
+        "with_platform": sum(1 for r in rows if r.get("platform")),
+        "with_decision": sum(1 for r in rows if r.get("decision")), "plays": len(rows),
+        "users": [{"id": uid, "name": n} for uid, n in sorted(users.items(), key=lambda kv: kv[1].lower())],
+        "user_id": user_id,
+    })
+    return d

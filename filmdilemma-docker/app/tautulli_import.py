@@ -25,7 +25,7 @@ class TautulliError(Exception):
     pass
 
 
-_status = {"running": False, "read": 0, "total": 0, "imported": 0, "skipped": 0, "unknown_users": 0,
+_status = {"running": False, "read": 0, "total": 0, "imported": 0, "skipped": 0, "unknown_users": 0, "enriched": 0,
            "error": None, "started": None, "finished": None}
 
 
@@ -70,9 +70,19 @@ def _row(r):
         secs = int(r.get("duration") or 0) - int(r.get("paused_counter") or 0)
     ep = kind == "episode"
     show = str(r.get("grandparent_rating_key") or "").strip() if ep else ""
+    dec = str(r.get("transcode_decision") or "").lower()
+    dec = {"direct play": "direct", "copy": "copy", "direct stream": "copy", "transcode": "transcode"}.get(dec)
+    loc = str(r.get("location") or "").lower()
+    try:
+        started = int(r.get("started") or 0) or None
+    except (TypeError, ValueError):
+        started = None
     return {"acct": f"p{uid}", "rk": rk, "kind": kind, "title": str(r.get("title") or "?")[:200],
             "show_key": show or None, "show_title": (r.get("grandparent_title") or None) if ep else None,
-            "year": r.get("year"), "at": at, "ms": max(0, int(secs or 0)) * 1000}
+            "year": r.get("year"), "at": at, "ms": max(0, int(secs or 0)) * 1000,
+            "platform": (str(r.get("platform") or "").strip() or None),
+            "player": (str(r.get("player") or "").strip()[:100] or None),
+            "decision": dec, "location": loc if loc in ("lan", "wan") else None, "started": started}
 
 
 async def _fetch(c, url, key, start):
@@ -133,7 +143,7 @@ async def _run(url, key):
         while True:
             rows, total = await _fetch(c, url, key, start)
             _status["total"] = max(total, _status["read"] + len(rows))
-            data = []
+            data, fill = [], []
             for r in rows:
                 _status["read"] += 1
                 p = _row(r)
@@ -144,6 +154,9 @@ async def _run(url, key):
                 if _near(have_rk.get((p["acct"], p["rk"])), p["at"]) or \
                         _near(have_name.get((p["acct"], name)), p["at"]):
                     _status["skipped"] += 1
+                    if p["platform"] or p["decision"]:
+                        fill.append((p["platform"], p["player"], p["decision"], p["location"], p["started"],
+                                     p["acct"], p["rk"], p["at"] - SAME_PLAY, p["at"] + SAME_PLAY))
                     continue
                 if p["kind"] == "episode":
                     lid = lid_rk.get(p["show_key"]) or lid_show.get(_norm(p["show_title"]))
@@ -158,15 +171,26 @@ async def _run(url, key):
                 have_rk.setdefault((p["acct"], p["rk"]), []).append(p["at"])
                 have_name.setdefault((p["acct"], name), []).append(p["at"])
                 data.append((p["acct"], p["rk"], p["kind"], p["title"], p["show_key"], p["show_title"], lid,
-                             p["at"], p["ms"] or (EPISODE_MS if p["kind"] == "episode" else MOVIE_MS)))
+                             p["at"], p["ms"] or (EPISODE_MS if p["kind"] == "episode" else MOVIE_MS),
+                             p["platform"], p["player"], p["decision"], p["location"], p["started"]))
             if data:
                 with conn:
                     before = conn.total_changes
                     conn.executemany("""INSERT OR IGNORE INTO watch_history(acct, rating_key, kind, title, show_key,
-                        show_title, lid, viewed_at, duration_ms, source) VALUES(?,?,?,?,?,?,?,?,?,'tautulli')""", data)
+                        show_title, lid, viewed_at, duration_ms, platform, player, decision, location, started_at,
+                        source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'tautulli')""", data)
                     added = conn.total_changes - before
                 _status["imported"] += added
                 _status["skipped"] += len(data) - added
+            if fill:
+                # Tittningar som redan fanns (från Plex eller en tidigare import) får plattform och strömtyp
+                with conn:
+                    before = conn.total_changes
+                    conn.executemany("""UPDATE watch_history SET platform=COALESCE(platform, ?),
+                        player=COALESCE(player, ?), decision=COALESCE(decision, ?), location=COALESCE(location, ?),
+                        started_at=COALESCE(started_at, ?)
+                        WHERE acct=? AND rating_key=? AND viewed_at BETWEEN ? AND ? AND platform IS NULL""", fill)
+                    _status["enriched"] = _status.get("enriched", 0) + conn.total_changes - before
             _status["unknown_users"] = len(unknown)
             if len(rows) < PAGE:
                 break
@@ -183,7 +207,7 @@ def start(url, key):
     if _status["running"]:
         raise TautulliError("En import håller redan på.")
     db.set_meta("tautulli_url", url)
-    _status.update(running=True, read=0, total=0, imported=0, skipped=0, unknown_users=0, error=None,
+    _status.update(running=True, read=0, total=0, imported=0, skipped=0, unknown_users=0, enriched=0, error=None,
                    started=int(time.time()), finished=None)
 
     async def run():
@@ -196,8 +220,8 @@ def start(url, key):
             _status["error"] = "Importen misslyckades: %s" % type(ex).__name__
         finally:
             _status.update(running=False, finished=int(time.time()))
-            keep = {k: _status[k] for k in ("read", "total", "imported", "skipped", "unknown_users", "error",
-                                            "started", "finished")}
+            keep = {k: _status.get(k) for k in ("read", "total", "imported", "skipped", "unknown_users", "enriched",
+                                                "error", "started", "finished")}
             db.set_meta("tautulli_import", json.dumps(keep))
             log.info("Tautulli-import: %d tillagda, %d hoppade över%s", _status["imported"], _status["skipped"],
                      (" – " + _status["error"]) if _status["error"] else "")

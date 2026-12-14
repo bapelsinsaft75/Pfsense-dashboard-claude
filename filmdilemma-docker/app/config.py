@@ -21,6 +21,7 @@ PLEX_URL_2 = env("PLEX_URL_2").rstrip("/")
 PLEX_TOKEN_2 = env("PLEX_TOKEN_2")
 PLEX_NAME_2 = env("PLEX_NAME_2")
 PLEX_SYNC_MINUTES = int(env("PLEX_SYNC_MINUTES", "30") or 30)              # sett-historik och Seerr-status
+ACTIVITY_POLL_SECONDS = int(env("ACTIVITY_POLL_SECONDS", "60") or 0)      # pågående uppspelningar till statistiken (0 = av)
 PLEX_LIBRARY_SYNC_HOURS = float(env("PLEX_LIBRARY_SYNC_HOURS", "12") or 12)  # biblioteken (filmer/serier i Plex)
 
 # Seerr (seerr.dev) – efterföljaren till Overseerr/Jellyseerr, samma API. OVERSEERR_* fungerar som alias.
@@ -50,10 +51,6 @@ PFSENSE_URL = env("PFSENSE_URL").rstrip("/")
 STREAMFORGE_URL = env("STREAMFORGE_URL").strip().rstrip("/")
 if not re.fullmatch(r"https?://[A-Za-z0-9.\-]+(:\d+)?(/[^\s\"'<>]*)?", STREAMFORGE_URL or ""):
     STREAMFORGE_URL = ""
-# Mediarium (adminsidan /mediarium visar den inbäddad, likt StreamForge).
-MEDIARIUM_URL = env("MEDIARIUM_URL").strip().rstrip("/")
-if not re.fullmatch(r"https?://[A-Za-z0-9.\-]+(:\d+)?(/[^\s\"'<>]*)?", MEDIARIUM_URL or ""):
-    MEDIARIUM_URL = ""
 # Nattlig kontroll av Plex-konton (lokal tid i TZ, standard Europe/Stockholm): timme 0–23
 TZ = env("TZ", "Europe/Stockholm") or "Europe/Stockholm"
 NIGHTLY_HOUR = int(env("NIGHTLY_HOUR", "3") or 3)

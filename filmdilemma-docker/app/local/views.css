@@ -1408,3 +1408,73 @@ dialog.dv-tr iframe{width:100%;height:100%;border:0;border-radius:14px}
 .st-range-f input { min-width: 150px; color-scheme: dark; }
 .st-range-err { margin: 8px 0 0; color: var(--fd-bad, #f87171); }
 .st-range-err:empty { display: none; }
+
+/* Statistik likt Tautulli: underflikar, Översikt och Graph */
+.fd-local-root .st-subtabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.fd-local-root .st-subtabs .tab{font-weight:600}
+.fd-local-root .ov-h{margin:18px 0 10px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-2);font-weight:700}
+.fd-local-root .ov-live .ov-h{margin-top:4px}
+.fd-local-root .ov-streams{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:12px}
+.fd-local-root .ov-stream{display:flex;gap:12px;background:var(--surface);border:1px solid var(--hairline);border-radius:12px;overflow:hidden}
+.fd-local-root .ov-sposter{width:96px;flex:none;background:var(--surface-2);min-height:144px}
+.fd-local-root .ov-sposter img{width:100%;height:100%;object-fit:cover;display:block}
+.fd-local-root .ov-sinfo{flex:1;min-width:0;padding:10px 12px 10px 0;display:flex;flex-direction:column;gap:2px;font-size:13px}
+.fd-local-root .ov-sinfo b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-local-root .ov-kv{display:grid;grid-template-columns:70px 1fr;gap:1px 8px;margin:6px 0 2px;font-size:12.5px}
+.fd-local-root .ov-kv span:nth-child(odd){color:var(--text-2)}
+.fd-local-root .ov-pill{font-style:normal;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--surface-2)}
+.fd-local-root .ov-pill.direct{background:rgba(60,207,122,.16);color:#6fe3a2}
+.fd-local-root .ov-pill.copy{background:rgba(74,163,255,.16);color:#8cc4ff}
+.fd-local-root .ov-pill.transcode{background:rgba(255,138,74,.18);color:#ffad7d}
+.fd-local-root .ov-bar{height:5px;border-radius:3px;background:var(--surface-2);overflow:hidden;margin-top:6px}
+.fd-local-root .ov-bar i{display:block;height:100%;background:var(--accent)}
+.fd-local-root .ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.fd-local-root .ov-stat{background:var(--surface);border:1px solid var(--hairline);border-radius:12px;overflow:hidden;min-width:0}
+.fd-local-root .ov-top{display:flex;gap:12px;align-items:center;padding:12px;background:linear-gradient(90deg,var(--surface-2),var(--surface))}
+.fd-local-root .ov-top .ov-tp{width:52px;flex:none}
+.fd-local-root .ov-av{width:46px;height:46px;flex:none;border-radius:50%;overflow:hidden;background:var(--accent);color:#111;font-weight:700;display:grid;place-items:center}
+.fd-local-root .ov-av img{width:100%;height:100%;object-fit:cover}
+.fd-local-root .ov-tt{min-width:0;display:flex;flex-direction:column;gap:2px}
+.fd-local-root .ov-tt small{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-2);font-weight:700}
+.fd-local-root .ov-name{font-size:15px;font-weight:700;color:inherit;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-local-root a.ov-name:hover{text-decoration:underline}
+.fd-local-root .ov-list{margin:0;padding:8px 12px 10px 32px;font-size:13px;color:var(--text-2)}
+.fd-local-root .ov-list li{padding:2px 0}
+.fd-local-root .ov-list li a,.fd-local-root .ov-list li>span:first-child{color:var(--text-1,inherit);text-decoration:none}
+.fd-local-root .ov-list .ov-v{float:right;margin-left:8px}
+.fd-local-root .ov-two{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px}
+.fd-local-root .ov-libs{padding:6px 14px}
+.fd-local-root .ov-lib{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--hairline)}
+.fd-local-root .ov-lib:last-child{border-bottom:0}
+.fd-local-root .tl-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+.fd-local-root .tl-seg{display:flex;border:1px solid var(--hairline);border-radius:9px;overflow:hidden}
+.fd-local-root .tl-seg button{background:none;border:0;color:var(--text-2);padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+.fd-local-root .tl-seg button.on{background:var(--accent);color:#111;font-weight:600}
+.fd-local-root .tl-user{max-width:220px;margin-left:auto;background:var(--surface-2);color:inherit;border:1px solid var(--hairline);border-radius:9px;padding:6px 10px;font:inherit;font-size:13px}
+.fd-local-root .tl-card{min-width:0}
+.fd-local-root .tl-head h3{margin:0 0 2px}
+.fd-local-root .tl-head p{margin:0 0 8px}
+.fd-local-root .tl-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fd-local-root .tl-chart{position:relative;width:100%}
+.fd-local-root .tl-chart svg{display:block;overflow:visible}
+.fd-local-root .tl-grid{stroke:var(--hairline);stroke-width:1}
+.fd-local-root .tl-ax{fill:var(--text-2);font-size:10.5px}
+.fd-local-root .tl-hover{stroke:var(--text-2);stroke-dasharray:3 3}
+.fd-local-root .tl-bar:hover rect:not(:last-child){filter:brightness(1.2)}
+.fd-local-root .tl-legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--text-2);margin-top:6px}
+.fd-local-root .tl-legend i,.fd-local-root .tl-tip i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.fd-local-root .tl-tip{position:absolute;z-index:5;pointer-events:none;background:#0b0b0e;border:1px solid var(--hairline);border-radius:8px;padding:7px 10px;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.5);white-space:nowrap}
+.fd-local-root .tl-tip b{display:block;margin-bottom:3px}
+.fd-local-root .tl-hbars{position:relative;display:flex;flex-direction:column;gap:6px}
+.fd-local-root .tl-hrow{display:grid;grid-template-columns:110px 1fr 56px;gap:8px;align-items:center;font-size:13px}
+.fd-local-root .tl-hname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-local-root .tl-htrack{display:flex;height:16px;border-radius:4px;overflow:hidden;background:var(--surface-2)}
+.fd-local-root .tl-htrack i{display:block;height:100%}
+.fd-local-root .tl-hval{text-align:right;color:var(--text-2);font-variant-numeric:tabular-nums}
+.fd-local-root .tl-note{color:var(--accent);margin:8px 0 0}
+@media (max-width:760px){
+  .fd-local-root .ov-two,.fd-local-root .tl-two{grid-template-columns:minmax(0,1fr)}
+  .fd-local-root .ov-streams{grid-template-columns:minmax(0,1fr)}
+  .fd-local-root .ov-sposter{width:78px;min-height:117px}
+  .fd-local-root .tl-hrow{grid-template-columns:86px 1fr 48px}
+}

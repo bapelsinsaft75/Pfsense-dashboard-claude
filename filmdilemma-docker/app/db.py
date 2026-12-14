@@ -347,6 +347,34 @@ CREATE TABLE IF NOT EXISTS watch_history (    -- tittarhistorik för statistiken
     UNIQUE (acct, rating_key, viewed_at)
 );
 CREATE INDEX IF NOT EXISTS idx_watch_history_at ON watch_history (viewed_at);
+CREATE TABLE IF NOT EXISTS stream_sessions (   -- pågående uppspelningar i Plex, lästa varje minut (för statistiken)
+    id TEXT PRIMARY KEY,          -- server + sessions-id + titel-id
+    acct TEXT NOT NULL,           -- p<plex-id>
+    user_name TEXT,
+    rating_key TEXT NOT NULL,
+    show_key TEXT,
+    kind TEXT,
+    title TEXT,
+    show_title TEXT,
+    started INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    platform TEXT,
+    player TEXT,
+    product TEXT,
+    decision TEXT,                -- direct / copy / transcode
+    src_res TEXT,
+    stream_res TEXT,
+    bandwidth INTEGER,            -- kbit/s
+    location TEXT,                -- lan / wan
+    view_offset INTEGER,
+    duration INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_stream_sessions_seen ON stream_sessions (last_seen);
+CREATE TABLE IF NOT EXISTS stream_samples (    -- antal samtidiga strömmar vid varje avläsning (bara när något spelas)
+    at INTEGER PRIMARY KEY,
+    streams INTEGER NOT NULL,
+    transcodes INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS site_plays (        -- uppspelningar som startats på sidan
     user_id INTEGER NOT NULL,
     rating_key TEXT NOT NULL,
@@ -486,7 +514,10 @@ MIGRATIONS = [("users", "server_token2", "TEXT"), ("plex_items", "art", "TEXT"),
               ("users", "news_prompted", "INTEGER DEFAULT 0"), ("users", "mfa_email", "INTEGER DEFAULT 0"), ("refresh_tokens", "remember", "INTEGER DEFAULT 1"), ("mfa_challenges", "remember", "INTEGER DEFAULT 1"),
               ("swipe_sessions", "title", "TEXT"), ("swipe_sessions", "starts_at", "INTEGER"),
               ("swipe_sessions", "closes_at", "INTEGER"), ("swipe_sessions", "winner", "INTEGER"),
-              ("swipe_sessions", "status", "TEXT"), ("swipe_sessions", "pushed", "TEXT")]
+              ("swipe_sessions", "status", "TEXT"), ("swipe_sessions", "pushed", "TEXT"),
+              ("watch_history", "platform", "TEXT"), ("watch_history", "player", "TEXT"),
+              ("watch_history", "decision", "TEXT"), ("watch_history", "started_at", "INTEGER"),
+              ("watch_history", "location", "TEXT")]
 
 # Serier lagras i samma tabell som filmer med id = TV_OFFSET + TMDB:s serie-id (så att id:n inte krockar)
 TV_OFFSET = 1_000_000_000
