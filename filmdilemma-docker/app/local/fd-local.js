@@ -349,7 +349,7 @@
     patchQueued = false; backDirty = true;
     patchAuthDialog(); scheduleCleanup(); hideServicePicker(); patchUserMenu(); patchMobileChrome(); hideExtraLinks(); patchLogo(); addDilemmaScope();
     addTvNav(); tvTexts(); addNavLink(); hideRandomButtons(); markLatestSeen(); patchCollections(); hidePicks(); hideWatchBox();
-    markPlexPosters(); hideCardWatchlist();
+    markPlexPosters(); hideCardWatchlist(); patchLeaving();
   }
   new MutationObserver(function () {
     // Högst en gång per bildruta – tidigare kördes ~17 funktioner för varje enskild DOM-ändring
@@ -1196,6 +1196,7 @@
   var UPDATE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/><path d="M12 8v5l3 2"/></svg>';
   var CONN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7H6a5 5 0 0 0 0 10h3"/><path d="M15 7h3a5 5 0 0 1 0 10h-3"/><path d="M8 12h8"/></svg>';
   var GUIDE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17.5h.01"/></svg>';
+  var LC_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.17a2 2 0 0 0-.59-1.42L12 12l-4.41 4.41A2 2 0 0 0 7 17.83V22"/><path d="M7 2v4.17a2 2 0 0 0 .59 1.42L12 12l4.41-4.41A2 2 0 0 0 17 6.17V2"/></svg>';
   var SF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m7 12 3-3 2 2 4-4"/></svg>';
   var ADMIN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/></svg>';
   var USERS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg>';
@@ -1349,6 +1350,48 @@
     dlg.showModal();
     go.focus();
   }, true);
+
+  /* ---------- Library lifecycle: hyllan "Försvinner snart" på startsidan, med Behåll ---------- */
+  var LEAVE = { data: null, at: 0, busy: false };
+  async function loadLeaving() {
+    LEAVE.busy = true;
+    var r = await api("/api/local/lifecycle/shelf").catch(function () { return null; });
+    LEAVE.busy = false; LEAVE.at = Date.now();
+    LEAVE.data = r && r.ok && r.data ? r.data.items || [] : [];
+    return LEAVE.data;
+  }
+  function patchLeaving() {
+    var old = document.getElementById("fd-leaving");
+    if (location.pathname !== "/" || !token()) { if (old) old.remove(); return; }
+    if (!LEAVE.data || Date.now() - LEAVE.at > 10 * 60000) { if (!LEAVE.busy) loadLeaving().then(function () { var o = document.getElementById("fd-leaving"); if (o) o.remove(); patchLeaving(); }); if (!LEAVE.data) return; }
+    var items = LEAVE.data;
+    if (!items.length) { if (old) old.remove(); return; }
+    var anchor = document.querySelector('section[aria-label="Collections"]');
+    if (!anchor) return;
+    if (old && old.nextElementSibling === anchor) return;
+    if (old) old.remove();
+    var sec = el("section", { id: "fd-leaving", class: "fd-leaving", "aria-label": "Försvinner snart" });
+    var h = el("div", { class: "fd-leaving-head" }, [el("h2", { text: "Försvinner snart" }),
+      el("p", { text: "Ingen har tittat på de här på länge. Tryck Behåll om du vill ha kvar något." })]);
+    var row = el("div", { class: "fd-leaving-row no-scrollbar" });
+    items.forEach(function (it) {
+      var poster = it.poster ? el("img", { src: it.poster, alt: "", loading: "lazy" }) : el("div", { class: "fd-leaving-noimg", text: it.kind === "movie" ? "🎬" : "📺" });
+      var pw = el("div", { class: "fd-leaving-poster" }, [poster, el("span", { class: "fd-leaving-days" + (it.days_left <= 3 ? " soon" : ""), text: it.days_left === 0 ? "i dag" : it.days_left === 1 ? "1 dag kvar" : it.days_left + " dagar kvar" })]);
+      if (it.url) { pw.style.cursor = "pointer"; pw.addEventListener("click", function () { inAppGo(it.url); }); }
+      var keep = el("button", { type: "button", class: "fd-leaving-keep", text: "Behåll" });
+      keep.title = it.kind === "episode" ? "Behåll hela serien" : "Behåll filmen";
+      keep.addEventListener("click", async function () {
+        keep.disabled = true; keep.textContent = "…";
+        var r = await api("/api/local/lifecycle/keep", { method: "POST", body: { kind: it.kind, id: it.id } }).catch(function () { return null; });
+        if (r && r.ok && r.data) { LEAVE.data = r.data.items || []; LEAVE.at = Date.now(); card.classList.add("kept"); keep.textContent = "Behålls ✓"; setTimeout(function () { var o = document.getElementById("fd-leaving"); if (o) o.remove(); patchLeaving(); }, 1200); }
+        else { keep.disabled = false; keep.textContent = "Behåll"; window.alert((r && r.data && r.data.detail) || "Det gick inte."); }
+      });
+      var card = el("div", { class: "fd-leaving-card" }, [pw, el("b", { class: "fd-leaving-t", text: it.title }), el("small", { class: "fd-leaving-why", text: it.reason || "" }), keep]);
+      row.appendChild(card);
+    });
+    sec.appendChild(h); sec.appendChild(row);
+    anchor.parentNode.insertBefore(sec, anchor);
+  }
 
   /* ---------- Collections på startsidan: våra topplistor i stället för originalets (admin kan ändra) ---------- */
   var COLL = { data: null, busy: false };
@@ -1858,7 +1901,7 @@
 
   var adminOpen = false;
   try { adminOpen = sessionStorage.getItem("fd-admin-open") === "1"; } catch (e) {}
-  var ADMIN_SUBS = ["fd-menu-users", "fd-menu-conn", "fd-menu-themes", "fd-menu-import", "fd-menu-pmatch", "fd-menu-inbox", "fd-menu-sf", "fd-menu-update"];
+  var ADMIN_SUBS = ["fd-menu-users", "fd-menu-conn", "fd-menu-themes", "fd-menu-import", "fd-menu-pmatch", "fd-menu-inbox", "fd-menu-sf", "fd-menu-lc", "fd-menu-update"];
   function paintAdminGroup() {
     var a = document.getElementById("fd-menu-admin");
     if (!a) return;
@@ -1942,7 +1985,8 @@
        ["fd-menu-themes", "/teman", "Teman", THEME_ICON], ["fd-menu-import", "/importera", "Importera titel", IMPORT_ICON],
        ["fd-menu-pmatch", "/plex-matchning", "Plex-matchning", LINK_ICON],
        ["fd-menu-inbox", "/meddelanden", "Meddelanden", MAIL_ICON],
-       ["fd-menu-sf", "/streamforge", "StreamForge", SF_ICON]].concat(canUpdate ? [["fd-menu-update", "/uppdatera", "Uppdatera", UPDATE_ICON]] : []).forEach(function (d) {
+       ["fd-menu-sf", "/streamforge", "StreamForge", SF_ICON],
+       ["fd-menu-lc", "/library-lifecycle", "Library lifecycle", LC_ICON]].concat(canUpdate ? [["fd-menu-update", "/uppdatera", "Uppdatera", UPDATE_ICON]] : []).forEach(function (d) {
         last = addMenuItem(profile, last, d[0], d[1], d[2], d[3]);
         last.classList.add("fd-menu-sub");
       });

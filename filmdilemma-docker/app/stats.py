@@ -111,6 +111,7 @@ async def sync_history(full=False):
         return 0
     conn = db.connect()
     added = 0
+    all_ok = True
     async with plex._lan_client() as c:
         for srv in plex.servers():
             mk = f"hist_sync{('_' + srv.prefix.rstrip(':')) if srv.prefix else ''}"
@@ -119,6 +120,7 @@ async def sync_history(full=False):
                 owner = await _owner_plex_id(c, srv)
             except Exception as e:  # noqa: BLE001
                 log.info("Historik: %s – ägarkontot kunde inte läsas: %s", srv.name, e)
+                all_ok = False
                 continue
             rows, newest, start = [], last, 0
             try:
@@ -144,6 +146,7 @@ async def sync_history(full=False):
                     start += PAGE
             except (httpx.HTTPError, ValueError) as e:
                 log.info("Historik: %s svarade inte: %s", srv.name, e)
+                all_ok = False
                 continue
             if not rows:
                 continue
@@ -177,6 +180,8 @@ async def sync_history(full=False):
             conn.execute("""UPDATE watch_history SET lid=(SELECT tmdb_id FROM plex_items p
                             WHERE p.rating_key=COALESCE(watch_history.show_key, watch_history.rating_key)
                             AND p.tmdb_id IS NOT NULL LIMIT 1) WHERE lid IS NULL""")
+    if all_ok:
+        db.set_meta("hist_ok_at", str(int(time.time())))   # Library lifecycle kräver färsk historik från alla servrar
     if added:
         log.info("Tittarhistorik: %d nya poster", added)
     try:

@@ -36,7 +36,7 @@ from . import calendar_view
 from . import swipe
 from . import newsletter
 from . import torrents
-from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv, activity
+from . import mfa, selfupdate, quotes, fixer, extras, critics, awards, listsv, activity, lifecycle
 from . import accounts, arr, auth, config, curated, invites, mailer, conncheck, db, imdb, tvdb, security, dilemma, player, plex, ratings, recs, requests_view, stats, wanted, subtitles, tmdb_import, userlists, rating_import, list_import, explore, plexcoll, riddle, prefs, taste
 from .search import search
 from .serializers import (UserState, list_summary, movie_card, movie_detail, person, poster_url)
@@ -3739,6 +3739,125 @@ def _stats_period(request):
     return (period, start, end), None
 
 
+@route("/api/local/lifecycle/shelf", methods=("GET",))
+async def local_lifecycle_shelf(request):
+    """Library lifecycle: hyllan "Försvinner snart" (alla inloggade)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    return ok({"items": await asyncio.to_thread(lifecycle.shelf)})
+
+
+@route("/api/local/lifecycle/keep", methods=("POST",))
+async def local_lifecycle_keep(request):
+    """Behåll en titel på hyllan: film = filmen, avsnitt = hela serien (alla inloggade)."""
+    u, e = require_user(request)
+    if e:
+        return e
+    b = await body_json(request)
+    kind = b.get("kind")
+    try:
+        item_id = int(b.get("id"))
+    except (TypeError, ValueError):
+        return err("Ogiltig titel.", 400)
+    if kind not in ("movie", "episode"):
+        return err("Ogiltig titel.", 400)
+    try:
+        await asyncio.to_thread(lifecycle.keep, kind, item_id, u["username"] or f"#{u['id']}")
+    except lifecycle.LifecycleError as ex:
+        return err(str(ex), 404)
+    log.info("Library lifecycle: %s behåller %s %s", u["username"], kind, item_id)
+    return ok({"items": await asyncio.to_thread(lifecycle.shelf)})
+
+
+@route("/api/local/admin/lifecycle", methods=("GET", "POST"))
+async def local_admin_lifecycle(request):
+    """Admin: Library lifecycle – regler, skarpt läge, status, behållna titlar."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    if request.method == "GET":
+        out = await asyncio.to_thread(lifecycle.admin_payload)
+        try:
+            out["tags"] = await lifecycle.all_tags()
+        except Exception:  # noqa: BLE001
+            out["tags"] = []
+        return ok(out)
+    b = await body_json(request)
+    s = lifecycle.settings()
+    if "enabled" in b:
+        s["enabled"] = bool(b["enabled"])
+        if not s["enabled"] and s["act"]:
+            s["act"] = False
+            await asyncio.to_thread(lifecycle.clear_shelf)
+    if "rules" in b:
+        if s["act"]:
+            return err("Reglerna är låsta medan skarpt läge är på. Stäng av det först.", 409)
+        s["rules"] = lifecycle.clean_rules(b["rules"])
+    start = False
+    if "act" in b:
+        want = bool(b["act"])
+        if want and not s["act"]:
+            if not s["enabled"]:
+                return err("Slå på Library lifecycle först.", 409)
+            if not lifecycle.any_rule(s["rules"]):
+                return err("Slå på minst en regel först.", 409)
+            if s["dry_key"] != lifecycle.rules_key(s["rules"]):
+                return err("Gör en provkörning med reglerna som de är nu först.", 409)
+            start = True
+        elif not want and s["act"]:
+            await asyncio.to_thread(lifecycle.clear_shelf)
+        s["act"] = want
+    lifecycle.save_settings(s)
+    log.info("Library lifecycle ändrat av %s: på=%s skarpt=%s", u["username"], s["enabled"], s["act"])
+    if start:
+        res = await lifecycle.run(force=True)
+        if res.get("error"):
+            out = await asyncio.to_thread(lifecycle.admin_payload)
+            out["notice"] = res["error"]
+            return ok(out)
+    return ok(await asyncio.to_thread(lifecycle.admin_payload))
+
+
+@route("/api/local/admin/lifecycle/dry-run", methods=("POST",))
+async def local_admin_lifecycle_dry(request):
+    """Admin: sparar reglerna och visar vad de skulle lägga på hyllan. Ändrar inget annat."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    b = await body_json(request)
+    s = lifecycle.settings()
+    if "rules" in b and not s["act"]:
+        s["rules"] = lifecycle.clean_rules(b["rules"])
+    if not lifecycle.any_rule(s["rules"]):
+        return err("Slå på minst en regel först.", 409)
+    try:
+        items = await lifecycle.dry_run(s["rules"])
+    except (httpx.HTTPError, ValueError, arr.ArrError) as ex:
+        return err(f"Radarr/Sonarr svarade inte: {ex}", 502)
+    s["dry_key"] = lifecycle.rules_key(s["rules"])
+    lifecycle.save_settings(s)
+    return ok({"items": items, "limit": lifecycle.MAX_PER_RUN, "grace_days": s["rules"]["grace_days"],
+               "watch_fresh": lifecycle.watch_fresh(), "rules": s["rules"]})
+
+
+@route("/api/local/admin/lifecycle/unkeep", methods=("POST",))
+async def local_admin_lifecycle_unkeep(request):
+    """Admin: sluta behålla en film eller serie."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    b = await body_json(request)
+    try:
+        item_id = int(b.get("id"))
+    except (TypeError, ValueError):
+        return err("Ogiltig titel.", 400)
+    if b.get("kind") not in ("movie", "series"):
+        return err("Ogiltig titel.", 400)
+    await asyncio.to_thread(lifecycle.unkeep, b["kind"], item_id)
+    return ok(await asyncio.to_thread(lifecycle.admin_payload))
+
+
 @route("/api/local/admin/stats/home", methods=("GET",))
 async def local_admin_stats_home(request):
     """Admin: översikten (topplistor, senast sett, bibliotek, nyligen tillagt)."""
@@ -6205,6 +6324,8 @@ async def lifespan(app):
         _start_thread(plex.sync_loop, "plex-sync")
         _start_thread(plex.watch_loop, "plex-bevakning")
         _start_thread(activity.loop, "plex-aktivitet")
+    if lifecycle.configured():
+        _start_thread(lifecycle.loop, "library-lifecycle")
     if tmdb_import.configured():
         _start_thread(tmdb_import.refresh_loop, "tmdb-nya-filmer")
     if pfsense.configured():

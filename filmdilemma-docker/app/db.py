@@ -347,6 +347,33 @@ CREATE TABLE IF NOT EXISTS watch_history (    -- tittarhistorik för statistiken
     UNIQUE (acct, rating_key, viewed_at)
 );
 CREATE INDEX IF NOT EXISTS idx_watch_history_at ON watch_history (viewed_at);
+CREATE TABLE IF NOT EXISTS lifecycle_flags (   -- Library lifecycle: titlar på hyllan "Försvinner snart"
+    kind TEXT NOT NULL,           -- movie (Radarr-film) / episode (Sonarr-avsnittsfil)
+    item_id INTEGER NOT NULL,     -- Radarr movie id / Sonarr episodefile id
+    series_id INTEGER,            -- Sonarr series id för avsnitt
+    file_id INTEGER,
+    title TEXT,
+    reason TEXT,
+    lid INTEGER,                  -- film/serie på sidan (länk och affisch)
+    flagged_at INTEGER NOT NULL,
+    due_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, item_id)
+);
+CREATE TABLE IF NOT EXISTS lifecycle_keeps (   -- Behåll: film (Radarr id) eller hel serie (Sonarr id)
+    kind TEXT NOT NULL,           -- movie / series
+    item_id INTEGER NOT NULL,
+    title TEXT,
+    kept_by TEXT,
+    kept_at INTEGER,
+    PRIMARY KEY (kind, item_id)
+);
+CREATE TABLE IF NOT EXISTS plex_episodes (     -- avsnittens säsong/nummer (för att para tittarhistorik med Sonarr)
+    rating_key TEXT PRIMARY KEY,
+    show_key TEXT,
+    season INTEGER,
+    episode INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_plex_episodes_show ON plex_episodes (show_key);
 CREATE TABLE IF NOT EXISTS stream_sessions (   -- pågående uppspelningar i Plex, lästa varje minut (för statistiken)
     id TEXT PRIMARY KEY,          -- server + sessions-id + titel-id
     acct TEXT NOT NULL,           -- p<plex-id>

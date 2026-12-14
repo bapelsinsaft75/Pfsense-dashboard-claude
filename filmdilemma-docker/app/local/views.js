@@ -3006,7 +3006,7 @@
     var onBox = el("div"); pI.appendChild(onBox);
     var PAGES = [[/^\/(ka\/)?dilemma|^\/tv-forslag/, "Vad ska jag se?"], [/^\/movies?\//, "Filmsida"], [/^\/tv\//, "Seriesida"],
       [/^\/plex/, "Plex"], [/^\/senaste/, "Senaste"], [/^\/requests/, "Önskemål"], [/^\/(konto|account)/, "Konto"], [/^\/ditt-filmar/, "Ditt filmår"], [/^\/(for-dig|discover)/, "Upptäck"], [/^\/kalender/, "Kalender"], [/^\/swipe/, "Filmval tillsammans"], [/^\/nytt-i-plex/, "Nytt i Plex"], [/^\/nytt\/?$/, "Torrents"], [/^\/slumpa\/?$/, "Slumpa"],
-      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera-betyg/, "Importera betyg"], [/^\/mina-listor/, "Mina listor"], [/^\/filmserier/, "Filmserier"], [/^\/maraton/, "Maraton"], [/^\/jamfor/, "Jämför"], [/^\/topplistor/, "Topplistor"], [/^\/filmgata/, "Dagens filmgåta"], [/^\/smaktest/, "Smaktest"], [/^\/smakposter/, "Smakposter"], [/^\/senast-visade/, "Senast visade"], [/^\/lists\//, "Lista"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/streamforge/, "StreamForge"], [/^\/uppdatera/, "Uppdatera"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
+      [/^\/(anvandare|admin)/, "Användare"], [/^\/anslutningar/, "Anslutningar"], [/^\/teman/, "Teman"], [/^\/importera-betyg/, "Importera betyg"], [/^\/mina-listor/, "Mina listor"], [/^\/filmserier/, "Filmserier"], [/^\/maraton/, "Maraton"], [/^\/jamfor/, "Jämför"], [/^\/topplistor/, "Topplistor"], [/^\/filmgata/, "Dagens filmgåta"], [/^\/smaktest/, "Smaktest"], [/^\/smakposter/, "Smakposter"], [/^\/senast-visade/, "Senast visade"], [/^\/lists\//, "Lista"], [/^\/importera/, "Importera"], [/^\/plex-matchning/, "Plex-matchning"], [/^\/kontakt/, "Kontakt"], [/^\/meddelanden/, "Meddelanden"], [/^\/streamforge/, "StreamForge"], [/^\/library-lifecycle/, "Library lifecycle"], [/^\/uppdatera/, "Uppdatera"], [/^\/search/, "Sök"], [/^\/$/, "Startsidan"]];
     function pageName(p) { if (!p) return ""; for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0].test(p)) return PAGES[i][1]; return p; }
     function clock(ms) { var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); }
     var showAll = false;
@@ -7242,6 +7242,185 @@
     streamforge: { name: "StreamForge", api: "/api/local/streamforge", env: "STREAMFORGE_URL", example: "https://streamforge.blomback.me", proxyHint: "" }
   };
   function streamforgeView(root) { return embedView(root, EMBEDS.streamforge); }
+
+  /* ---------- Library lifecycle (admin): regler, provkörning, skarpt läge, behållna och borttagna titlar ---------- */
+  var LC_RULES = [["movies_watched", "Filmer som setts för länge sedan", "Senast sedd för minst så här många dagar sedan."],
+    ["movies_unwatched", "Filmer som ingen har sett", "Aldrig sedd, så här många dagar efter att den kom (nedladdad eller i Plex, det senare). Bara filmer som finns i Plex räknas."],
+    ["episodes_watched", "Avsnitt som setts för länge sedan", "Senast sett för minst så här många dagar sedan."]];
+  function lifecycleView(root) {
+    root.classList.add("fd-narrow");
+    document.title = "Library lifecycle | Filmkväll";
+    var head = el("div", "req-head"); head.appendChild(el("h1", null, "Library lifecycle")); root.appendChild(head);
+    root.appendChild(el("p", "lc-lead", "Tar bort filmer och avsnitt som ingen tittar på längre. Det varnar först: titlarna läggs på hyllan Försvinner snart på startsidan, där alla kan trycka Behåll. Inget tas bort utan en provkörning."));
+    var box = el("div", "lc"); root.appendChild(box);
+    var msg = el("p", "msg"); msg.setAttribute("role", "status");
+    var state = null, dryKey = null, dryItems = null;
+    function json(body) { return { method: "POST", body: JSON.stringify(body) }; }
+    function formRules() {
+      var r = { grace_days: +inGrace.value || 14, keep_tags: inTags.value.split(",").map(function (t) { return t.trim(); }).filter(Boolean) };
+      LC_RULES.forEach(function (x) { r[x[0]] = { on: rows[x[0]].on.checked, days: +rows[x[0]].days.value || 1 }; });
+      return r;
+    }
+    function rkey(r) { return JSON.stringify([LC_RULES.map(function (x) { return [r[x[0]].on, r[x[0]].days]; }), r.grace_days, r.keep_tags.map(function (t) { return t.toLowerCase(); }).sort()]); }
+
+    // På/av
+    var cOn = el("div", "adm-card lc-card");
+    var onL = el("label", "lc-switch"); var inOn = el("input"); inOn.type = "checkbox";
+    onL.appendChild(inOn); onL.appendChild(el("b", null, "Slå på Library lifecycle"));
+    cOn.appendChild(onL);
+    var health = el("div", "lc-health"); cOn.appendChild(health);
+    box.appendChild(cOn);
+
+    // Regler
+    var cR = el("div", "adm-card lc-card"); cR.appendChild(el("h2", null, "Regler"));
+    var lock = el("p", "lc-lock", "🔒 Reglerna är låsta medan skarpt läge är på."); lock.hidden = true; cR.appendChild(lock);
+    var rows = {};
+    LC_RULES.forEach(function (x) {
+      var row = el("div", "lc-rule");
+      var l = el("label", "lc-rule-on"); var cb = el("input"); cb.type = "checkbox"; l.appendChild(cb);
+      var t = el("span"); t.appendChild(el("b", null, x[1])); t.appendChild(el("small", null, x[2])); l.appendChild(t);
+      var dl = el("label", "lc-days"); var d = el("input"); d.type = "number"; d.min = 1; d.max = 3650; d.inputMode = "numeric";
+      dl.appendChild(d); dl.appendChild(el("span", null, "dagar"));
+      row.appendChild(l); row.appendChild(dl); cR.appendChild(row);
+      rows[x[0]] = { on: cb, days: d };
+    });
+    var g = el("div", "lc-rule");
+    var gl = el("span", "lc-rule-on"); var gt = el("span"); gt.appendChild(el("b", null, "Dagar på hyllan först")); gt.appendChild(el("small", null, "Så länge ligger en titel på Försvinner snart innan den tas bort (1–365)."));
+    gl.appendChild(gt);
+    var gdl = el("label", "lc-days"); var inGrace = el("input"); inGrace.type = "number"; inGrace.min = 1; inGrace.max = 365;
+    gdl.appendChild(inGrace); gdl.appendChild(el("span", null, "dagar")); g.appendChild(gl); g.appendChild(gdl); cR.appendChild(g);
+    var tl = el("label", "adm-field lc-tags"); tl.appendChild(el("span", null, "Behåll alltid titlar taggade (taggar i Radarr/Sonarr, med komma emellan)"));
+    var inTags = el("input"); inTags.type = "text"; inTags.placeholder = "t.ex. behåll, barn"; inTags.setAttribute("list", "lc-taglist");
+    var dlist = el("datalist"); dlist.id = "lc-taglist";
+    tl.appendChild(inTags); tl.appendChild(dlist); cR.appendChild(tl);
+    var tagHint = el("p", "small lc-taghint"); cR.appendChild(tagHint);
+    var acts = el("div", "lc-acts");
+    var bDry = el("button", "btn", "Provkörning"); bDry.type = "button";
+    var actL = el("label", "lc-switch lc-act"); var inAct = el("input"); inAct.type = "checkbox";
+    actL.appendChild(inAct); actL.appendChild(el("b", null, "Skarpt läge"));
+    acts.appendChild(bDry); acts.appendChild(actL); cR.appendChild(acts);
+    var actHint = el("p", "small lc-acthint"); cR.appendChild(actHint);
+    cR.appendChild(msg);
+    var dryBox = el("div", "lc-dry"); cR.appendChild(dryBox);
+    box.appendChild(cR);
+
+    // Status, behållna, borttagna
+    var cS = el("div", "adm-card lc-card"); cS.appendChild(el("h2", null, "Status")); var sBody = el("div", "lc-status"); cS.appendChild(sBody); box.appendChild(cS);
+    var cK = el("div", "adm-card lc-card"); cK.appendChild(el("h2", null, "Behållna titlar")); var kBody = el("div"); cK.appendChild(kBody); box.appendChild(cK);
+    var cX = el("div", "adm-card lc-card"); cX.appendChild(el("h2", null, "Borttaget")); var xBody = el("div"); cX.appendChild(xBody); box.appendChild(cX);
+
+    function paintHint() {
+      if (!state) return;
+      var dirty = dryKey !== rkey(formRules());
+      var any = LC_RULES.some(function (x) { return rows[x[0]].on.checked; });
+      inAct.disabled = !state.enabled || (!state.act && (dirty || !any));
+      if (state.act) actHint.textContent = "Skarpt läge är på: reglerna körs en gång per dygn. Stäng av det för att ändra reglerna – då töms hyllan och dagarna börjar om.";
+      else if (!state.enabled) actHint.textContent = "Slå på Library lifecycle överst först.";
+      else if (!any) actHint.textContent = "Slå på minst en regel.";
+      else if (dirty) actHint.textContent = dryKey ? "Du har ändrat reglerna – gör en ny provkörning innan skarpt läge kan slås på." : "Gör en provkörning först. Den ändrar ingenting.";
+      else actHint.textContent = "Provkörningen gäller reglerna som de är nu. Skarpt läge kan slås på.";
+    }
+    function paint(d) {
+      state = d;
+      inOn.checked = d.enabled; inAct.checked = d.act;
+      LC_RULES.forEach(function (x) { rows[x[0]].on.checked = d.rules[x[0]].on; rows[x[0]].days.value = d.rules[x[0]].days; });
+      inGrace.value = d.rules.grace_days; inTags.value = d.rules.keep_tags.join(", ");
+      dryKey = d.dry_ok ? rkey(d.rules) : (dryKey && dryKey === rkey(d.rules) ? dryKey : null);
+      var locked = d.act;
+      lock.hidden = !locked;
+      cR.querySelectorAll("input").forEach(function (i) { if (i !== inAct) i.disabled = locked; });
+      bDry.disabled = locked;
+      cR.classList.toggle("lc-off", !d.enabled);
+      if (d.tags) { dlist.innerHTML = ""; d.tags.forEach(function (t) { var o = el("option"); o.value = t; dlist.appendChild(o); }); }
+      tagHint.textContent = d.tags && d.tags.length ? "Taggar som finns: " + d.tags.join(", ") : "";
+      health.innerHTML = "";
+      function hl(okk, text) { var p = el("p", okk ? "lc-ok" : "lc-bad", (okk ? "✓ " : "⚠ ") + text); health.appendChild(p); }
+      hl(d.radarr, d.radarr ? "Radarr är anslutet (filmer)." : "Radarr är inte anslutet – filmreglerna gör ingenting.");
+      hl(d.sonarr, d.sonarr ? "Sonarr är anslutet (avsnitt)." : "Sonarr är inte anslutet – avsnittsregeln gör ingenting.");
+      hl(d.watch_fresh, d.watch_fresh ? "Tittarhistoriken lästes från alla Plex-servrar " + fmtTime(d.hist_ok_at) + "."
+        : "Tittarhistoriken har inte lästs från alla Plex-servrar de senaste två dygnen. Inget tas bort förrän den har det.");
+      var st = d.status || {};
+      sBody.innerHTML = "";
+      [["På hyllan nu", d.act ? d.on_shelf + " titlar" : "–"], ["Senaste körning", st.last_run ? fmtTime(st.last_run) : "aldrig"],
+       ["Togs bort senast", st.last_run ? (st.last_removed || 0) + " titlar" : "–"], ["Högst per körning", d.limit + " titlar"]].forEach(function (x) {
+        var r = el("div", "lc-kv"); r.appendChild(el("span", null, x[0])); r.appendChild(el("b", null, x[1])); sBody.appendChild(r);
+      });
+      if (st.error) sBody.appendChild(el("p", "msg error", st.error));
+      if (st.failed && st.failed.length) sBody.appendChild(el("p", "msg error", "Kunde inte tas bort: " + st.failed.join(", ")));
+      kBody.innerHTML = "";
+      if (!d.keeps.length) kBody.appendChild(el("p", "small", "Inga ännu. När någon trycker Behåll på hyllan hamnar titeln här (ett avsnitt behåller hela serien)."));
+      d.keeps.forEach(function (k) {
+        var r = el("div", "lc-row");
+        var t = el("div", "lc-row-t"); t.appendChild(el("b", null, k.title || "?"));
+        t.appendChild(el("small", null, (k.kind === "series" ? "Hela serien" : "Film") + (k.kept_by ? " · " + k.kept_by : "") + (k.kept_at ? " · " + fmtTime(k.kept_at) : "")));
+        var b = el("button", "btn small-btn", "Sluta behålla"); b.type = "button";
+        b.addEventListener("click", async function () {
+          b.disabled = true;
+          try { paint(await api("/api/local/admin/lifecycle/unkeep", json({ kind: k.kind, id: k.id }))); }
+          catch (e) { b.disabled = false; window.alert(e.message); }
+        });
+        r.appendChild(t); r.appendChild(b); kBody.appendChild(r);
+      });
+      xBody.innerHTML = "";
+      if (!d.removed.length) xBody.appendChild(el("p", "small", "Inget har tagits bort ännu."));
+      d.removed.forEach(function (x) {
+        var r = el("div", "lc-row"); var t = el("div", "lc-row-t");
+        t.appendChild(el("b", null, x.title)); t.appendChild(el("small", null, fmtTime(x.at) + " · " + x.reason));
+        r.appendChild(t); xBody.appendChild(r);
+      });
+      paintHint();
+    }
+    async function post(body, done) {
+      msg.className = "msg"; msg.textContent = "Sparar …";
+      try { var d = await api("/api/local/admin/lifecycle", json(body)); paint(d); msg.textContent = d.notice || done || "Sparat."; if (d.notice) msg.className = "msg error"; }
+      catch (e) { msg.className = "msg error"; msg.textContent = e.message; load(); }
+    }
+    inOn.addEventListener("change", function () {
+      if (!inOn.checked && state && state.act && !window.confirm("Stänga av Library lifecycle? Skarpt läge stängs också av och hyllan töms, så dagarna börjar om nästa gång.")) { inOn.checked = true; return; }
+      post({ enabled: inOn.checked }, inOn.checked ? "Library lifecycle är på. Ställ in reglerna och gör en provkörning." : "Library lifecycle är av.");
+    });
+    inAct.addEventListener("change", function () {
+      if (inAct.checked) {
+        var n = dryItems ? dryItems.length : null;
+        if (!window.confirm("Slå på skarpt läge?\n\n" + (n != null ? n + " titlar läggs på hyllan Försvinner snart nu. " : "") +
+            "Efter " + (+inGrace.value || 14) + " dagar tas filerna bort via Radarr/Sonarr om ingen har tryckt Behåll eller sett dem igen. Reglerna låses medan det är på.")) { inAct.checked = false; return; }
+        post({ act: true }, "Skarpt läge är på. Titlarna ligger nu på hyllan Försvinner snart.");
+      } else {
+        if (!window.confirm("Stänga av skarpt läge? Hyllan töms och dagarna börjar om nästa gång.")) { inAct.checked = true; return; }
+        post({ act: false }, "Skarpt läge är av. Hyllan är tömd.");
+      }
+    });
+    [inGrace, inTags].concat(LC_RULES.reduce(function (a, x) { return a.concat([rows[x[0]].on, rows[x[0]].days]); }, [])).forEach(function (i) {
+      i.addEventListener("input", paintHint); i.addEventListener("change", paintHint);
+    });
+    bDry.addEventListener("click", async function () {
+      bDry.disabled = true; msg.className = "msg"; msg.textContent = "Provkör … (läser Radarr, Sonarr och Plex)";
+      dryBox.innerHTML = "";
+      try {
+        var r = formRules();
+        var d = await api("/api/local/admin/lifecycle/dry-run", json({ rules: r }));
+        dryItems = d.items; dryKey = rkey(d.rules);
+        msg.textContent = "Provkörningen är klar och reglerna är sparade. Inget ändrades.";
+        if (!d.watch_fresh) { msg.className = "msg error"; msg.textContent += " Obs: tittarhistoriken är inte färsk – skarpt läge tar inte bort något förrän den är det."; }
+        dryBox.appendChild(el("h3", null, d.items.length ? d.items.length + " titlar skulle läggas på hyllan" : "Inga titlar matchar reglerna just nu"));
+        if (d.items.length) dryBox.appendChild(el("p", "small", "De ligger på hyllan i " + d.grace_days + " dagar innan de tas bort, högst " + d.limit + " per körning – de som väntat längst först."));
+        var list = el("div", "lc-drylist");
+        d.items.forEach(function (x) {
+          var row = el("div", "lc-row"); var t = el("div", "lc-row-t");
+          t.appendChild(el("b", null, (x.kind === "movie" ? "🎬 " : "📺 ") + x.title)); t.appendChild(el("small", null, x.reason));
+          row.appendChild(t); list.appendChild(row);
+        });
+        dryBox.appendChild(list);
+        state.rules = d.rules; paintHint();
+      } catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
+      bDry.disabled = state && state.act;
+    });
+    async function load() {
+      try { paint(await api("/api/local/admin/lifecycle")); }
+      catch (e) { box.innerHTML = ""; box.appendChild(el("p", "msg error", e.message)); }
+    }
+    load();
+  }
   async function embedView(root, cfg) {
     var N = cfg.name;
     document.title = N + " · Filmkväll";
@@ -7334,7 +7513,7 @@
   /* ---------- router ---------- */
   var rendered = null;
 
-  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|smaktest|smakposter|senast-visade|streamforge|uppdatera|movies\/\d+(-[^/]*)?|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
+  var VIEW_PATH = /^\/(plex(\/[^/]+(\/(bibliotek|senaste|genre)(\/[^/]+)?)?)?|requests|senaste\/[^/]+|anvandare|anslutningar|teman|importera|plex-matchning|kontakt|meddelanden|konto|ditt-filmar|for-dig|kalender|nytt-i-plex|nytt|slumpa|mina-listor(\/\d+)?|importera-betyg|filmserier(\/\d+)?|maraton\/(serie|lista)\/\d+|jamfor|topplistor|smaktest|smakposter|senast-visade|streamforge|library-lifecycle|uppdatera|movies\/\d+(-[^/]*)?|swipe(\/[A-Za-z0-9]{4,8})?)\/?$/;
 
   /* Fliktiteln: appens egna sidor har engelska titlar ("Movie Discovery, Ratings & Lists | Filmkväll").
      Där står det bara Filmkväll; våra egna vyer sätter svenska titlar själva och lämnas i fred. */
@@ -7430,6 +7609,7 @@
     else if (p === "/kontakt") job = contactView(root);
     else if (p === "/meddelanden") job = inboxView(root);
     else if (p === "/streamforge") job = streamforgeView(root);
+    else if (p === "/library-lifecycle") job = lifecycleView(root);
     else if ((m = /^\/movies\/(\d+)(?:-[^/]*)?$/.exec(p))) job = detailView(root, Number(m[1]));
     else if (p === "/konto") job = accountView(root);
     else if (p === "/ditt-filmar") job = statsView(root);
