@@ -2710,7 +2710,8 @@ def collections_get(request):
     u = current_user(request)
     admin = bool(u and u["is_admin"])
     return ok({"enabled": cfg.get("enabled", True), "is_admin": admin,
-               "items": curated.items(include_disabled=admin)})
+               "items": curated.items(include_disabled=admin),
+               "random": curated.random_settings() if admin else None})
 
 
 def _coll_admin(request):
@@ -2728,7 +2729,17 @@ def collections_admin(request):
             curated.set_section(body["enabled"])
         if isinstance(body.get("order"), list):
             curated.reorder([str(k) for k in body["order"]])
-        return ok({"enabled": curated.config().get("enabled", True), "items": curated.items(True)})
+        if isinstance(body.get("random"), dict):
+            rr = body["random"]
+            try:
+                curated.set_random(rr.get("enabled"), rr.get("count"))
+            except (TypeError, ValueError):
+                return err("Ogiltigt antal.", 400)
+            curated.rotate_bg()
+        elif body.get("reshuffle"):
+            curated.rotate_bg()
+        return ok({"enabled": curated.config().get("enabled", True), "items": curated.items(True),
+                   "random": curated.random_settings()})
     try:
         key = curated.add(body.get("title"), body.get("url"), body.get("note"))
     except ValueError as ex:

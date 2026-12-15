@@ -1516,7 +1516,11 @@ dialog.dv-tr iframe{width:100%;height:100%;border:0;border-radius:14px}
 .fd-local-root .lc-status .msg{grid-column:1/-1}
 @media (max-width:640px){.fd-local-root .lc-rule{flex-direction:column;align-items:stretch}.fd-local-root .lc-days{justify-content:flex-end}}
 .fd-local-root .lc-secs{margin-top:14px;border-top:1px solid var(--hairline);padding-top:12px}
-.fd-local-root .lc-secs > summary{cursor:pointer;display:flex;align-items:baseline;gap:10px;list-style:revert}
+.fd-local-root .lc-secs > summary{cursor:pointer;display:flex;align-items:center;gap:8px;list-style:none}
+.fd-local-root .lc-secs > summary::-webkit-details-marker{display:none}
+.fd-local-root .lc-chev{display:inline-flex;width:26px;height:26px;align-items:center;justify-content:center;border-radius:50%;background:var(--hairline);color:var(--text);transition:transform .15s;flex:none}
+.fd-local-root .lc-secs[open] > summary .lc-chev{transform:rotate(90deg)}
+.fd-local-root .lc-secs > summary:hover .lc-chev{background:var(--text-2);color:var(--bg,#000)}
 .fd-local-root .lc-seccount{color:var(--text-2);font-size:13px}
 .fd-local-root .lc-secs[open] > summary{margin-bottom:4px}
 .fd-local-root .lc-secs > small{display:block;color:var(--text-2);font-size:13px;margin:4px 0 8px}

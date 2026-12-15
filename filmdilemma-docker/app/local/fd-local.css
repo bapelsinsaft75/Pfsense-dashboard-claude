@@ -692,3 +692,7 @@ header .fd-wordmark-lockup .fd-mq-word{display:none!important}
 .fd-leaving-keep{margin-top:2px;align-self:flex-start;padding:5px 12px;border-radius:999px;border:1px solid var(--hairline-2,var(--hairline));background:transparent;color:var(--text);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .fd-leaving-keep:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
 @media (max-width:640px){.fd-leaving-card{flex-basis:112px}}
+.fd-colld-rand{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:-4px 0 14px}
+.fd-colld-rand .fd-colld-sec{margin:0;flex:1 1 260px}
+.fd-colld-rand select{padding:8px 10px;border-radius:8px;background:var(--surface-2,#26262c);color:inherit;border:1px solid var(--hairline-2,#3e3e48);font-size:16px}
+.fd-colld-rand small{flex-basis:100%;color:var(--text-2,#a8a8b3);font-size:13px}

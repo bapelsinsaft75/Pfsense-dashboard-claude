@@ -1,10 +1,12 @@
-"""Collections på startsidan: topplistor från IMDb och TMDB som byggs till vanliga listor (lists/list_movies).
+"""Collections på startsidan: topplistor från IMDb, TMDB och mdblist som byggs till vanliga listor (lists/list_movies).
 
 Admin kan lägga till (med en länk till IMDb/TMDB), slå av/på, flytta och ta bort. Inställningarna ligger i meta.
 """
 import asyncio
+import html
 import json
 import logging
+import random
 import re
 import time
 
@@ -35,6 +37,28 @@ TMDB_CHARTS = {
     "movie/upcoming": "/movie/upcoming", "tv/top-rated": "/tv/top_rated", "tv": "/tv/popular",
     "tv/airing-today": "/tv/airing_today", "tv/on-the-air": "/tv/on_the_air",
 }
+# Slumpade samlingar från mdblist.com/curatedlists/: byts ut en gång per dygn.
+RANDOM_BASE = 899_900          # list-id för de slumpade platserna (899_901 …)
+RANDOM_MAX = 6
+CURATED_URL = "https://mdblist.com/curatedlists/"
+_SKIP = re.compile(r"sex|porn|erot|adult|xxx|exploitation|deleted|anything", re.I)
+# Används om sidan inte går att hämta
+POOL_FALLBACK = [
+    ("jservs7/oscar-nominees-for-best-picture", "Oscar Nominees for Best Picture"),
+    ("w2dwave/psychological-thrillers", "Psychological Thrillers"),
+    ("kackebob/cannes-film-festival-palme-dor", "Cannes Film Festival – Palme d'Or"),
+    ("threecrow/heist-films", "Heist Films"),
+    ("w2dwave/horror-slashers", "Horror Slashers"),
+    ("womblechutney/surreal-psychedelic-mind-bending-films", "Surreal, Psychedelic & Mind-Bending Films"),
+    ("davo1624/rotten-tomatoes-150-greatest-sci-fi-films", "Rotten Tomatoes 150 Greatest Sci-Fi Films"),
+    ("davo1624/rotten-tomatoes-200-best-horror-movies-of-all-time", "Rotten Tomatoes 200 Best Horror Movies"),
+    ("vancityguy/dreamworks-animation", "DreamWorks Animation"),
+    ("jxduffy/david-attenborough", "David Attenborough"),
+    ("andyhawks/universe-james-bond", "James Bond"),
+    ("memeshal/the-100-best-dolby-atmos-movies", "The 100 Best Dolby Atmos Movies"),
+    ("jewelbear/true-crime-docs-series", "True Crime Docs & Series"),
+    ("marilyn65j/popular-2000s-movies", "Popular 2000s Movies"),
+]
 _lock = asyncio.Lock()
 
 
@@ -55,10 +79,14 @@ def parse_source(url):
         mm = re.match(r"^collection/(\d+)", path)
         if mm:
             return "tmdb_collection", int(mm.group(1))
+    m = re.match(r"^(?:https?://)?(?:www\.)?mdblist\.com/lists/([A-Za-z0-9_.-]{1,60})/([A-Za-z0-9_-]{1,160})/?(?:[?#].*)?$", u, re.I)
+    if m:
+        return "mdblist", "%s/%s" % (m.group(1), m.group(2))
     if re.search(r"imdb\.com/list/", u, re.I):
         raise ValueError("IMDb-listor går inte att hämta. Använd en TMDB-lista (themoviedb.org/list/…) i stället.")
     raise ValueError("Länken stöds inte. Använd IMDb Top 250 (filmer eller TV), en topplista på themoviedb.org, "
-                     "en TMDB-lista (themoviedb.org/list/…) eller en TMDB-samling (themoviedb.org/collection/…).")
+                     "en TMDB-lista (themoviedb.org/list/…), en TMDB-samling (themoviedb.org/collection/…) "
+                     "eller en mdblist-lista (mdblist.com/lists/…/…).")
 
 
 def config():
@@ -75,6 +103,9 @@ def config():
         have = {i["key"] for i in cfg["items"]}
         cfg["items"] += [dict(b, enabled=True, builtin=True, url="") for b in BUILTIN if b["key"] not in have]
         cfg["builtin_v1"] = True
+        save(cfg)
+    if "random" not in cfg:            # slumpade mdblist-samlingar är på från början
+        cfg["random"] = {"enabled": True, "count": 3}
         save(cfg)
     return cfg
 
@@ -112,7 +143,7 @@ def items(include_disabled=False):
         s = st.get(it["key"]) or {}
         out.append({"key": it["key"], "title": it["title"], "note": it.get("note") or "", "url": it["url"],
                     "enabled": it.get("enabled", True), "list_id": it["list_id"], "count": n,
-                    "builtin": bool(it.get("builtin")),
+                    "builtin": bool(it.get("builtin")), "random": bool(it.get("random")),
                     "href": (("/movies?list_id=%d&sort_by=rating&sort_order=desc&page=1" if it.get("sort") == "rating" else
                               "/movies?list_id=%d&sort_by=list_position&sort_order=asc&page=1") % it["list_id"]) if n else None,
                     "built_at": s.get("at"), "error": s.get("error"), "building": bool(s.get("building"))})
@@ -131,7 +162,7 @@ def add(title, url, note=""):
     lid = max(used) + 1
     db.set_meta("collections_last_id", lid)
     key = "c%d" % lid
-    note = (note or "").strip()[:60] or {"imdb": "IMDb"}.get(kind, "TMDb")
+    note = (note or "").strip()[:60] or {"imdb": "IMDb", "mdblist": "mdblist"}.get(kind, "TMDb")
     cfg["items"].append({"key": key, "title": title, "note": note, "url": url.strip(), "enabled": True,
                          "list_id": lid})
     save(cfg)
@@ -164,6 +195,11 @@ def remove(key):
     if not hit:
         return False
     cfg["items"] = [i for i in cfg["items"] if i["key"] != key]
+    if hit[0].get("random"):           # en slumpad plats färre
+        r = cfg.get("random") or {}
+        r["count"] = max(0, int(r.get("count") or 0) - 1)
+        r["enabled"] = r["count"] > 0 and r.get("enabled", True)
+        cfg["random"] = r
     save(cfg)
     if hit[0].get("builtin"):          # listan används även av märken och filter – behåll den
         return True
@@ -179,6 +215,117 @@ def reorder(keys):
     pos = {k: i for i, k in enumerate(keys)}
     cfg["items"].sort(key=lambda i: pos.get(i["key"], 999))
     save(cfg)
+
+
+def random_settings():
+    r = config().get("random") or {}
+    return {"enabled": bool(r.get("enabled")), "count": int(r.get("count") or 0),
+            "at": int(db.get_meta("collections_random_at") or 0)}
+
+
+def set_random(enabled=None, count=None):
+    cfg = config()
+    r = cfg.get("random") or {"enabled": False, "count": 3}
+    if enabled is not None:
+        r["enabled"] = bool(enabled)
+    if count is not None:
+        r["count"] = max(1, min(RANDOM_MAX, int(count)))
+    cfg["random"] = r
+    save(cfg)
+
+
+def _parse_pool(page):
+    out = []
+    for m in re.finditer(r'related-list-meta__title">\s*<a href="/lists/([A-Za-z0-9_.-]{1,60}/[A-Za-z0-9_-]{1,160})/?"[^>]*>(.*?)</a>',
+                         page, re.S):
+        path, title = m.group(1), html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
+        rest = page[m.end():m.end() + 3000]
+        n = re.search(r"([\d,]+) items", rest)
+        n = int(n.group(1).replace(",", "")) if n else 0
+        if title and not _SKIP.search(path + " " + title) and (n == 0 or 10 <= n <= 1000) \
+                and path not in [p for p, _ in out]:
+            out.append((path, title[:80]))
+    return out
+
+
+async def _pool():
+    """Listorna på mdblist.com/curatedlists/ (vanlig webbsida, inget API-anrop). Hämtas högst en gång i veckan."""
+    try:
+        saved = json.loads(db.get_meta("mdb_curated_pool") or "{}")
+    except ValueError:
+        saved = {}
+    if saved.get("lists") and time.time() - int(saved.get("at") or 0) < 7 * 86400:
+        return [tuple(x) for x in saved["lists"]]
+    import httpx
+    from . import list_import
+    lists = []
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=10), follow_redirects=True,
+                                     headers={"User-Agent": list_import.UA}) as c:
+            r = await c.get(CURATED_URL)
+            if r.status_code == 200:
+                lists = _parse_pool(r.text)
+            else:
+                log.warning("mdblist curatedlists: HTTP %s", r.status_code)
+    except httpx.HTTPError as ex:
+        log.warning("mdblist curatedlists kunde inte hämtas (%s)", type(ex).__name__)
+    if len(lists) >= 5:
+        db.set_meta("mdb_curated_pool", json.dumps({"at": int(time.time()), "lists": lists}, ensure_ascii=False))
+        return lists
+    return [tuple(x) for x in saved.get("lists") or []] or POOL_FALLBACK
+
+
+async def rotate():
+    """Väljer nya slumpade mdblist-listor till de slumpade platserna och bygger dem."""
+    cfg = config()
+    r = cfg.get("random") or {}
+    want = int(r.get("count") or 0) if r.get("enabled") else 0
+    slots = [i for i in cfg["items"] if i.get("random")]
+    if want < len(slots):              # färre platser: ta bort de sista
+        drop = slots[want:]
+        cfg["items"] = [i for i in cfg["items"] if i not in drop]
+        save(cfg)
+        conn = db.connect()
+        with conn:
+            for d in drop:
+                conn.execute("DELETE FROM list_movies WHERE list_id=?", (d["list_id"],))
+                conn.execute("DELETE FROM lists WHERE id=?", (d["list_id"],))
+        slots = slots[:want]
+    db.set_meta("collections_random_at", int(time.time()))
+    if not want:
+        return []
+    pool = await _pool()
+    cfg = config()
+    taken = {i["url"].rstrip("/").lower() for i in cfg["items"] if not i.get("random")}
+    prev = {i["url"].rstrip("/").lower() for i in cfg["items"] if i.get("random")}
+    def url(p):
+        return "https://mdblist.com/lists/%s" % p
+    cand = [x for x in pool if url(x[0]).lower() not in taken and url(x[0]).lower() not in prev]
+    if len(cand) < want:
+        cand = [x for x in pool if url(x[0]).lower() not in taken]
+    pick = random.sample(cand, min(want, len(cand)))
+    slots = [i for i in cfg["items"] if i.get("random")]
+    used = {i["list_id"] for i in slots}
+    for n, (path, title) in enumerate(pick):
+        if n < len(slots):
+            it = slots[n]
+        else:
+            lid = next(RANDOM_BASE + k for k in range(1, RANDOM_MAX + 2) if RANDOM_BASE + k not in used)
+            used.add(lid)
+            it = {"key": "mdbr%d" % (lid - RANDOM_BASE), "enabled": True, "random": True, "list_id": lid}
+            cfg["items"].append(it)
+        it.update(url=url(path), title=title, note="mdblist · slumpad")
+    save(cfg)
+    keys = [i["key"] for i in config()["items"] if i.get("random")]
+    for k in keys:
+        _set_state(k, at=0, error=None, count=0)
+    await build(keys)
+    return keys
+
+
+def rotate_bg():
+    from . import bg
+    bg.spawn(rotate())
 
 
 def set_section(enabled):
@@ -278,13 +425,54 @@ async def _from_tmdb(t, kind, val):
     return out
 
 
+async def _from_mdblist(t, path):
+    """mdblist-lista -> id:n på sidan i listans ordning. Ett API-anrop per 1000 titlar (MDBLIST_API_KEY)."""
+    import httpx
+    from . import list_import
+    async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=10), headers={"User-Agent": list_import.UA}) as c:
+        try:
+            _, _, items = await list_import._mdblist(c, path, {"fetched": 0}, with_info=False)
+        except list_import.ListImportError as ex:
+            raise RuntimeError(str(ex)) from None
+    items = items[:1000]
+    conn = db.connect()
+    want_m, want_t, by_imdb = [], [], []
+    for it in items:
+        if it["tmdb"]:
+            lid = it["tmdb"] + (db.TV_OFFSET if it["tv"] else 0)
+            if not conn.execute("SELECT 1 FROM movies WHERE id=?", (lid,)).fetchone():
+                (want_t if it["tv"] else want_m).append(it["tmdb"])
+        elif it["imdb"]:
+            r = conn.execute("SELECT id FROM movies WHERE imdb_id=? ORDER BY id LIMIT 1", (it["imdb"],)).fetchone()
+            if r:
+                it["lid"] = r["id"]
+            else:
+                by_imdb.append(it)
+    if by_imdb and tmdb_import.configured():
+        found = await asyncio.gather(*(tmdb_import.find_by_external(t, "imdb", it["imdb"]) for it in by_imdb))
+        for it, (tid, media) in zip(by_imdb, found):
+            if tid:
+                it["tmdb"], it["tv"] = tid, media == "tv"
+                (want_t if it["tv"] else want_m).append(tid)
+    if want_m or want_t:
+        await tmdb_import.import_titles(list(dict.fromkeys(want_m)), list(dict.fromkeys(want_t)))
+    out, seen = [], set()
+    for it in items:
+        lid = it.get("lid") or (it["tmdb"] + (db.TV_OFFSET if it["tv"] else 0) if it["tmdb"] else None)
+        if lid and lid not in seen and conn.execute("SELECT 1 FROM movies WHERE id=?", (lid,)).fetchone():
+            seen.add(lid)
+            out.append(lid)
+    return out
+
+
 async def build_one(it):
     kind, val = parse_source(it["url"])
     if kind != "imdb" and not tmdb_import.configured():
         raise RuntimeError("TMDB_TOKEN saknas")
     t = tmdb_import.Tmdb()
     try:
-        lids = await (_from_imdb(t, val) if kind == "imdb" else _from_tmdb(t, kind, val))
+        lids = await (_from_imdb(t, val) if kind == "imdb" else _from_mdblist(t, val) if kind == "mdblist"
+                      else _from_tmdb(t, kind, val))
     finally:
         await t.close()
     if not lids:
@@ -306,7 +494,7 @@ async def build(keys=None):
         for it in config()["items"]:
             if (keys is not None and it["key"] not in keys) or it.get("builtin"):
                 continue
-            _set_state(it["key"], building=True)
+            _set_state(it["key"], building=True, tried=int(time.time()))
             try:
                 n = await build_one(it)
                 _set_state(it["key"], at=int(time.time()), count=n, error=None, building=False)
@@ -314,6 +502,17 @@ async def build(keys=None):
             except (Exception, SystemExit) as ex:  # noqa: BLE001  (Tmdb kastar SystemExit vid 401)
                 _set_state(it["key"], error=str(ex)[:200], building=False)
                 log.warning("Collection %s kunde inte byggas: %s", it["title"], ex)
+
+
+def _due(it, s):
+    """Byggs om en gång per dygn. Efter ett fel: nästa timme, men mdblist (högst 1000 API-anrop per dygn)
+    tidigast efter sex timmar."""
+    now = time.time()
+    if now - int(s.get("at") or 0) <= 86400 and not s.get("error"):
+        return False
+    if s.get("error") and "mdblist.com/" in (it.get("url") or "") and now - int(s.get("tried") or 0) < 6 * 3600:
+        return False
+    return True
 
 
 def build_bg(keys=None):
@@ -327,10 +526,16 @@ async def loop():
     for k in list(_state()):
         _set_state(k, building=False)
     while True:
+        r = config().get("random") or {}
+        n_slots = sum(1 for i in config()["items"] if i.get("random"))
+        want = int(r.get("count") or 0) if r.get("enabled") else 0
+        if n_slots != want or (want and time.time() - int(db.get_meta("collections_random_at") or 0) > 86400):
+            try:
+                await rotate()
+            except Exception as ex:  # noqa: BLE001
+                log.warning("Slumpade samlingar: %s", ex)
         st = _state()
-        stale = [i["key"] for i in config()["items"] if not i.get("builtin") and (
-                 time.time() - int((st.get(i["key"]) or {}).get("at") or 0) > 86400
-                 or (st.get(i["key"]) or {}).get("error"))]
+        stale = [i["key"] for i in config()["items"] if not i.get("builtin") and _due(i, st.get(i["key"]) or {})]
         if stale:
             await build(stale)
         await asyncio.sleep(3600)

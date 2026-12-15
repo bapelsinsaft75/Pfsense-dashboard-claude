@@ -7310,7 +7310,9 @@
     var tagHint = el("p", "small lc-taghint"); cR.appendChild(tagHint);
     var secWrap = el("details", "lc-secs");
     var secSum = el("summary"); var secTitle = el("b", null, "Rör aldrig de här biblioteken"); var secCount = el("span", "lc-seccount");
-    secSum.appendChild(secTitle); secSum.appendChild(secCount); secWrap.appendChild(secSum);
+    var secIco = el("span", "lc-chev"); secIco.setAttribute("aria-hidden", "true");
+    secIco.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
+    secSum.appendChild(secIco); secSum.appendChild(secTitle); secSum.appendChild(secCount); secWrap.appendChild(secSum);
     secWrap.appendChild(el("small", null, "Filmer och serier som finns i ett ikryssat Plex-bibliotek tas aldrig bort, inte heller om de även finns i ett annat."));
     var secBox = el("div", "lc-secbox"); secWrap.appendChild(secBox); cR.appendChild(secWrap);
     try { secWrap.open = localStorage.getItem("fd-lc-secs") === "open"; } catch (e) {}

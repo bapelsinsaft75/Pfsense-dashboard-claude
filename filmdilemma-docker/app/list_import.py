@@ -131,7 +131,8 @@ def _mdb_items(data):
         media = str(r.get("mediatype") or r.get("type") or "").lower()
         tv = media in ("show", "tv", "series")
         imdb = ids.get("imdb") or r.get("imdb_id")
-        tmdb = ids.get("tmdb") or r.get("tmdb_id") or (r.get("id") if not imdb else None)
+        # mdblist: "id" är TMDB-id när raden har "mediatype" (både API:t och den öppna /json-varianten)
+        tmdb = ids.get("tmdb") or r.get("tmdb_id") or (r.get("id") if (media or not imdb) else None)
         try:
             tmdb = int(tmdb) if tmdb else None
         except (TypeError, ValueError):
@@ -149,14 +150,15 @@ def _mdb_items(data):
     return out
 
 
-async def _mdblist(c, path, job):
+async def _mdblist(c, path, job, with_info=True):
+    """with_info=False hoppar över anropet för listans namn (samlingar har eget namn) – sparar API-anrop."""
     user, slug = path.split("/", 1)
     key = config.MDBLIST_API_KEY
     name = slug.replace("-", " ").replace("_", " ").strip().capitalize()
     desc = ""
     items = []
     try:
-        if key:
+        if key and with_info:
             info = await c.get("https://api.mdblist.com/lists/%s/%s" % (user, slug), params={"apikey": key})
             if info.status_code in (401, 403):
                 raise ListImportError("mdblist godtog inte API-nyckeln (MDBLIST_API_KEY).")
@@ -170,6 +172,7 @@ async def _mdblist(c, path, job):
                 if isinstance(d, dict):
                     name = d.get("name") or name
                     desc = d.get("description") or ""
+        if key:
             offset = 0
             while len(items) < userlists.MAX_ITEMS:
                 r = await c.get("https://api.mdblist.com/lists/%s/%s/items" % (user, slug),

@@ -1569,7 +1569,7 @@
     async function call(path, method, b) {
       msg.className = "fd-report-msg"; msg.textContent = "";
       var r = await api(path, { method: method, body: b }).catch(function () { return null; });
-      if (r && r.ok && r.data && r.data.items) { COLL.data = Object.assign({}, COLL.data || {}, { enabled: r.data.enabled != null ? r.data.enabled : (COLL.data || {}).enabled, items: r.data.items, is_admin: true }); render(); patchCollections(); }
+      if (r && r.ok && r.data && r.data.items) { COLL.data = Object.assign({}, COLL.data || {}, { enabled: r.data.enabled != null ? r.data.enabled : (COLL.data || {}).enabled, items: r.data.items, random: r.data.random || (COLL.data || {}).random, is_admin: true }); render(); patchCollections(); }
       else { msg.className = "fd-report-msg is-err"; msg.textContent = (r && r.data && r.data.detail) || "Det gick inte. Försök igen."; }
       return r;
     }
@@ -1581,11 +1581,23 @@
       var secT = el("input", { type: "checkbox" }); secT.checked = !!d.enabled;
       secT.addEventListener("change", function () { call("/api/local/admin/collections", "PUT", { enabled: secT.checked }); });
       body.appendChild(el("label", { class: "fd-colld-sec" }, [secT, el("span", { text: "Visa Collections på startsidan" })]));
+      var rs = d.random || { enabled: false, count: 3 };
+      var rT = el("input", { type: "checkbox" }); rT.checked = !!rs.enabled;
+      var rN = el("select", { "aria-label": "Antal slumpade listor" });
+      [1, 2, 3, 4, 5, 6].forEach(function (n) { var o = el("option", { value: String(n), text: String(n) }); if (n === (rs.count || 3)) o.selected = true; rN.appendChild(o); });
+      function setR() { call("/api/local/admin/collections", "PUT", { random: { enabled: rT.checked, count: +rN.value } }).then(poll); }
+      rT.addEventListener("change", setR); rN.addEventListener("change", setR);
+      var rB = el("button", { type: "button", class: "fd-colld-b", text: "Slumpa nya nu" });
+      rB.disabled = !rs.enabled;
+      rB.onclick = function () { call("/api/local/admin/collections", "PUT", { reshuffle: 1 }).then(poll); };
+      body.appendChild(el("div", { class: "fd-colld-rand" }, [
+        el("label", { class: "fd-colld-sec" }, [rT, el("span", { text: "Slumpa listor från mdblist.com/curatedlists" })]), rN, rB,
+        el("small", { text: "Nya listor väljs en gång per dygn." + (rs.at ? " Senast " + fmt(rs.at) + "." : "") })]));
       var ul = el("ul", { class: "fd-colld-list" });
       d.items.forEach(function (i, idx) {
         var on = el("input", { type: "checkbox", "aria-label": "Aktiv" }); on.checked = i.enabled;
         on.addEventListener("change", function () { call("/api/local/admin/collections/" + i.key, "PUT", { enabled: on.checked }); });
-        var st = i.building ? "Hämtar listan …" : i.error ? "Fel: " + i.error : i.builtin ? (i.count ? i.count + " titlar · uppdateras automatiskt" : "Hämtas i bakgrunden …") : i.count ? i.count + " titlar · uppdaterad " + fmt(i.built_at) : "Inte hämtad än";
+        var st = i.building ? "Hämtar listan …" : i.error ? "Fel: " + i.error : i.random && i.count ? i.count + " titlar · slumpad, byts ut varje dygn" : i.builtin ? (i.count ? i.count + " titlar · uppdateras automatiskt" : "Hämtas i bakgrunden …") : i.count ? i.count + " titlar · uppdaterad " + fmt(i.built_at) : "Inte hämtad än";
         function mv(dir) {
           var keys = d.items.map(function (x) { return x.key; });
           var j = idx + dir; if (j < 0 || j >= keys.length) return;
@@ -1607,10 +1619,10 @@
       body.appendChild(ul);
       var f = el("form", { class: "fd-colld-add" });
       var nm = el("input", { type: "text", maxlength: "80", placeholder: "Namn, t.ex. TMDb Popular TV", required: "" });
-      var url = el("input", { type: "url", placeholder: "Länk till IMDb- eller TMDB-listan", required: "" });
+      var url = el("input", { type: "url", placeholder: "Länk till IMDb-, TMDB- eller mdblist-listan", required: "" });
       f.appendChild(el("h3", { text: "Lägg till" }));
       f.appendChild(nm); f.appendChild(url);
-      f.appendChild(el("p", { class: "fd-colld-help", text: "Fungerar med IMDb Top 250 (filmer/TV), TMDB:s topplistor (t.ex. themoviedb.org/tv/top-rated), TMDB-listor (themoviedb.org/list/…) och TMDB-samlingar (themoviedb.org/collection/…)." }));
+      f.appendChild(el("p", { class: "fd-colld-help", text: "Fungerar med IMDb Top 250 (filmer/TV), TMDB:s topplistor (t.ex. themoviedb.org/tv/top-rated), TMDB-listor (themoviedb.org/list/…), TMDB-samlingar (themoviedb.org/collection/…) och mdblist-listor (mdblist.com/lists/…/…, bäst med MDBLIST_API_KEY). Listorna uppdateras en gång per dygn." }));
       var add = el("button", { type: "submit", class: "fd-report-send", text: "Lägg till" });
       var close = el("button", { type: "button", class: "fd-report-cancel", text: "Stäng" });
       close.onclick = function () { dlg.close(); };
