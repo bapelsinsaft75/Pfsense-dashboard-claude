@@ -3765,7 +3765,7 @@ async def local_lifecycle_keep(request):
         item_id = int(b.get("id"))
     except (TypeError, ValueError):
         return err("Ogiltig titel.", 400)
-    if kind not in ("movie", "episode"):
+    if kind not in ("movie", "episode", "series"):
         return err("Ogiltig titel.", 400)
     try:
         await asyncio.to_thread(lifecycle.keep, kind, item_id, u["username"] or f"#{u['id']}")
@@ -3834,6 +3834,8 @@ async def local_admin_lifecycle_dry(request):
     s = lifecycle.settings()
     if "rules" in b and not s["act"]:
         s["rules"] = lifecycle.clean_rules(b["rules"])
+    elif isinstance(b.get("rules"), dict):
+        s["rules"]["dry_ignore_keeps"] = bool(b["rules"].get("dry_ignore_keeps"))   # påverkar bara provkörningen
     if not lifecycle.any_rule(s["rules"]):
         return err("Slå på minst en regel först.", 409)
     try:
@@ -3844,6 +3846,22 @@ async def local_admin_lifecycle_dry(request):
     lifecycle.save_settings(s)
     return ok({"items": items, "limit": lifecycle.MAX_PER_RUN, "grace_days": s["rules"]["grace_days"],
                "watch_fresh": lifecycle.watch_fresh(), "rules": s["rules"]})
+
+
+@route("/api/local/admin/lifecycle/keep", methods=("POST",))
+async def local_admin_lifecycle_keep(request):
+    """Admin: behåll en film eller hel serie direkt från provkörningen."""
+    u, e = _require_admin(request)
+    if e:
+        return e
+    b = await body_json(request)
+    try:
+        item_id = int(b.get("id"))
+        await asyncio.to_thread(lifecycle.keep_direct, b.get("kind"), item_id, str(b.get("title") or ""),
+                                u["username"] or f"#{u['id']}")
+    except (TypeError, ValueError, lifecycle.LifecycleError):
+        return err("Ogiltig titel.", 400)
+    return ok(await asyncio.to_thread(lifecycle.admin_payload))
 
 
 @route("/api/local/admin/lifecycle/unkeep", methods=("POST",))

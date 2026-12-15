@@ -1379,7 +1379,7 @@
       var pw = el("div", { class: "fd-leaving-poster" }, [poster, el("span", { class: "fd-leaving-days" + (it.days_left <= 3 ? " soon" : ""), text: it.days_left === 0 ? "i dag" : it.days_left === 1 ? "1 dag kvar" : it.days_left + " dagar kvar" })]);
       if (it.url) { pw.style.cursor = "pointer"; pw.addEventListener("click", function () { inAppGo(it.url); }); }
       var keep = el("button", { type: "button", class: "fd-leaving-keep", text: "Behåll" });
-      keep.title = it.kind === "episode" ? "Behåll hela serien" : "Behåll filmen";
+      keep.title = it.kind === "movie" ? "Behåll filmen" : "Behåll hela serien";
       keep.addEventListener("click", async function () {
         keep.disabled = true; keep.textContent = "…";
         var r = await api("/api/local/lifecycle/keep", { method: "POST", body: { kind: it.kind, id: it.id } }).catch(function () { return null; });
