@@ -1,0 +1,444 @@
+{
+ "subgenres": {
+  "version": "2026-10-18",
+  "main": [
+   "Drama",
+   "Comedy",
+   "Thriller",
+   "Romance",
+   "Action",
+   "Crime",
+   "Adventure",
+   "Horror",
+   "Mystery",
+   "Fantasy",
+   "Family",
+   "Sci-Fi",
+   "War",
+   "Western",
+   "Music",
+   "History",
+   "Musical",
+   "Biography",
+   "Sport",
+   "Documentary",
+   "Animation"
+  ],
+  "parents": {
+   "Detective": [
+    "Crime",
+    "Mystery"
+   ],
+   "Christmas": [],
+   "Coming of Age": [
+    "Drama"
+   ],
+   "Neo-Noir": [
+    "Crime"
+   ],
+   "Spy": [
+    "Thriller",
+    "Action"
+   ],
+   "Martial Arts": [
+    "Action"
+   ],
+   "Film-Noir": [
+    "Crime"
+   ],
+   "Dark Comedy": [
+    "Comedy"
+   ],
+   "Romantic Comedy": [
+    "Comedy",
+    "Romance"
+   ],
+   "Dark Fantasy": [
+    "Fantasy",
+    "Horror"
+   ],
+   "Superhero": [
+    "Action"
+   ],
+   "Erotic": [],
+   "Psychological Thriller": [
+    "Thriller"
+   ],
+   "Psychological Horror": [
+    "Horror"
+   ],
+   "Slasher": [
+    "Horror"
+   ],
+   "Satire": [
+    "Comedy"
+   ],
+   "Psychological Drama": [
+    "Drama"
+   ],
+   "Teen Drama": [
+    "Drama"
+   ],
+   "Anime": [
+    "Animation"
+   ],
+   "Vampire": [
+    "Horror"
+   ],
+   "Heist": [
+    "Crime"
+   ],
+   "Zombie": [
+    "Horror"
+   ],
+   "Found Footage": [],
+   "Anthology": [],
+   "Experimental": [],
+   "Political Thriller": [
+    "Thriller"
+   ],
+   "Cyberpunk": [
+    "Sci-Fi"
+   ],
+   "Road Movie": [],
+   "Parody": [
+    "Comedy"
+   ],
+   "Whodunit": [
+    "Mystery"
+   ],
+   "Docudrama": [
+    "Drama"
+   ],
+   "Disaster": [],
+   "Vigilante": [
+    "Action"
+   ],
+   "Social Commentary": [],
+   "Body Horror": [
+    "Horror"
+   ],
+   "Mockumentary": [
+    "Comedy"
+   ],
+   "Survival Horror": [
+    "Horror"
+   ],
+   "Police Procedural": [
+    "Crime"
+   ],
+   "Fairy Tale": [
+    "Fantasy"
+   ],
+   "Occult": [
+    "Horror"
+   ],
+   "Gothic Horror": [
+    "Horror"
+   ],
+   "True Crime": [
+    "Crime"
+   ],
+   "Epic": [],
+   "Teen Comedy": [
+    "Comedy"
+   ],
+   "Folk Horror": [
+    "Horror"
+   ],
+   "Space Opera": [
+    "Sci-Fi"
+   ],
+   "High Fantasy": [
+    "Fantasy"
+   ],
+   "Steampunk": [
+    "Sci-Fi",
+    "Fantasy"
+   ],
+   "Sword and Sorcery": [
+    "Fantasy"
+   ],
+   "Hidden Badass": [
+    "Action"
+   ],
+   "Paranormal Romance": [
+    "Romance"
+   ],
+   "Short": [],
+   "Supervillain": [
+    "Action"
+   ],
+   "News": [
+    "Documentary"
+   ],
+   "Military Sci-Fi": [
+    "Sci-Fi",
+    "War"
+   ],
+   "Supernatural Drama": [
+    "Drama"
+   ],
+   "Medical Drama": [
+    "Drama"
+   ],
+   "Workplace Comedy": [
+    "Comedy"
+   ],
+   "Urban Fantasy": [
+    "Fantasy"
+   ],
+   "Non-Stop Action": [
+    "Action"
+   ],
+   "Smartest Narrator in the Room": [],
+   "Lovecraftian Horror": [
+    "Horror"
+   ]
+  },
+  "hidden": [
+   "Foreign",
+   "Adult"
+  ]
+ },
+ "theme_groups": {
+  "version": "2026-10-19",
+  "order": [
+   "Relationships",
+   "Crime World",
+   "The Hunt",
+   "Law & Order",
+   "Against the Odds",
+   "Heroes & Villains",
+   "Grief",
+   "Inner Life",
+   "Growing Up",
+   "Future Worlds",
+   "End of the World",
+   "Otherworldly",
+   "Society",
+   "Lifestyle"
+  ],
+  "groups": {
+   "Relationships": [
+    "Love",
+    "Love Triangle",
+    "Forbidden Love",
+    "Friendship",
+    "Unlikely Friendship",
+    "Family Bonds",
+    "Betrayal",
+    "Obsession"
+   ],
+   "Crime World": [
+    "Organized Crime",
+    "Mafia",
+    "Bank Heist",
+    "Hostage Situation",
+    "Corruption"
+   ],
+   "The Hunt": [
+    "Investigation",
+    "Murder Mystery",
+    "Truth Seeking",
+    "Cat and Mouse"
+   ],
+   "Law & Order": [
+    "Courtroom",
+    "Legal",
+    "Justice",
+    "Prison"
+   ],
+   "Against the Odds": [
+    "Survival",
+    "Escape",
+    "Race Against Time",
+    "Isolation"
+   ],
+   "Heroes & Villains": [
+    "Revenge",
+    "Redemption",
+    "Sacrifice",
+    "Morality",
+    "Good vs. Evil",
+    "Heroism",
+    "Hero's Journey",
+    "Destiny",
+    "Fate vs. Free Will",
+    "Power Fantasy",
+    "Greed"
+   ],
+   "Grief": [
+    "Death",
+    "Loss",
+    "Tragedy"
+   ],
+   "Inner Life": [
+    "Depression",
+    "Mental Health",
+    "Addiction",
+    "Trauma",
+    "Fear",
+    "Paranoia",
+    "Memory Loss",
+    "Desperation",
+    "Philosophical",
+    "Spiritual Discovery",
+    "Identity",
+    "Self-Discovery"
+   ],
+   "Growing Up": [
+    "Identity",
+    "Self-Discovery",
+    "High School",
+    "School Setting"
+   ],
+   "Future Worlds": [
+    "Time Travel",
+    "Time Loop",
+    "Aliens",
+    "Alien Invasion",
+    "Space Exploration",
+    "Artificial Intelligence",
+    "Speculative Society",
+    "Neon Dystopia",
+    "Portal",
+    "Discovery"
+   ],
+   "End of the World": [
+    "Apocalypse",
+    "Post-Apocalypse",
+    "Doomsday"
+   ],
+   "Otherworldly": [
+    "Ghosts",
+    "Supernatural Elements",
+    "Beasts",
+    "Ancient Artifacts"
+   ],
+   "Society": [
+    "Oppression",
+    "Rebellion",
+    "Revolution",
+    "Anti-Establishment",
+    "Power Struggle",
+    "Global Politics",
+    "Feminism",
+    "LGBTQ+",
+    "Environmental",
+    "Anti-War"
+   ],
+   "Lifestyle": [
+    "Holiday",
+    "Fashion",
+    "Urban",
+    "Stoner Culture",
+    "Entrepreneurship"
+   ]
+  },
+  "hidden": [
+   "Franchise"
+  ]
+ },
+ "language_groups": {
+  "version": "2026-10-19",
+  "order": [
+   "English",
+   "Western Europe",
+   "Southern Europe",
+   "Northern Europe",
+   "Eastern Europe",
+   "East Asia",
+   "South Asia",
+   "Southeast Asia",
+   "Middle East",
+   "Africa",
+   "Other",
+   "No Language"
+  ],
+  "groups": {
+   "Western Europe": [
+    "French",
+    "German",
+    "Dutch"
+   ],
+   "Southern Europe": [
+    "Italian",
+    "Spanish",
+    "Portuguese",
+    "Greek",
+    "Albanian",
+    "Serbian",
+    "Croatian",
+    "Bosnian",
+    "Serbo-Croatian",
+    "Basque"
+   ],
+   "Northern Europe": [
+    "Swedish",
+    "Danish",
+    "Norwegian",
+    "Finnish",
+    "Icelandic",
+    "Irish",
+    "Scottish Gaelic",
+    "Welsh"
+   ],
+   "Eastern Europe": [
+    "Russian",
+    "Polish",
+    "Czech",
+    "Hungarian",
+    "Ukrainian",
+    "Romanian",
+    "Bulgarian",
+    "Yiddish",
+    "Georgian"
+   ],
+   "East Asia": [
+    "Japanese",
+    "Korean",
+    "Mandarin Chinese",
+    "Cantonese"
+   ],
+   "South Asia": [
+    "Hindi",
+    "Tamil",
+    "Bengali",
+    "Urdu",
+    "Pashto"
+   ],
+   "Southeast Asia": [
+    "Vietnamese",
+    "Thai",
+    "Tagalog",
+    "Indonesian"
+   ],
+   "Middle East": [
+    "Arabic",
+    "Hebrew",
+    "Persian",
+    "Turkish",
+    "Armenian"
+   ],
+   "Africa": [
+    "Swahili",
+    "Afrikaans",
+    "Zulu",
+    "Xhosa",
+    "Somali"
+   ],
+   "Other": [
+    "Latin",
+    "Esperanto",
+    "Navajo",
+    "Maori"
+   ]
+  },
+  "hidden": [],
+  "standalone": [
+   "English",
+   "No Language"
+  ]
+ }
+}

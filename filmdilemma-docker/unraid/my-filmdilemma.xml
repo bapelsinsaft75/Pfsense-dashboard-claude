@@ -1,0 +1,75 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>filmdilemma</Name>
+  <Repository>ghcr.io/bapelsinsaft75/filmdilemma:latest</Repository>
+  <Registry>https://github.com/bapelsinsaft75/Pfsense-dashboard-claude/pkgs/container/filmdilemma</Registry>
+  <Network>br0</Network>
+  <MyIP>192.168.2.50</MyIP>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Overview>Fristående Film Dilemma med filmdata från TMDB och inloggning via Plex.</Overview>
+  <Category>MediaApp:Video</Category>
+  <WebUI>http://[IP]:[PORT:80]/</WebUI>
+  <Icon>https://raw.githubusercontent.com/bapelsinsaft75/Pfsense-dashboard-claude/claude/cool-ramanujan-mp5fff/filmdilemma-docker/web/icon-192.png</Icon>
+  <ExtraParams>--restart unless-stopped</ExtraParams>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/filmdilemma" Mode="rw" Description="Databas med filmer, användare och önskningar" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/filmdilemma</Config>
+  <Config Name="Webbport" Target="80" Default="80" Mode="tcp" Description="Port i containern" Type="Port" Display="advanced" Required="true" Mask="false">80</Config>
+  <Config Name="PUBLIC_URL" Target="PUBLIC_URL" Default="http://192.168.2.50" Mode="" Description="Adressen du surfar till" Type="Variable" Display="always" Required="true" Mask="false">http://192.168.2.50</Config>
+  <Config Name="TMDB_TOKEN" Target="TMDB_TOKEN" Default="" Mode="" Description="TMDB API Read Access Token (börjar med eyJ)" Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="PLEX_URL" Target="PLEX_URL" Default="" Mode="" Description="Din Plex-server, t.ex. http://192.168.2.10:32400" Type="Variable" Display="always" Required="true" Mask="false"></Config>
+  <Config Name="PLEX_TOKEN" Target="PLEX_TOKEN" Default="" Mode="" Description="Plex-token för ditt admin-konto" Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="PLEX_URL_2" Target="PLEX_URL_2" Default="" Mode="" Description="Valfri andra Plex-server (t.ex. Nyaplexen), t.ex. http://192.168.2.11:32400" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="PLEX_TOKEN_2" Target="PLEX_TOKEN_2" Default="" Mode="" Description="Plex-token för admin-kontot på den andra servern" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="WATCH_REGION" Target="WATCH_REGION" Default="SE" Mode="" Description="Land för streamingtjänster" Type="Variable" Display="always" Required="false" Mask="false">SE</Config>
+  <Config Name="MAX_MOVIES" Target="MAX_MOVIES" Default="20000" Mode="" Description="Antal filmer vid första importen" Type="Variable" Display="advanced" Required="false" Mask="false">20000</Config>
+  <Config Name="MAX_SHOWS" Target="MAX_SHOWS" Default="4000" Mode="" Description="Antal TV-serier som importeras från TMDB" Type="Variable" Display="advanced" Required="false" Mask="false">4000</Config>
+  <Config Name="PLEX_LIBRARY_SYNC_HOURS" Target="PLEX_LIBRARY_SYNC_HOURS" Default="12" Mode="" Description="Hur ofta Plex-biblioteken synkas (timmar)" Type="Variable" Display="advanced" Required="false" Mask="false">12</Config>
+  <Config Name="PLEX_SYNC_MINUTES" Target="PLEX_SYNC_MINUTES" Default="30" Mode="" Description="Hur ofta sett-historik och Seerr-status synkas (minuter)" Type="Variable" Display="advanced" Required="false" Mask="false">30</Config>
+  <Config Name="PLAY_MAX_BITRATE" Target="PLAY_MAX_BITRATE" Default="12000" Mode="" Description="Högsta bithastighet (kbit/s) vid uppspelning på sidan" Type="Variable" Display="advanced" Required="false" Mask="false">12000</Config>
+  <Config Name="PLAY_MAX_RESOLUTION" Target="PLAY_MAX_RESOLUTION" Default="1920x1080" Mode="" Description="Högsta upplösning vid uppspelning på sidan" Type="Variable" Display="advanced" Required="false" Mask="false">1920x1080</Config>
+  <Config Name="OMDB_API_KEY" Target="OMDB_API_KEY" Default="" Mode="" Description="Valfri gratis nyckel från omdbapi.com för IMDb-betyg när Plex saknar dem" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="REQUEST_MODE" Target="REQUEST_MODE" Default="watchlist|seerr" Mode="" Description="watchlist = lägg på användarens Plex-watchlist (Seerr önskar via Watchlist Sync), seerr = skicka direkt till Seerr" Type="Variable" Display="always" Required="false" Mask="false">watchlist</Config>
+  <Config Name="SEERR_REQUEST_USER" Target="SEERR_REQUEST_USER" Default="" Mode="" Description="Valfritt, t.ex. filmkvall: alla Plex-kontons önskningar skickas till Seerr genom den användaren (bara den behöver behörigheter i Seerr)" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="SEERR_URL" Target="SEERR_URL" Default="" Mode="" Description="Seerr för önskningar, t.ex. http://192.168.2.20:5055 (fungerar även med Overseerr/Jellyseerr)" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="SEERR_API_KEY" Target="SEERR_API_KEY" Default="" Mode="" Description="Seerr API-nyckel (Settings -> General -> API Key)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="TRUSTED_PROXIES" Target="TRUSTED_PROXIES" Default="" Mode="" Description="Bara när sidan nås via en proxy (t.ex. HAProxy i pfSense): proxyns IP-adress, t.ex. 192.168.2.1. Tomt = inga proxyuppgifter godtas" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="ADMIN_NETWORKS" Target="ADMIN_NETWORKS" Default="192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,127.0.0.0/8,::1/128,fc00::/7" Mode="" Description="Nät där adminsidorna (Användare, Anslutningar) får användas. Standard: hemmanät. any = överallt" Type="Variable" Display="advanced" Required="false" Mask="false">192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,127.0.0.0/8,::1/128,fc00::/7</Config>
+  <Config Name="CSP_MODE" Target="CSP_MODE" Default="enforce" Mode="" Description="Content-Security-Policy: enforce (standard), report (bara varna) eller off" Type="Variable" Display="advanced" Required="false" Mask="false">enforce</Config>
+  <Config Name="QBITTORRENT_URL" Target="QBITTORRENT_URL" Default="" Mode="" Description="Valfritt: qBittorrents webbgränssnitt för detaljerad nedladdningsstatus på Requests, t.ex. http://192.168.2.20:8080" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="QBITTORRENT_USERNAME" Target="QBITTORRENT_USERNAME" Default="" Mode="" Description="qBittorrent: användarnamn till webbgränssnittet" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="QBITTORRENT_PASSWORD" Target="QBITTORRENT_PASSWORD" Default="" Mode="" Description="qBittorrent: lösenord till webbgränssnittet" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="QBITTORRENT_NAME" Target="QBITTORRENT_NAME" Default="" Mode="" Description="Valfritt: namn som visas för första qBittorrent, t.ex. qBittorrent filmer" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="QBITTORRENT2_URL" Target="QBITTORRENT2_URL" Default="" Mode="" Description="Valfritt: en andra qBittorrent, t.ex. http://192.168.11.136:8181" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="QBITTORRENT2_USERNAME" Target="QBITTORRENT2_USERNAME" Default="" Mode="" Description="Andra qBittorrent: användarnamn" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="QBITTORRENT2_PASSWORD" Target="QBITTORRENT2_PASSWORD" Default="" Mode="" Description="Andra qBittorrent: lösenord" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="QBITTORRENT2_NAME" Target="QBITTORRENT2_NAME" Default="" Mode="" Description="Valfritt: namn som visas för andra qBittorrent" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="TORRENT_RSS_URL" Target="TORRENT_RSS_URL" Default="" Mode="" Description="Valfritt: första RSS-flödet (med passkey) för menyn Nytt" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="TORRENT_RSS_NAME" Target="TORRENT_RSS_NAME" Default="" Mode="" Description="Namn på första flödet, t.ex. SuperBits" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="TORRENT_RSS2_URL" Target="TORRENT_RSS2_URL" Default="" Mode="" Description="Valfritt: andra RSS-flödet (med passkey), slås ihop med det första" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="TORRENT_RSS2_NAME" Target="TORRENT_RSS2_NAME" Default="" Mode="" Description="Namn på andra flödet" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="TORRENT_QBITTORRENT" Target="TORRENT_QBITTORRENT" Default="" Mode="" Description="Valfritt: vilken qBittorrent Ladda ner använder, qbittorrent eller qbittorrent2 (standard: den första)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="TORRENT_CATEGORY_MOVIES" Target="TORRENT_CATEGORY_MOVIES" Default="radarr" Mode="" Description="qBittorrent-kategori för filmer (samma som i Radarr)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="TORRENT_CATEGORY_TV" Target="TORRENT_CATEGORY_TV" Default="sonarr" Mode="" Description="qBittorrent-kategori för serier (samma som i Sonarr)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="RADARR_URL" Target="RADARR_URL" Default="" Mode="" Description="Radarr för filmer som e-postkonton önskar, t.ex. http://192.168.2.56:7878" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="RADARR_API_KEY" Target="RADARR_API_KEY" Default="" Mode="" Description="API-nyckel till Radarr" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="RADARR_ROOT_FOLDER" Target="RADARR_ROOT_FOLDER" Default="" Mode="" Description="Radarr-mapp (tom = första)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="RADARR_QUALITY_PROFILE" Target="RADARR_QUALITY_PROFILE" Default="" Mode="" Description="Radarr-kvalitetsprofil, namn eller id (tom = första)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="SONARR_URL" Target="SONARR_URL" Default="" Mode="" Description="Sonarr för serier som e-postkonton önskar, t.ex. http://192.168.2.56:8989" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="SONARR_API_KEY" Target="SONARR_API_KEY" Default="" Mode="" Description="API-nyckel till Sonarr (Settings -> General -> API Key)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="SMTP_HOST" Target="SMTP_HOST" Default="" Mode="" Description="Valfritt: e-postserver för inbjudningar och veckobrevet, t.ex. smtp.example.com" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="SMTP_PORT" Target="SMTP_PORT" Default="587" Mode="" Description="Port till e-postservern (587 = starttls, 465 = ssl)" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="SMTP_SECURITY" Target="SMTP_SECURITY" Default="starttls" Mode="" Description="starttls (port 587), ssl (port 465) eller none" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="SMTP_USERNAME" Target="SMTP_USERNAME" Default="" Mode="" Description="Användarnamn för e-postservern (oftast avsändaradressen)" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="SMTP_PASSWORD" Target="SMTP_PASSWORD" Default="" Mode="" Description="Lösenord eller SMTP-token/app-lösenord för e-postservern" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="SMTP_FROM" Target="SMTP_FROM" Default="" Mode="" Description="Avsändaradress, t.ex. filmkvall@dindomän.se" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="UPDATE_URL" Target="UPDATE_URL" Default="" Mode="" Description="Valfritt: uppdatera Filmkväll från sidan (bara Plex-ägaren, med kod till e-posten). Adress till uppdateringsverktygets HTTP-API, t.ex. http://watchtower:8080/v1/update" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="UPDATE_TOKEN" Target="UPDATE_TOKEN" Default="" Mode="" Description="API-token till uppdateringsverktyget (samma som WATCHTOWER_HTTP_API_TOKEN)" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="PFSENSE_URL" Target="PFSENSE_URL" Default="" Mode="" Description="Valfritt: pfSense-adressen (t.ex. https://192.168.2.1). Blockerade IP-adresser skrivs då till aliaset filmkvall_block. Kräver paketet pfSense-pkg-RESTAPI." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="PFSENSE_API_KEY" Target="PFSENSE_API_KEY" Default="" Mode="" Description="API-nyckel från pfSense: System -> REST API -> Keys (skapad av en egen användare med rätt till firewall/alias, firewall/aliases och firewall/apply)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="SONARR_ROOT_FOLDER" Target="SONARR_ROOT_FOLDER" Default="" Mode="" Description="Sonarr-mapp för nya serier (tom = första mappen i Sonarr)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="SONARR_QUALITY_PROFILE" Target="SONARR_QUALITY_PROFILE" Default="" Mode="" Description="Sonarr-kvalitetsprofil, namn eller id (tom = första profilen)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="IMDb-data" Target="IMDB" Default="on" Mode="" Description="on = hämta IMDb:s datafiler (betyg och förslag i Vad ska jag se?), off = av" Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
+  <Config Name="IMDb: minsta antal röster" Target="IMDB_MIN_VOTES" Default="1000" Mode="" Description="Titlar med färre röster på IMDb sparas inte" Type="Variable" Display="advanced" Required="false" Mask="false">1000</Config>
+  <Config Name="TheTVDB API-nyckel" Target="TVDB_API_KEY" Default="" Mode="" Description="Valfritt: serieförslag från TheTVDB (thetvdb.com → Dashboard → Account → API Keys)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="TheTVDB PIN" Target="TVDB_PIN" Default="" Mode="" Description="Prenumerantens PIN (thetvdb.com → Dashboard → Account → Subscription). Krävs för personliga nycklar" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+</Container>
