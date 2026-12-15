@@ -1,4 +1,8 @@
-"""Importera en lista från IMDb eller Letterboxd till Mina listor.
+"""Importera en lista från IMDb, Letterboxd eller mdblist till Mina listor.
+
+* mdblist: länk till en lista (mdblist.com/lists/<användare>/<namn>). Hämtas via mdblist:s API med
+  MDBLIST_API_KEY (nyckeln skickas bara till api.mdblist.com och syns aldrig i loggar eller felmeddelanden);
+  utan nyckel provas listans publika JSON. Både filmer och serier tas med (TMDB- och IMDb-id).
 
 * Letterboxd: länk till en lista (letterboxd.com/<användare>/list/<namn>/) eller en bevakningslista
   (letterboxd.com/<användare>/watchlist/). Sidorna läses en i taget (100 titlar per sida).
@@ -19,7 +23,7 @@ import time
 
 import httpx
 
-from . import bg, db, rating_import, tmdb_import, userlists
+from . import bg, config, db, rating_import, tmdb_import, userlists
 
 log = logging.getLogger("list_import")
 
@@ -47,10 +51,13 @@ def parse_url(url):
     m = re.match(r"^(?:https?://)?(?:www\.)?letterboxd\.com/([A-Za-z0-9_]{2,40})/watchlist/?", u, re.I)
     if m:
         return "letterboxd", "%s/watchlist" % m.group(1)
+    m = re.match(r"^(?:https?://)?(?:www\.)?mdblist\.com/lists/([A-Za-z0-9_.-]{1,60})/([A-Za-z0-9_-]{1,160})/?(?:[?#].*)?$", u, re.I)
+    if m:
+        return "mdblist", "%s/%s" % (m.group(1), m.group(2))
     if re.match(r"^(?:https?://)?boxd\.it/", u, re.I):
         raise ListImportError("Korta boxd.it-länkar fungerar inte – öppna listan och kopiera adressen från webbläsaren.")
-    raise ListImportError("Klistra in en länk till en lista på IMDb (imdb.com/list/ls…) eller Letterboxd "
-                          "(letterboxd.com/…/list/…).")
+    raise ListImportError("Klistra in en länk till en lista på IMDb (imdb.com/list/ls…), Letterboxd "
+                          "(letterboxd.com/…/list/…) eller mdblist (mdblist.com/lists/…/…).")
 
 
 def _name_year(s):
@@ -105,6 +112,127 @@ async def _letterboxd(c, path, job):
             break
         await asyncio.sleep(0.4)
     return name, desc, items
+
+
+def _mdb_items(data):
+    """mdblist-svar (lista, eller {"movies": [...], "shows": [...]}) -> titlar med TMDB/IMDb-id."""
+    rows = []
+    if isinstance(data, dict):
+        for k in ("movies", "shows", "items"):
+            if isinstance(data.get(k), list):
+                rows += data[k]
+    elif isinstance(data, list):
+        rows = data
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        ids = r.get("ids") if isinstance(r.get("ids"), dict) else {}
+        media = str(r.get("mediatype") or r.get("type") or "").lower()
+        tv = media in ("show", "tv", "series")
+        imdb = ids.get("imdb") or r.get("imdb_id")
+        tmdb = ids.get("tmdb") or r.get("tmdb_id") or (r.get("id") if not imdb else None)
+        try:
+            tmdb = int(tmdb) if tmdb else None
+        except (TypeError, ValueError):
+            tmdb = None
+        imdb = imdb if isinstance(imdb, str) and re.fullmatch(r"tt\d{5,10}", imdb) else None
+        if not (tmdb or imdb):
+            continue
+        y = r.get("release_year") or r.get("year")
+        try:
+            y = int(y) if y else None
+        except (TypeError, ValueError):
+            y = None
+        out.append({"title": str(r.get("title") or imdb or tmdb)[:200], "year": y, "imdb": imdb,
+                    "tmdb": tmdb, "tv": tv})
+    return out
+
+
+async def _mdblist(c, path, job):
+    user, slug = path.split("/", 1)
+    key = config.MDBLIST_API_KEY
+    name = slug.replace("-", " ").replace("_", " ").strip().capitalize()
+    desc = ""
+    items = []
+    try:
+        if key:
+            info = await c.get("https://api.mdblist.com/lists/%s/%s" % (user, slug), params={"apikey": key})
+            if info.status_code in (401, 403):
+                raise ListImportError("mdblist godtog inte API-nyckeln (MDBLIST_API_KEY).")
+            if info.status_code == 404:
+                raise ListImportError("Listan finns inte på mdblist (eller är privat).")
+            if info.status_code == 429:
+                raise ListImportError("mdblist säger att för många anrop gjorts i dag. Försök igen senare.")
+            if info.status_code == 200:
+                d = info.json()
+                d = d[0] if isinstance(d, list) and d else d
+                if isinstance(d, dict):
+                    name = d.get("name") or name
+                    desc = d.get("description") or ""
+            offset = 0
+            while len(items) < userlists.MAX_ITEMS:
+                r = await c.get("https://api.mdblist.com/lists/%s/%s/items" % (user, slug),
+                                params={"apikey": key, "limit": 1000, "offset": offset})
+                if r.status_code in (401, 403):
+                    raise ListImportError("mdblist godtog inte API-nyckeln (MDBLIST_API_KEY).")
+                if r.status_code == 404:
+                    raise ListImportError("Listan finns inte på mdblist (eller är privat).")
+                if r.status_code == 429:
+                    raise ListImportError("mdblist säger att för många anrop gjorts i dag. Försök igen senare.")
+                if r.status_code != 200:
+                    raise ListImportError("mdblist svarade inte som väntat (fel %d)." % r.status_code)
+                page = _mdb_items(r.json())
+                items += page
+                job["fetched"] = len(items)
+                if len(page) < 1000:
+                    break
+                offset += 1000
+                await asyncio.sleep(0.3)
+        else:
+            r = await c.get("https://mdblist.com/lists/%s/%s/json" % (user, slug))
+            if r.status_code == 404:
+                raise ListImportError("Listan finns inte på mdblist (eller är privat).")
+            if r.status_code != 200 or "json" not in (r.headers.get("content-type") or ""):
+                raise ListImportError("mdblist lämnade inte ut listan utan API-nyckel. Lägg in din nyckel som "
+                                      "variabeln MDBLIST_API_KEY i Unraid och försök igen.")
+            items = _mdb_items(r.json())
+            job["fetched"] = len(items)
+    except httpx.HTTPError as ex:
+        # Inte str(ex): den innehåller adressen, och med den nyckeln
+        raise ListImportError("Kunde inte nå mdblist (%s). Försök igen om en stund." % type(ex).__name__) from None
+    except ValueError:
+        raise ListImportError("mdblist svarade inte som väntat.") from None
+    seen, out = set(), []
+    for it in items:
+        k = ("tv" if it["tv"] else "m", it["tmdb"] or it["imdb"])
+        if k not in seen:
+            seen.add(k)
+            out.append(it)
+    return name, desc, out
+
+
+async def _resolve_tmdb(items, job):
+    """Titlar med TMDB-id (mdblist): koppla direkt, hämta det som saknas från TMDB."""
+    conn = db.connect()
+    want_m, want_t = [], []
+    for it in items:
+        if it.get("mid") or not it.get("tmdb"):
+            continue
+        mid = it["tmdb"] + db.TV_OFFSET if it["tv"] else it["tmdb"]
+        if conn.execute("SELECT 1 FROM movies WHERE id=?", (mid,)).fetchone():
+            it["mid"] = mid
+        else:
+            (want_t if it["tv"] else want_m).append(it["tmdb"])
+    if (want_m or want_t) and tmdb_import.configured():
+        await tmdb_import.import_titles(list(dict.fromkeys(want_m)), list(dict.fromkeys(want_t)))
+        for it in items:
+            if it.get("mid") or not it.get("tmdb"):
+                continue
+            mid = it["tmdb"] + db.TV_OFFSET if it["tv"] else it["tmdb"]
+            if conn.execute("SELECT 1 FROM movies WHERE id=?", (mid,)).fetchone():
+                it["mid"] = mid
+    job["done"] = sum(1 for it in items if it.get("mid"))
 
 
 def _imdb_ids(text):
@@ -258,6 +386,8 @@ async def _run(job):
             job["status"] = "fetching"
             if job["source"] == "letterboxd":
                 name, desc, items = await _letterboxd(c, job["path"], job)
+            elif job["source"] == "mdblist":
+                name, desc, items = await _mdblist(c, job["path"], job)
             else:
                 name, desc, items = await _imdb(c, job["path"], job)
             job.update(name=job["name"] or name, description=desc, items=items[:userlists.MAX_ITEMS])
@@ -265,7 +395,9 @@ async def _run(job):
         if not items:
             raise ListImportError("Hittade inga titlar i listan.")
         job["status"], job["total"], job["done"] = "matching", len(items), 0
-        _local(items)
+        if job["source"] == "mdblist":
+            await _resolve_tmdb(items, job)
+        _local([it for it in items if not it.get("mid") and not it.get("tmdb")])
         job["done"] = sum(1 for it in items if it.get("mid"))
         if job["source"] == "letterboxd":
             await _resolve_letterboxd(c, items, job)
@@ -341,7 +473,7 @@ def apply(token, user_id, opts):
     if j["status"] != "ready":
         raise ListImportError("Importen är inte klar än.")
     name = (opts.get("name") or j["name"] or "Importerad lista").strip()[:userlists.MAX_NAME]
-    src = {"imdb": "IMDb", "letterboxd": "Letterboxd"}[j["source"]]
+    src = {"imdb": "IMDb", "letterboxd": "Letterboxd", "mdblist": "mdblist"}[j["source"]]
     desc = "Importerad från %s." % src
     lid = userlists.create(user_id, name, desc, shared=bool(opts.get("shared")))
     conn = db.connect()

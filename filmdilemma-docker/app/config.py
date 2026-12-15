@@ -58,6 +58,9 @@ PFSENSE_API_KEY = env("PFSENSE_API_KEY")
 PFSENSE_ALIAS = env("PFSENSE_ALIAS", "filmkvall_block") or "filmkvall_block"
 PFSENSE_VERIFY_TLS = env("PFSENSE_VERIFY_TLS", "off").lower() in ("1", "on", "true", "yes")
 RADARR_API_KEY = env("RADARR_API_KEY")
+# mdblist.com: API-nyckel för att importera listor (mdblist.com → Preferences → API key). Valfri: publika listor
+# försöks annars utan nyckel. Skickas bara till api.mdblist.com och loggas aldrig.
+MDBLIST_API_KEY = env("MDBLIST_API_KEY").strip()
 RADARR_ROOT_FOLDER = env("RADARR_ROOT_FOLDER")
 RADARR_QUALITY_PROFILE = env("RADARR_QUALITY_PROFILE")
 # Sonarr: serier som e-postkonton önskar (filmer går till Radarr)

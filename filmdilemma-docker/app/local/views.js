@@ -5267,12 +5267,12 @@
     return a;
   }
 
-  /* Importera en lista från IMDb eller Letterboxd (länk, eller IMDb:s CSV-export om IMDb stoppar hämtningen) */
+  /* Importera en lista från IMDb, Letterboxd eller mdblist (länk, eller IMDb:s CSV-export om IMDb stoppar hämtningen) */
   function listImportCard() {
     var card = el("div", "adm-card ml-form li-card");
-    card.appendChild(el("h2", "adm-h2", "Importera lista från IMDb eller Letterboxd"));
+    card.appendChild(el("h2", "adm-h2", "Importera lista från IMDb, Letterboxd eller mdblist"));
     var f = el("form", "li-row"); f.noValidate = true;
-    var url = el("input"); url.type = "url"; url.placeholder = "https://letterboxd.com/…/list/… eller https://www.imdb.com/list/ls…";
+    var url = el("input"); url.type = "url"; url.placeholder = "Länk från letterboxd.com, imdb.com eller mdblist.com";
     url.setAttribute("aria-label", "Länk till listan");
     var go_ = el("button", "btn primary", "Hämta"); go_.type = "submit";
     f.appendChild(url); f.appendChild(go_); card.appendChild(f);
