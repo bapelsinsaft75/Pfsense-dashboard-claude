@@ -234,6 +234,11 @@ def prepare_web():
             n = s.replace("https://api.filmdilemma.com", "").replace("https://filmdilemma.com", pub)
             # Ta bort originalets Amazon-affiliatetaggar
             n = n.replace('tag:"filmdilemma20-20"', 'tag:""').replace('"filmdilemma-22"', '""')
+            if f.endswith(".html"):
+                # iPhone zoomar in sidan när man trycker i ett textfält med text under 16 px och zoomar sedan inte
+                # ut igen – sidan kunde då skrollas i sidled. maximum-scale=1 stoppar det; nypa-zoom fungerar ändå.
+                n = re.sub(r'(<meta name="viewport" content="[^"]*initial-scale=1)(?![^"]*maximum-scale)',
+                           r"\1,maximum-scale=1", n)
             # Nytt namn och ny logga: Filmkväll
             for old_s, new_s in BRAND_REPLACEMENTS:
                 n = n.replace(old_s, new_s)
